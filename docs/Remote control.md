@@ -6,10 +6,12 @@ Remote Control exposes Avi orchestration through authenticated MCP and RPC APIs 
 
 Local Remote Control is enabled by default. On startup, Avi creates a `Default` API key if enabled without any keys. Saved disabled preferences are respected; AIVAX Remote publication remains opt-in.
 
-1. Open **Settings → Remote control**.
+The page has three tabs: **Local**, **Manage Keys**, and **AIVAX Workspace**.
+
+1. Open **Settings → Remote control → Local**.
 2. Choose a port. The default is `18992`; a change is applied when the field loses focus.
-3. Create at least one API key. Give it a label and, optionally, an expiration.
-4. Turn the server on.
+3. Open **Manage Keys** and create at least one API key. Give it a label and, optionally, an expiration.
+4. Turn the server on in **Local**.
 5. Copy a key into your MCP or RPC client.
 
 The UI shows **Listening** or **Not listening** and startup errors such as a port already being in use. There is no Endpoint settings section; the stable routes are listed below.
@@ -32,7 +34,7 @@ Secret values are encrypted through Electron secure storage and copied by the ma
 
 ## AIVAX Remote — MCP and RPC
 
-The bridge publishes MCP and both RPC WebSockets over an outbound-only connection. It runs while **AIVAX Remote** is on and an AIVAX account is connected, regardless of the local server toggle or port. A dedicated **AIVAX Remote** card separates remote access from the local server and API keys. Its header contains the toggle, followed by connection status and **Device ID**. A separate, always-visible **How to connect** area contains the separate **Instance ID**, both MCP URLs, authentication instructions, and any diagnostic message.
+The bridge publishes MCP and both RPC WebSockets over an outbound-only connection. It runs while **AIVAX Remote** is on and an AIVAX account is connected, regardless of the local server toggle or port. Open **Settings → Remote control → AIVAX Workspace**. The **AIVAX Remote** card contains the toggle, followed by connection status and **Device ID**. Its **How to connect** area contains the separate **Instance ID**, both MCP URLs, authentication instructions, and any diagnostic message. API keys stay in **Manage Keys**.
 
 - `https://avi-relay.projpw.workers.dev/mcp/<device-id>`: configure `Authorization: Bearer <AIVAX-token>`. Each HTTP request validates the AIVAX credential; only devices published by that account are accessible. No Desktop key is required.
 - `https://avi-relay.projpw.workers.dev/mcp`: no HTTP authentication for initialization and tool discovery. Every tool call requires `arguments.instanceKey`, copied with **Copy MCP instance key**. The Desktop checks the instance ID and a live, unexpired API key before running the tool. The key is removed from the tool arguments before execution.

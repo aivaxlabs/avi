@@ -79,6 +79,13 @@ try {
     };
     const menuItem = (menu, label) => [...menu.querySelectorAll('[role=menuitem]')].find((el) => el.textContent.trim() === label);
 
+    const button = (label) => [...document.querySelectorAll('button')].find(el => el.textContent.trim() === label);
+    await wait(() => document.querySelector('[role=tablist][aria-label="Remote control"]'), 'remote tabs');
+    const tablist = document.querySelector('[role=tablist][aria-label="Remote control"]');
+    if (tablist.querySelector('[aria-selected=true]').textContent.trim() !== 'Local') throw new Error('Local tab must start selected');
+    if (document.querySelector('.remote-port-input').closest('[hidden]')) throw new Error('Local controls must be visible');
+    if (!document.querySelector('#remote-panel-workspace').hidden) throw new Error('Workspace tab must start hidden');
+    button('AIVAX Workspace').click();
     await wait(() => text().includes('Instance ID: ab12cd34ef'), 'instance id rendered');
     if (!text().includes('Device ID: device-uuid-1')) throw new Error('Device ID missing');
     if (!text().includes('Public MCP URL: https://avi-relay.projpw.workers.dev/mcp')) throw new Error('Public MCP URL missing');
@@ -92,9 +99,9 @@ try {
     if (!details.textContent.includes('Pass instanceKey with every tool call')) throw new Error('Per-call instanceKey explanation missing');
     if (!details.textContent.includes('Authenticate with your AIVAX bearer token')) throw new Error('Device URL auth explanation missing');
     if (!details.getBoundingClientRect().height) throw new Error('Connection guide is hidden');
-    if (!text().includes('New keys are 6 characters')) throw new Error('New key format hint missing');
-
-    const button = (label) => [...document.querySelectorAll('button')].find(el => el.textContent.trim() === label);
+    button('Manage Keys').click();
+    await wait(() => text().includes('New keys are 6 characters'), 'keys tab');
+    if (document.querySelector('#remote-panel-workspace').hidden === false) throw new Error('Workspace tab must hide when another tab is selected');
     if (document.querySelector('#remote-instance-credentials') || text().includes('ws9k2m')) throw new Error('Credentials must start hidden');
     if (window.__calls.some(([name]) => name === 'revealInstanceKey')) throw new Error('Secret fetched before explicit reveal');
     button('Manage credentials').click();

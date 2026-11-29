@@ -11,10 +11,16 @@ import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { Presence } from './Overlay.jsx';
 
 const REMOTE_MCP_PUBLIC_URL = 'https://avi-relay.projpw.workers.dev/mcp';
+const REMOTE_TABS = [
+  ['local', 'Local'],
+  ['keys', 'Manage Keys'],
+  ['workspace', 'AIVAX Workspace'],
+];
 
 export function RemoteSettings() {
   const [state, setState] = useState(null);
   const [port, setPort] = useState('18992');
+  const [tab, setTab] = useState('local');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(null);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
@@ -106,6 +112,35 @@ export function RemoteSettings() {
 
   return (
     <section className="settings-section remote-settings">
+      <div className="maintenance-tabs" role="tablist" aria-label="Remote control">
+        {REMOTE_TABS.map(([id, label], index) => (
+          <button
+            key={id}
+            id={`remote-tab-${id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            aria-controls={`remote-panel-${id}`}
+            tabIndex={tab === id ? 0 : -1}
+            onClick={() => setTab(id)}
+            onKeyDown={(event) => {
+              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? REMOTE_TABS.length - 1
+                : (index + (event.key === 'ArrowRight' ? 1 : -1) + REMOTE_TABS.length) % REMOTE_TABS.length;
+              setTab(REMOTE_TABS[next][0]);
+              document.getElementById(`remote-tab-${REMOTE_TABS[next][0]}`)?.focus();
+            }}
+          >{label}</button>
+        ))}
+      </div>
+
+      <section
+        role="tabpanel"
+        id="remote-panel-local"
+        aria-labelledby="remote-tab-local"
+        hidden={tab !== 'local'}
+      >
       <div className="settings-section-card settings-row-card">
         <div className="settings-card-row remote-header">
           <div className="remote-heading">
@@ -170,7 +205,14 @@ export function RemoteSettings() {
         </div>
 
       </div>
+      </section>
 
+      <section
+        role="tabpanel"
+        id="remote-panel-workspace"
+        aria-labelledby="remote-tab-workspace"
+        hidden={tab !== 'workspace'}
+      >
       <section className="settings-section-card settings-row-card" aria-labelledby="aivax-remote-heading">
         <div className="settings-card-row remote-header">
           <div className="remote-heading">
@@ -215,7 +257,7 @@ export function RemoteSettings() {
                 <span>Authenticate with your AIVAX bearer token.</span>
                 <strong>With an MCP instance key</strong>
                 <span>Public MCP URL: {REMOTE_MCP_PUBLIC_URL}</span>
-                <span>Manage MCP instance keys in the reserved credentials section below.</span>
+                <span>Manage MCP instance keys in Manage Keys.</span>
                 <span>Pass instanceKey with every tool call: instanceId@key.</span>
                 <span>Instance ID: {state.instanceId}</span>
                 {state.relay?.status === 'unauthorized' && <span>Reconnect your AIVAX account.</span>}
@@ -224,7 +266,14 @@ export function RemoteSettings() {
             </div>
         </div>
       </section>
+      </section>
 
+      <section
+        role="tabpanel"
+        id="remote-panel-keys"
+        aria-labelledby="remote-tab-keys"
+        hidden={tab !== 'keys'}
+      >
       <div className="settings-section-card settings-row-card">
         <div className="settings-card-row">
           <div className="remote-row-copy">
@@ -420,6 +469,7 @@ export function RemoteSettings() {
       <p className="remote-footnote">
         Instance keys stay hidden until explicitly revealed. Rotation preserves the key name and expiration.
       </p>
+      </section>
       {error && <div className="settings-context-error" role="alert">{error}</div>}
     </section>
   );
