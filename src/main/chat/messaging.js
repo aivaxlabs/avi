@@ -1,4 +1,5 @@
 import { effectiveMediaSizeLimit } from '../../shared/attachments.js';
+import { reactionEmojis, userMessageDeliveredResult } from '../../shared/bot-chat.js';
 import { findMentions } from '../../shared/mentions.js';
 import { answerTextFromTextualBlocks } from '../../shared/textual-blocks.js';
 import {
@@ -6,6 +7,7 @@ import {
   deleteMessagesFrom,
   ensureConversation,
   getBotByConversation,
+  getBotSettings,
   getConversation,
   getGoalForConversation,
   getLatestMessage,
@@ -282,6 +284,9 @@ export const messagingMethods = {
       if (workMode === 'plan') workMode = null;
     }
     if (userInitiated && !fromAgent) this.noteBotUserInteraction(conversation.id);
+    const focusedBotMessage = userInitiated && !fromAgent && conversation.isBot
+      && getBotSettings().chatMode === 'focused';
+    if (focusedBotMessage) steer = true;
     const pendingContinuationGeneration = this.continuationGenerations.get(conversation.id);
     pendingContinuationGeneration?.controller.abort('new-message');
     this.continuationGenerations.delete(conversation.id);
@@ -381,6 +386,13 @@ export const messagingMethods = {
       this.emit(conversation.id, { type: 'message', message: queued });
       const order = persistPendingOrder(conversation.id, run.queue);
       this.emit(conversation.id, queueOrderEvent(order));
+      const pendingQuestion = focusedBotMessage ? this.getPendingQuestion(conversation.id) : null;
+      if (pendingQuestion) this.answerQuestion({ questionId: pendingQuestion.questionId, cancelled: true });
+      if (focusedBotMessage) {
+        run.steerRequested = true;
+        // A cancelled question ends its tool call right away; aborting now would record it as failed instead.
+        if (!pendingQuestion) run.controller.abort('steer');
+      }
       return {
         conversation: getConversation(conversation.id),
         message: queued,
@@ -490,6 +502,47 @@ export const messagingMethods = {
       }
       this.stopBackgroundTasks?.(id);
     }
+  },
+
+  async react({ conversationId, targetId, emoji = null }) {
+    const bot = getBotByConversation(conversationId);
+    if (!bot) throw new Error('Reactions are only available in bot chats.');
+    if (emoji !== null && !Object.hasOwn(reactionEmojis, emoji)) {
+      throw new Error(`emoji must be one of: ${Object.keys(reactionEmojis).join(' ')}`);
+    }
+    const [messageId, segmentIndex, itemIndex] = String(targetId ?? '').split(':');
+    const message = getMessage(messageId);
+    const segment = message?.conversationId === conversationId
+      ? message.segments?.[Number(segmentIndex)]
+      : null;
+    if (segment?.name !== 'send_user_message' || segment.resultText !== userMessageDeliveredResult) {
+      throw new Error('This message cannot receive reactions.');
+    }
+    let item;
+    try {
+      item = JSON.parse(segment.argumentsText || '{}').content?.[Number(itemIndex)];
+    } catch {
+      item = null;
+    }
+    if (!item) throw new Error('This message cannot receive reactions.');
+    const excerpt = String(item.type === 'file' ? `File: ${item.file}` : item.text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const quoted = (excerpt.length > 280 ? `${excerpt.slice(0, 280)}…` : excerpt)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+    const text = emoji
+      ? `<reaction message_id="${targetId}" emoji="${emoji}">\nThe user reacted with ${emoji} to your message: "${quoted}"\n</reaction>`
+      : `<reaction message_id="${targetId}" removed="true">\nThe user removed their reaction from your message: "${quoted}"\n</reaction>`;
+    return this.send({
+      conversationId,
+      model: bot.model,
+      reasoningEffort: bot.reasoningEffort,
+      permissionMode: bot.permissionMode,
+      text,
+      hidden: true,
+    });
   },
 
   requestSteer(conversationId) {

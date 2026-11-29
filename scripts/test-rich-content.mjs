@@ -265,4 +265,9 @@ for (const incomplete of [
   assert.match(markup, /:::/);
 }
 
+const mentionMarkup = renderMessage('::message-mention{quote="deploy on friday"}\n\nFriday works.');
+assert.match(mentionMarkup, /class="message-mention"[^>]*>.*deploy on friday/);
+assert.doesNotMatch(mentionMarkup, /::message-mention/);
+assert.match(renderMessage('`::message-mention{quote="x"}`'), /::message-mention/);
+
 console.log('Rich content tests passed.');

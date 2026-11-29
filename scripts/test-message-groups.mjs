@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  buildFocusedChatItems,
   groupAssistantTurns,
   isHumanUserMessage,
   isTurnDelimiterMessage,
@@ -332,5 +333,97 @@ assert.equal(
   true,
   'Child-thread activity must not affect recovery for the visible thread.',
 );
+
+const focusedSegment = (callId, content, status = 'completed', resultText = 'Message delivered to the user.') => ({
+  type: 'tool-call',
+  callId,
+  name: 'send_user_message',
+  status,
+  resultText,
+  argumentsText: JSON.stringify({ content }),
+});
+const focusedItems = buildFocusedChatItems([
+  { id: 'u1', role: 'user', content: 'Hi', fromAgent: false },
+  { id: 'act', role: 'user', content: '<bot-activation at="x" kind="work"></bot-activation>', fromAgent: true },
+  {
+    id: 'a1',
+    role: 'assistant',
+    content: 'hidden final text',
+    segments: [
+      { type: 'reasoning', text: 'hidden' },
+      { type: 'tool-call', callId: 'other', name: 'read_file', status: 'completed', argumentsText: '{}' },
+      focusedSegment('c1', [
+        { type: 'text', text: 'Olá, ciclano!' },
+        { type: 'text', text: 'Aqui está seu PDF:' },
+        { type: 'file', file: 'c:/foo.pdf' },
+        { type: 'file', file: 'C:\\shots\\screen.PNG' },
+        { type: 'file', file: 'C:/clips/demo.mp4' },
+      ]),
+      focusedSegment('c2', [{ type: 'text', text: 'pending' }], 'running'),
+      focusedSegment('c4', [{ type: 'text', text: 'interrupted' }], 'completed', null),
+      { type: 'tool-call', callId: 'c3', name: 'send_user_message', status: 'completed', argumentsText: '{' },
+      { type: 'error', message: 'Provider failed.' },
+    ],
+  },
+]);
+assert.deepEqual(focusedItems.map((item) => item.id), ['u1', 'a1:2', 'a1:6']);
+assert.deepEqual(focusedItems[1].bubbles.map((bubble) => bubble.text ?? bubble.attachment.kind), [
+  'Olá, ciclano!',
+  'Aqui está seu PDF:',
+  'file_reference',
+  'image_url',
+  'video_url',
+]);
+assert.equal(focusedItems[1].bubbles[2].attachment.name, 'foo.pdf');
+assert.equal(focusedItems[1].bubbles[2].attachment.mime, 'application/pdf');
+assert.equal(focusedItems[1].bubbles[3].attachment.name, 'screen.PNG');
+assert.equal(focusedItems[2].error, 'Provider failed.');
+
+const promptSegment = (callId, resultText, status = 'completed') => ({
+  type: 'tool-call',
+  callId,
+  name: 'send_user_prompt',
+  status,
+  resultText,
+  argumentsText: JSON.stringify({ questions: [
+    { type: 'single_choice', question: 'Publicar?', options: [{ label: 'Sim' }, { label: 'Não' }] },
+    { type: 'free_text', question: 'Observação?' },
+  ] }),
+});
+const questionItems = buildFocusedChatItems([{
+  id: 'q',
+  role: 'assistant',
+  segments: [
+    promptSegment('p1', 'User answers:\n- Publicar?: Sim\n- Observação?: linha 1\nlinha 2'),
+    promptSegment('p2', 'Question cancelled; no answers were collected.'),
+    promptSegment('p3', null, 'running'),
+  ],
+}]);
+assert.deepEqual(questionItems.map((item) => item.question), [
+  { answered: true, items: [{ question: 'Publicar?', answer: 'Sim' }, { question: 'Observação?', answer: 'linha 1\nlinha 2' }] },
+  { answered: false, items: [{ question: 'Publicar?', answer: null }, { question: 'Observação?', answer: null }] },
+]);
+
+const reactionItems = buildFocusedChatItems([
+  { id: 'u1', role: 'user', content: 'Deploy on Friday?', fromAgent: false },
+  { id: 'u2', role: 'user', content: 'Also check logs', fromAgent: false },
+  {
+    id: 'a1',
+    role: 'assistant',
+    segments: [
+      focusedSegment('m1', [{ type: 'text', text: 'Sure' }, { type: 'text', text: 'Done' }]),
+      { type: 'tool-call', name: 'send_user_reaction', status: 'completed', resultText: 'Reaction delivered to the user.', argumentsText: '{"emoji":"👍","quote":"deploy on  friday"}' },
+      { type: 'tool-call', name: 'send_user_reaction', status: 'completed', resultText: 'Reaction delivered to the user.', argumentsText: '{"emoji":"👀"}' },
+      { type: 'tool-call', name: 'send_user_reaction', status: 'failed', resultText: 'Error', argumentsText: '{"emoji":"👎"}' },
+    ],
+  },
+  { id: 'r1', role: 'user', hidden: true, content: '<reaction message_id="a1:0:1" emoji="❤️">\nx\n</reaction>' },
+  { id: 'r2', role: 'user', hidden: true, content: '<reaction message_id="a1:0:0" emoji="😂">\nx\n</reaction>' },
+  { id: 'r3', role: 'user', hidden: true, content: '<reaction message_id="a1:0:0" removed="true">\nx\n</reaction>' },
+]);
+assert.deepEqual(reactionItems.map((item) => item.id), ['u1', 'u2', 'a1:0']);
+assert.equal(reactionItems[0].reaction, '👍');
+assert.equal(reactionItems[1].reaction, '👀');
+assert.deepEqual(reactionItems[2].bubbles.map((bubble) => [bubble.id, bubble.reaction]), [['a1:0:0', null], ['a1:0:1', '❤️']]);
 
 console.log('Message grouping tests passed.');

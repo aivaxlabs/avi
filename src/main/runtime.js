@@ -384,6 +384,7 @@ const attachmentPreviewExtensions = new Set([
   '.mkv',
   '.mov',
   '.mp4',
+  '.pdf',
   '.png',
   '.webm',
   '.webp',
@@ -2329,10 +2330,13 @@ function registerIpc() {
     return {
       bots: botManager.describeBots().map((bot) => ({
         ...bot,
-        attentionCount: (botDataByBot[bot.id]?.inbox ?? []).filter(hasOpenBotUserAction).length,
+        attentionCount: bot.chatMode === 'focused'
+          ? 0
+          : (botDataByBot[bot.id]?.inbox ?? []).filter(hasOpenBotUserAction).length,
       })),
       ...(payload?.includeData === false ? {} : { botDataByBot }),
       schedulerSnooze: botManager.getSchedulerSnooze(),
+      chatMode: getBotSettings().chatMode,
     };
   });
   applicationIpc.handle('bots:statistics', async (_event, { days = 7 } = {}) => {
@@ -2347,7 +2351,16 @@ function registerIpc() {
   });
   applicationIpc.handle('bots:settings', () => getBotSettings());
   applicationIpc.handle('bots:save-settings', async (_event, value) => {
+    const previousChatMode = getBotSettings().chatMode;
     const settings = setBotSettings(value);
+    if (settings.chatMode !== previousChatMode) {
+      const bots = listBots();
+      const results = await Promise.allSettled(bots.map((bot) => botManager.clearBotThread(bot.id)));
+      for (const result of results) {
+        if (result.status === 'rejected') traceError('bots.chat_mode_clear_failed', { error: result.reason?.message });
+      }
+      botManager.broadcast('bots:chat-mode', { conversationIds: bots.map((bot) => bot.conversationId) });
+    }
     await botManager.drainActivationQueue();
     return settings;
   });
@@ -3004,6 +3017,7 @@ function registerIpc() {
       conversation: await refreshConversationProject(result.conversation),
     };
   });
+  applicationIpc.handle('chat:react', (_event, payload) => chatRunner.react(payload));
   applicationIpc.handle('chat:retry', (_event, payload) => chatRunner.retry(payload));
   applicationIpc.handle('chat:expand-prompt', (_event, payload) => chatRunner.expandPrompt(payload));
   applicationIpc.handle('chat:translate-prompt', (_event, payload) => chatRunner.translatePrompt(payload));
@@ -3146,14 +3160,14 @@ function registerIpc() {
   ));
   applicationIpc.handle('attachments:preview', async (event, attachment = {}) => {
     if (
-      !['image_url', 'video_url'].includes(attachment.kind)
+      !(['image_url', 'video_url'].includes(attachment.kind) || attachment.mime === 'application/pdf')
       || typeof attachment.path !== 'string'
     ) {
-      throw new Error('A local image or video attachment is required.');
+      throw new Error('A local image, video, or PDF attachment is required.');
     }
     const path = await realpath(attachment.path);
     if (!(await lstat(path)).isFile() || !attachmentPreviewExtensions.has(extname(path).toLowerCase())) {
-      throw new Error('The attachment is not a supported image or video file.');
+      throw new Error('The attachment is not a supported image, video, or PDF file.');
     }
     const token = crypto.randomUUID();
     const preview = {
@@ -3167,7 +3181,7 @@ function registerIpc() {
     preview.expiry.unref();
     return {
       token,
-      url: `avi-attachment://${token}/${attachment.kind === 'video_url' ? 'video' : 'image'}`,
+      url: `avi-attachment://${token}/${attachment.kind === 'video_url' ? 'video' : attachment.kind === 'image_url' ? 'image' : 'document.pdf'}`,
       expiresAt: preview.expiresAt,
     };
   });

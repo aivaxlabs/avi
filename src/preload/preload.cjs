@@ -304,6 +304,7 @@ contextBridge.exposeInMainWorld('chatApp', {
     state: () => invoke('chat:state'),
     send: (payload) => invoke('chat:send', payload),
     replaceUserMessage: (payload) => invoke('chat:replace-user-message', payload),
+    react: (payload) => invoke('chat:react', payload),
     retry: (payload) => invoke('chat:retry', payload),
     expandPrompt: (payload) => invoke('chat:expand-prompt', payload),
     translatePrompt: (payload) => invoke('chat:translate-prompt', payload),

@@ -136,6 +136,8 @@ The base instructions keep the main implementation with the agent and encourage 
 
 **Inbox** in the Activity Bar replaces the former Overview entry and opens on the **Inbox** tab by default. The **Inbox** tab brings together conversations from every bot in an email-style list, grouped by the local date of the latest message, newest first. Each row shows the bot, subject, latest-message preview, attachments indicator, and time. Search bot names and message text, or filter by **Needs you**, **Open**, and **Completed**. The dot and tab count indicate conversations needing your input, not unread messages. Select a row to open that exact conversation in the Bots panel, where replies, attachments, completion, and approvals remain available. Inbox is independent of the model usage date range.
 
+When bots use the Focused [chat mode](Bots.md#bot-chats), the Inbox is hidden: the Activity Bar entry becomes **Tasks overview**, opens on that tab, and shows no Inbox tab or count.
+
 **Tasks overview** shows only user-created threads in **Recently completed**, **Tasks requiring attention**, and **Ongoing tasks**. Threads created by agents, bots, sub-agents, and side chats are excluded from these lists. **Models summary** still includes usage from all conversation types.
 
 Inbox and the shared Tasks overview/Models summary load independently in parallel, so you can use Inbox while statistics load. Inbox initially renders 50 entries; **Show more** reveals another 50. Search and status filters apply to the entire Inbox, and shortened list previews do not change the full message in the side panel.

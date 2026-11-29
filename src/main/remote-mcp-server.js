@@ -125,6 +125,7 @@ const CONVERSATION_RPC_METHODS = new Set([
   'rubber-ducks:list',
   'chat:send',
   'chat:replace-user-message',
+  'chat:react',
   'chat:retry',
   'chat:expand-prompt',
   'chat:translate-prompt',

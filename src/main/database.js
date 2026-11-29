@@ -743,6 +743,24 @@ if (!db.prepare("SELECT 1 FROM session_values WHERE key = 'conversationModesMigr
     VALUES ('conversationModesMigrated', 'true', CURRENT_TIMESTAMP);
   `);
 }
+// Focused is the default for new installations; existing bot chats keep their full history in Complete.
+if (!db.prepare("SELECT 1 FROM session_values WHERE key = 'botChatModeMigrated'").get()) {
+  const storedBotSettings = parse(
+    db.prepare("SELECT value FROM session_values WHERE key = 'botSettings'").get()?.value,
+    null,
+  ) ?? {};
+  if (!storedBotSettings.chatMode && db.prepare('SELECT 1 FROM bots LIMIT 1').get()) {
+    db.prepare(`
+      INSERT INTO session_values (key, value, updated_at)
+      VALUES ('botSettings', ?, CURRENT_TIMESTAMP)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+    `).run(stringify({ ...storedBotSettings, chatMode: 'complete' }));
+  }
+  db.exec(`
+    INSERT INTO session_values (key, value, updated_at)
+    VALUES ('botChatModeMigrated', 'true', CURRENT_TIMESTAMP);
+  `);
+}
 if (!conversationColumns.some((column) => column.name === 'auto_forward_to_parent')) {
   db.exec('ALTER TABLE conversations ADD COLUMN auto_forward_to_parent INTEGER NOT NULL DEFAULT 0');
 }
@@ -1924,6 +1942,7 @@ function normalizeBotSettings(value) {
     executionMode = 'orchestrator',
     activationWindow = null,
     crossBotInbox = false,
+    chatMode = 'focused',
   } = value ?? {};
   if (!Number.isInteger(maxConcurrentBots) || maxConcurrentBots < 1 || maxConcurrentBots > 128) {
     throw new Error('Simultaneous activations must be an integer from 1 to 128.');
@@ -1933,6 +1952,9 @@ function normalizeBotSettings(value) {
   }
   if (typeof crossBotInbox !== 'boolean') {
     throw new Error('Cross-bot Inbox access must be a boolean.');
+  }
+  if (!['complete', 'focused'].includes(chatMode)) {
+    throw new Error('Bot chat mode must be complete or focused.');
   }
   if (activationWindow !== null) {
     if (typeof activationWindow !== 'object' || Array.isArray(activationWindow)
@@ -1951,6 +1973,7 @@ function normalizeBotSettings(value) {
     executionMode,
     activationWindow: activationWindow === null ? null : normalizeActivationWindow(activationWindow),
     crossBotInbox,
+    chatMode,
   };
 }
 

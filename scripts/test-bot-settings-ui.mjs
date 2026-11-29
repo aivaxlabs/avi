@@ -22,7 +22,7 @@ import '/src/renderer/styles.css';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-const seedSettings = { maxConcurrentBots: 3, executionMode: 'orchestrator', activationWindow: null, crossBotInbox: false };
+const seedSettings = { maxConcurrentBots: 3, executionMode: 'orchestrator', activationWindow: null, crossBotInbox: false, chatMode: 'complete' };
 const statsFor = (days) => ({
   totals: {
     tokens: days * 1000,
@@ -178,14 +178,37 @@ const checks = `(async () => {
   check('Unsaved status is rendered in the footer portal', document.querySelector('footer.settings-actions').textContent.includes('Unsaved activation settings'));
 
   const activationTab = document.getElementById('bots-tab-activation');
+  const chatTab = document.getElementById('bots-tab-chat');
   const statisticsTab = document.getElementById('bots-tab-statistics');
   activationTab.focus();
   activationTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
-  await wait(() => statisticsTab.getAttribute('aria-selected') === 'true', 'keyboard tab navigation');
+  await wait(() => chatTab.getAttribute('aria-selected') === 'true', 'keyboard tab navigation');
+  check('ArrowRight moves to Chat Mode and focuses its tab', document.activeElement === chatTab && chatTab.tabIndex === 0);
+  const chatModeChoices = [...document.querySelectorAll('#bots-panel-chat input[name="bot-chat-mode"]')];
+  check('Chat Mode lists Complete and Focused with the saved mode selected', chatModeChoices.length === 2
+    && chatModeChoices[0].checked && !chatModeChoices[1].checked);
+  const confirmSwitch = window.confirm;
+  window.confirm = () => false;
+  chatModeChoices[1].click();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  check('Declining the confirmation keeps the chat mode', window.__test.saves.length === 0 && chatModeChoices[0].checked);
+  window.confirm = () => true;
+  chatModeChoices[1].click();
+  await wait(() => window.__test.saves.length === 1 && chatModeChoices[1].checked, 'chat mode switch');
+  check('Confirmed switch saves only chatMode', JSON.stringify(window.__test.saves[0]) === JSON.stringify({ chatMode: 'focused' }));
+  check('Focused hides Cross-bot Inbox access', ![...document.querySelectorAll('#bots-panel-activation .settings-toggle-row')]
+    .some((row) => row.textContent.includes('Cross-bot Inbox access')));
+  chatModeChoices[0].click();
+  await wait(() => window.__test.saves.length === 2 && chatModeChoices[0].checked, 'chat mode switch back');
+  window.confirm = confirmSwitch;
+  window.__test.saves.length = 0;
+  chatTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  await wait(() => statisticsTab.getAttribute('aria-selected') === 'true', 'keyboard statistics navigation');
   check('ArrowRight moves to Statistics and focuses its tab', document.activeElement === statisticsTab && statisticsTab.tabIndex === 0);
-  statisticsTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  activationTab.focus();
+  activationTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
   await wait(() => activationTab.getAttribute('aria-selected') === 'true', 'keyboard return navigation');
-  check('ArrowLeft returns to Activation settings', document.activeElement === activationTab && activationTab.tabIndex === 0);
+  check('Home returns to Activation settings', document.activeElement === activationTab && activationTab.tabIndex === 0);
   statisticsTab.focus();
   statisticsTab.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
   await wait(() => statisticsTab.getAttribute('aria-selected') === 'true', 'End key navigation');
@@ -351,6 +374,17 @@ app.whenReady().then(async () => {
     await testWindow.webContents.executeJavaScript("document.querySelector('.bot-activation-days').scrollIntoView({ block: 'center', behavior: 'instant' })");
     await new Promise((resolve) => setTimeout(resolve, 500));
     await writeFile(join(artifacts, 'bot-settings-activation.png'), (await testWindow.capturePage()).toPNG());
+    const previews = await testWindow.webContents.executeJavaScript(`(async () => {
+      document.getElementById('bots-tab-chat').click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return [...document.querySelectorAll('#bots-panel-chat .bot-chat-preview')].map((preview) => ({
+        bubbles: preview.querySelectorAll('.focused-bot-bubble').length,
+        steps: preview.querySelectorAll('.bot-chat-preview-step').length,
+      }));
+    })()`, true);
+    assert.deepEqual(previews, [{ bubbles: 0, steps: 3 }, { bubbles: 2, steps: 0 }]);
+    console.log('PASS Chat Mode choices preview the Complete and Focused chats');
+    await writeFile(join(artifacts, 'bot-settings-chat-mode.png'), (await testWindow.capturePage()).toPNG());
     await testWindow.webContents.executeJavaScript(`(async () => {
       document.getElementById('bots-tab-statistics').click();
       for (let index = 0; index < 200; index += 1) {

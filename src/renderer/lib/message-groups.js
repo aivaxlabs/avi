@@ -1,3 +1,11 @@
+import {
+  quoteMatches,
+  reactionEmojis,
+  reactionEnvelopePattern,
+  userMessageDeliveredResult,
+  userReactionDeliveredResult,
+} from '../../shared/bot-chat.js';
+
 const structuredUserMessageParsers = [
   {
     type: 'subagent-report',
@@ -41,6 +49,116 @@ export function parseStructuredUserMessage(message) {
   }
 
   return null;
+}
+
+const focusedImageExtensions = /\.(avif|bmp|gif|jpe?g|png|webp)$/i;
+const focusedVideoExtensions = /\.(avi|m4v|mkv|mov|mp4|webm)$/i;
+
+export function buildFocusedChatItems(messages) {
+  const userReactions = new Map();
+  const userItems = [];
+  const items = messages.flatMap((message) => {
+    if (message.hidden) {
+      const envelope = message.role === 'user' && reactionEnvelopePattern.exec(message.content ?? '');
+      const targetId = envelope && attributeValue(envelope[1], 'message_id');
+      const emoji = envelope && attributeValue(envelope[1], 'emoji');
+      if (targetId) {
+        userReactions.set(targetId, attributeValue(envelope[1], 'removed') === 'true' ? null : emoji);
+      }
+      return [];
+    }
+    if (isHumanUserMessage(message)) {
+      const item = { id: message.id, message, reaction: null };
+      userItems.push(item);
+      return [item];
+    }
+    if (message.role !== 'assistant') return [];
+    return (message.segments ?? []).flatMap((segment, segmentIndex) => {
+      const id = `${message.id}:${segmentIndex}`;
+      if (segment.type === 'error') return [{ id, messageId: message.id, error: segment.message }];
+      if (
+        segment.type === 'tool-call'
+        && segment.name === 'send_user_reaction'
+        && segment.resultText === userReactionDeliveredResult
+      ) {
+        let input;
+        try {
+          input = JSON.parse(segment.argumentsText || '{}');
+        } catch {
+          return [];
+        }
+        const quote = String(input.quote ?? '').trim();
+        const target = quote
+          ? userItems.findLast((item) => quoteMatches(item.message.content, quote))
+          : userItems.at(-1);
+        if (target && Object.hasOwn(reactionEmojis, input.emoji)) target.reaction = input.emoji;
+        return [];
+      }
+      if (segment.type === 'tool-call' && segment.name === 'send_user_prompt' && segment.status === 'completed') {
+        let questions;
+        try {
+          questions = JSON.parse(segment.argumentsText || '{}').questions;
+        } catch {
+          return [];
+        }
+        if (!Array.isArray(questions) || questions.length === 0) return [];
+        const resultText = String(segment.resultText ?? '');
+        const answered = resultText.startsWith('User answers:');
+        const starts = questions.map((item) => resultText.indexOf(`\n- ${String(item.question).trim()}: `));
+        return [{
+          id,
+          question: {
+            answered,
+            items: questions.map((item, index) => {
+              const question = String(item.question).trim();
+              const start = starts[index];
+              const end = starts.slice(index + 1).find((value) => value > start) ?? resultText.length;
+              return {
+                question,
+                answer: answered && start >= 0 ? resultText.slice(start + question.length + 5, end).trim() : null,
+              };
+            }),
+          },
+        }];
+      }
+      if (
+        segment.type !== 'tool-call'
+        || segment.name !== 'send_user_message'
+        || segment.status !== 'completed'
+        || segment.resultText !== userMessageDeliveredResult
+      ) return [];
+      let content;
+      try {
+        content = JSON.parse(segment.argumentsText || '{}').content;
+      } catch {
+        return [];
+      }
+      const bubbles = (Array.isArray(content) ? content : []).flatMap((item, index) => {
+        if (item?.type === 'text' && String(item.text ?? '').trim()) {
+          return [{ key: index, id: `${id}:${index}`, text: item.text }];
+        }
+        if (item?.type !== 'file' || typeof item.file !== 'string') return [];
+        const name = item.file.split(/[\\/]/).at(-1);
+        return [{
+          key: index,
+          id: `${id}:${index}`,
+          attachment: {
+            id: `${id}:${index}`,
+            name,
+            path: item.file,
+            kind: focusedImageExtensions.test(name)
+              ? 'image_url'
+              : focusedVideoExtensions.test(name) ? 'video_url' : 'file_reference',
+            ...(/\.pdf$/i.test(name) ? { mime: 'application/pdf' } : {}),
+          },
+        }];
+      });
+      return bubbles.length > 0 ? [{ id, bubbles }] : [];
+    });
+  });
+  return items.map((item) => (item.bubbles
+    ? { ...item, bubbles: item.bubbles.map((bubble) => ({ ...bubble, reaction: userReactions.get(bubble.id) ?? null })) }
+    : item));
 }
 
 export function isHumanUserMessage(message) {

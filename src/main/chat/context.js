@@ -141,7 +141,7 @@ export const contextMethods = {
       .filter((tool) => (
         !botRuntime
         || !CROSS_BOT_INBOX_TOOL_NAMES.has(tool.name)
-        || getBotSettings().crossBotInbox
+        || (botRuntime.chatMode === 'complete' && getBotSettings().crossBotInbox)
       ))
       .filter((tool) => !botRuntime || ![
         'memory_search',
@@ -149,6 +149,7 @@ export const contextMethods = {
         'memory_delete',
         'chat_overview',
         'sleep_semaphore',
+        ...(botRuntime?.chatMode === 'focused' ? ['ask_question'] : []),
       ].includes(tool.name))
       .filter((tool) => (
         !['chat_spawn_subagent', 'invoke_specialized_agent'].includes(tool.name)

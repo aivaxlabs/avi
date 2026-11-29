@@ -23,6 +23,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   Moon,
+  Reply,
   RotateCcw,
   ScanSearch,
   Send,
@@ -65,7 +66,8 @@ import remarkDirective from 'remark-directive';
 import remarkGfm from 'remark-gfm';
 import { formatBytes } from '../lib/files.js';
 import { consolidateFileEdits, createUndoPrompt } from '../lib/file-edits.js';
-import { parseStructuredUserMessage } from '../lib/message-groups.js';
+import { isHumanUserMessage, parseStructuredUserMessage } from '../lib/message-groups.js';
+import { quoteMatches } from '../../shared/bot-chat.js';
 import { remarkAviDirectives } from '../lib/markdown-directives.js';
 import { ScrollFollow } from '../lib/scroll-follow.js';
 import { classNames, formatMetricDuration } from '../lib/format.js';
@@ -92,9 +94,12 @@ const MARKDOWN_PLUGINS = Object.freeze([
 ]);
 const MemoizedMarkdown = memo(ReactMarkdown);
 export const MentionContext = createContext({ bots: [], threads: [], onOpenThread: null });
+export const MessageMentionContext = createContext({ messages: [], onSelect: null });
+export const MessageAnchorContext = createContext(null);
 const fileReferenceUrlTransform = (url) => /^file:\/\//i.test(url) ? url : defaultUrlTransform(url);
 const TOOL_ICONS = Object.freeze({
   ask_question: CircleHelp,
+  send_user_prompt: CircleHelp,
   chat_create_thread: MessageSquarePlus,
   chat_export_thread: FolderDown,
   chat_inspect_thread: ScanSearch,
@@ -144,6 +149,7 @@ export function Message({
   editing = false,
   onEdit,
   editor = null,
+  reaction = null,
 }) {
   if (message.role === 'user') {
     return (
@@ -152,6 +158,7 @@ export function Message({
         editing={editing}
         onEdit={onEdit}
         editor={editor}
+        reaction={reaction}
       />
     );
   }
@@ -170,9 +177,10 @@ export function Message({
     );
   }
   return (
-    <AssistantMessage
-      message={message}
-      modelName={modelName}
+    <MessageAnchorContext value={message.id}>
+      <AssistantMessage
+        message={message}
+        modelName={modelName}
       workedMessages={workedMessages}
       workedStartedAt={workedStartedAt}
       onFork={onFork}
@@ -186,10 +194,11 @@ export function Message({
       onImplementPlan={onImplementPlan}
       onOpenFileReference={onOpenFileReference}
       onFileReferenceAction={onFileReferenceAction}
-      showContinuations={showContinuations}
-      canRetry={canRetry}
-      canResume={canResume}
-    />
+        showContinuations={showContinuations}
+        canRetry={canRetry}
+        canResume={canResume}
+      />
+    </MessageAnchorContext>
   );
 }
 
@@ -250,6 +259,32 @@ function MentionLink({ kind, target }) {
       <Icon size={13} aria-hidden="true" />
       <span>{label}</span>
     </a>
+  );
+}
+
+function MessageMentionLink({ quote }) {
+  const { messages, onSelect } = useContext(MessageMentionContext);
+  const anchor = useContext(MessageAnchorContext);
+  const anchorIndex = messages.findIndex((message) => message.id === anchor?.split(':')[0]);
+  const target = messages.slice(0, Math.max(anchorIndex, 0)).findLast((message) => (
+    !message.hidden && isHumanUserMessage(message) && (!quote || quoteMatches(message.content, quote))
+  ));
+  return (
+    <ReplyQuote text={quote || target?.content || 'Message'} onSelect={target && onSelect ? () => onSelect(target.id) : null} />
+  );
+}
+
+function ReplyQuote({ text, onSelect }) {
+  const content = (
+    <>
+      <Reply size={13} aria-hidden="true" />
+      <span>{text}</span>
+    </>
+  );
+  return onSelect ? (
+    <button type="button" className="message-mention" title="Show message" onClick={onSelect}>{content}</button>
+  ) : (
+    <span className="message-mention">{content}</span>
   );
 }
 
@@ -375,10 +410,12 @@ export function AttachmentLightbox({ attachment, onClose, onImageContextMenu }) 
   );
 }
 
-function UserMessage({ message, editing, onEdit, editor }) {
+function UserMessage({ message, editing, onEdit, editor, reaction = null }) {
   const [lightboxAttachment, setLightboxAttachment] = useState(null);
   const [openImageContextMenu, imageContextMenu] = useImageContextMenu();
-  const visibleAttachments = message.attachments;
+  const { onSelect: onSelectMessage } = useContext(MessageMentionContext);
+  const replies = message.attachments.filter((attachment) => attachment.markerType === 'reply');
+  const visibleAttachments = message.attachments.filter((attachment) => attachment.markerType !== 'reply');
   const content = (message.content ?? '').trim();
   const report = parseSubagentReport(message);
 
@@ -420,6 +457,13 @@ function UserMessage({ message, editing, onEdit, editor }) {
         {message.fromAgent && (
           <small className="agent-message-marker">Sent from another agent</small>
         )}
+        {replies.map((attachment) => (
+          <ReplyQuote
+            key={attachment.id}
+            text={attachment.name}
+            onSelect={onSelectMessage && attachment.markerKey ? () => onSelectMessage(attachment.markerKey) : null}
+          />
+        ))}
         {hasBubble && (
           <div className="user-bubble">
             {message.content && <div className="plain-text">{message.content}</div>}
@@ -479,6 +523,7 @@ function UserMessage({ message, editing, onEdit, editor }) {
             ))}
           </div>
         )}
+        {reaction && <span className="message-reaction" role="img" aria-label={`Bot reacted ${reaction}`}>{reaction}</span>}
         <div className="user-message-actions">
           {!message.fromAgent && onEdit && (
             <button
@@ -1024,6 +1069,7 @@ export const MarkdownSegment = memo(function MarkdownSegment({
         openFileReferenceContextMenu,
       ),
       'avi-mention': MentionLink,
+      'avi-message-mention': MessageMentionLink,
     }),
     [finalized, onOpenFileReference, openFileReferenceContextMenu],
   );
@@ -1451,7 +1497,7 @@ function buildMessageTimeline(message) {
   }
   return parsedTimeline.map((item) => item.type === 'thinking' ? {
     ...item,
-    items: item.items.filter((segment) => segment.name !== 'ask_question'),
+    items: item.items.filter((segment) => !['ask_question', 'send_user_prompt'].includes(segment.name)),
   } : item).filter((item) => item.type !== 'thinking' || item.items.length > 0);
 }
 

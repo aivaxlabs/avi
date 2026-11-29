@@ -451,7 +451,7 @@ export const runLoopMethods = {
           .filter((tool) => (
             !botRuntime
             || !CROSS_BOT_INBOX_TOOL_NAMES.has(tool.name)
-            || getBotSettings().crossBotInbox
+            || (botRuntime.chatMode === 'complete' && getBotSettings().crossBotInbox)
           ))
           .filter((tool) => !botRuntime || ![
             'memory_search',
@@ -459,6 +459,7 @@ export const runLoopMethods = {
             'memory_delete',
             'chat_overview',
             'sleep_semaphore',
+            ...(botRuntime?.chatMode === 'focused' ? ['ask_question'] : []),
           ].includes(tool.name))
           .filter((tool) => (
             tool.name !== 'chat_spawn_subagent'
@@ -1239,7 +1240,7 @@ export const runLoopMethods = {
             if (needsApproval && this.memoryHintThreads.has(conversationId)) {
               throw new Error('Background memory hints cannot request approval. Record memory only with tools that do not require it.');
             }
-            if (needsApproval && botRuntime) {
+            if (needsApproval && botRuntime && botRuntime.chatMode !== 'focused') {
               const queuedApproval = await this.queueBotToolApproval({
                 conversationId,
                 toolName: toolCall.name,
@@ -1445,8 +1446,8 @@ export const runLoopMethods = {
             errorKind = controller.signal.aborted
               ? 'interrupted'
               : invalidInvocation ? 'invocation' : 'execution';
-            output = toolCall.name === 'ask_question'
-              ? `Error: ${errorMessage}\nNo user answer was collected. Correct the arguments and call ask_question again. Do not infer an answer.`
+            output = ['ask_question', 'send_user_prompt'].includes(toolCall.name)
+              ? `Error: ${errorMessage}\nNo user answer was collected. Correct the arguments and call ${toolCall.name} again. Do not infer an answer.`
               : `Error: ${errorMessage}`;
             try {
               output = await this.afterToolExecute({

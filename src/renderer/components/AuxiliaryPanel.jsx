@@ -180,6 +180,7 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
   selectedBotId,
   inboxNavigation,
   inboxOnly = false,
+  inboxHidden = false,
   onSelectBot,
   onOpenBotQueueTab,
   onCloseBotQueueTab,
@@ -260,7 +261,9 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
   defaultPermissionMode = 'approve_for_me',
   continuationRepliesEnabled = true,
 }) {
-  const [botPanelTab, setBotPanelTab] = useState('inbox');
+  const [selectedBotPanelTab, setBotPanelTab] = useState('inbox');
+  const botPanelTab = inboxHidden ? 'activity' : selectedBotPanelTab;
+  const visibleBotPanelTabs = inboxHidden ? botPanelTabs.filter((tab) => tab.id !== 'inbox') : botPanelTabs;
   const [inboxFilter, setInboxFilter] = useState('all');
   const [activityFilter, setActivityFilter] = useState('all');
   const [botQuery, setBotQuery] = useState('');
@@ -836,7 +839,7 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
                     </select>
                   </label>
                   <div className="bot-work-tabs" role="tablist" aria-label="Bot work views">
-                    {botPanelTabs.map((tab, index) => (
+                    {visibleBotPanelTabs.map((tab, index) => (
                       <button
                         id={`bot-work-tab-${tab.id}`}
                         className={tab.id === botPanelTab ? 'active' : ''}
@@ -853,10 +856,10 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
                           const nextIndex = event.key === 'Home'
                             ? 0
                             : event.key === 'End'
-                              ? botPanelTabs.length - 1
-                              : (index + (event.key === 'ArrowRight' ? 1 : -1) + botPanelTabs.length)
-                              % botPanelTabs.length;
-                          const next = botPanelTabs[nextIndex];
+                              ? visibleBotPanelTabs.length - 1
+                              : (index + (event.key === 'ArrowRight' ? 1 : -1) + visibleBotPanelTabs.length)
+                              % visibleBotPanelTabs.length;
+                          const next = visibleBotPanelTabs[nextIndex];
                           setBotPanelTab(next.id);
                           queueMicrotask(() => document.getElementById(`bot-work-tab-${next.id}`)?.focus());
                         }}

@@ -44,6 +44,7 @@ import { WorkspaceDialog } from './WorkspaceDialog.jsx';
 import { Presence } from './Overlay.jsx';
 
 const GROUP_LIMIT = 5;
+const GROUP_PAGE_SIZE = 20;
 const emptyList = Object.freeze([]);
 const emptyObject = Object.freeze({});
 const conversationGroupingKey = 'aivax.sidebar.conversation-grouping';
@@ -501,7 +502,15 @@ export const Sidebar = memo(function Sidebar({
             <Search size={17} />
             <span>Search chats</span>
           </button>
+          {bots.length === 0 && onNewBot && (
+            <button type="button" aria-label="New bot" title="New bot" onClick={() => onNewBot()}>
+              <Bot size={17} />
+              <span>New bot</span>
+            </button>
+          )}
         </div>
+        {bots.length > 0 && (
+        <>
         <div className="recent-label bots-label">
         <span className="recent-title">
           <Bot size={13} aria-hidden="true" />
@@ -582,25 +591,21 @@ export const Sidebar = memo(function Sidebar({
         document.body,
       )}</Presence>
       <div className="sidebar-bots">
-        {bots.length === 0 ? (
-          <p className="sidebar-bots-empty">
-            Autonomous teammates. They find, organize, and delegate work periodically.
-          </p>
-        ) : (
-          bots.map((bot) => (
-            <BotItem
-              key={bot.id}
-              bot={bot}
-              active={bot.conversationId === selectedId}
-              onSelect={onSelectBot}
-              onSettings={onBotSettings}
-              onActivate={onActivateBot}
-              onSnooze={onSnoozeBot}
-              onDelete={onDeleteBot}
-            />
-          ))
-        )}
+        {bots.map((bot) => (
+          <BotItem
+            key={bot.id}
+            bot={bot}
+            active={bot.conversationId === selectedId}
+            onSelect={onSelectBot}
+            onSettings={onBotSettings}
+            onActivate={onActivateBot}
+            onSnooze={onSnoozeBot}
+            onDelete={onDeleteBot}
+          />
+        ))}
       </div>
+        </>
+        )}
       <div className="recent-label">
         <span className="recent-title">
           <Clock size={13} />
@@ -693,8 +698,8 @@ export const Sidebar = memo(function Sidebar({
           </div>
         )}
         {conversationGroups.map((group) => {
-          const expanded = Boolean(expandedGroups[group.key]);
-          const visibleItems = expanded ? group.items : group.items.slice(0, GROUP_LIMIT);
+          const visibleLimit = expandedGroups[group.key] || GROUP_LIMIT;
+          const visibleItems = group.items.slice(0, visibleLimit);
           const groupLabel = conversationGrouping === 'folder' && group.isHome
             ? 'Chats'
             : group.label;
@@ -960,17 +965,29 @@ export const Sidebar = memo(function Sidebar({
                 );
               })}
               {group.items.length > GROUP_LIMIT && (
-                <button
-                  className="conversation-show-toggle"
-                  data-flip-id={`toggle:${group.key}`}
-                  type="button"
-                  onClick={() => setExpandedGroups((state) => ({
-                    ...state,
-                    [group.key]: !state[group.key],
-                  }))}
-                >
-                  {expanded ? 'Show less' : 'Show more'}
-                </button>
+                <div className="conversation-show-toggles" data-flip-id={`toggle:${group.key}`}>
+                  {group.items.length > visibleLimit && (
+                    <button
+                      className="conversation-show-toggle"
+                      type="button"
+                      onClick={() => setExpandedGroups((state) => ({
+                        ...state,
+                        [group.key]: visibleLimit + GROUP_PAGE_SIZE,
+                      }))}
+                    >
+                      Show more
+                    </button>
+                  )}
+                  {visibleLimit > GROUP_LIMIT && (
+                    <button
+                      className="conversation-show-toggle"
+                      type="button"
+                      onClick={() => setExpandedGroups(({ [group.key]: _, ...state }) => state)}
+                    >
+                      Show less
+                    </button>
+                  )}
+                </div>
               )}
             </section>
           );

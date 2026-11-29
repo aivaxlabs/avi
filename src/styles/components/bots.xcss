@@ -141,14 +141,6 @@
   }
 }
 
-.sidebar-bots-empty {
-  margin: 0;
-  padding: 2px 4px 6px;
-  color: var(--text-4);
-  font-size: --font-xs;
-  line-height: 1.5;
-}
-
 .bot-avatar {
   position: relative;
   width: 22px;
@@ -1614,6 +1606,39 @@
   margin: 0;
   padding: 0;
   border: 0;
+}
+
+.bot-chat-preview {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 10px;
+  font-size: --font-xs;
+  background: var(--background-0);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+
+  .focused-bot-bubble {
+    justify-self: start;
+    padding: 5px 10px;
+  }
+}
+
+.bot-chat-preview-user {
+  justify-self: end;
+  padding: 5px 10px;
+  color: var(--text-1);
+  background: var(--background-3);
+  border-radius: 14px;
+}
+
+.bot-chat-preview-step {
+  color: var(--text-4);
+}
+
+.bot-chat-preview-text {
+  color: var(--text-1);
+  line-height: 1.4;
 }
 
 .bot-settings-choice {

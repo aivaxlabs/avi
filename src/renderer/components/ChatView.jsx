@@ -18,9 +18,11 @@ import { BlobAvatar } from './BlobAvatar.jsx';
 import { ChatFind } from './ChatFind.jsx';
 import { Composer } from './Composer.jsx';
 import { EmptyChatSummary } from './EmptyChatSummary.jsx';
+import { FocusedMessages } from './FocusedMessages.jsx';
 import { areComposerPropsEqual } from '../lib/composer-props.js';
 import { consolidateFileEdits } from '../lib/file-edits.js';
 import {
+  buildFocusedChatItems,
   groupAssistantTurns,
   isHumanUserMessage,
   isTurnDelimiterMessage,
@@ -32,7 +34,7 @@ import {
   canRetryAssistantMessage,
 } from '../lib/message-actions.js';
 import { useStreamingAutoScroll } from '../lib/use-streaming-auto-scroll.js';
-import { Message } from './Message.jsx';
+import { Message, MessageMentionContext } from './Message.jsx';
 import { MessageMarkers } from './MessageMarkers.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
 import { QuestionForm } from './QuestionForm.jsx';
@@ -213,6 +215,7 @@ export const ChatView = memo(function ChatView({
   onCompress,
   onCreateSideChat,
   onMentionSelection,
+  onReact,
   onAskSelection,
   onQuickQuestion,
   subagents,
@@ -263,6 +266,8 @@ export const ChatView = memo(function ChatView({
   homeEmpty = true,
   compact = false,
   avatar = null,
+  focusedChat = false,
+  inboxHidden = false,
   emptyBackgroundEnabled = true,
   emptyBackgroundThemeKey,
   backgroundUrl = null,
@@ -310,12 +315,26 @@ export const ChatView = memo(function ChatView({
   const renderedHumanMessageCount = historyWindow.conversationId === currentConversation?.id
     ? historyWindow.humanMessageCount
     : HISTORY_BATCH_SIZE;
-  const historyStartIndex = startIndexForRecentHumanMessages(
+  const historyStartIndex = focusedChat ? 0 : startIndexForRecentHumanMessages(
     visibleMessages,
     renderedHumanMessageCount,
   );
   const renderedMessages = visibleMessages.slice(historyStartIndex);
   const groupedMessages = groupAssistantTurns(renderedMessages);
+  const focusedItems = useMemo(
+    () => (focusedChat
+      ? buildFocusedChatItems(currentMessages.filter((message) => (
+        !['queued', 'steered'].includes(message.status)
+      ))).map((item, index, list) => ({
+        ...item,
+        retryable: Boolean(item.error)
+          && item.messageId === lastAssistantMessage?.id
+          && canResumeAssistantMessage(lastAssistantMessage, lastAssistantMessage, isRunning)
+          && index === list.findLastIndex((candidate) => candidate.error),
+      }))
+      : []),
+    [focusedChat, currentMessages],
+  );
   const hasOlderMessages = historyStartIndex > 0;
   const editStats = useMemo(() => {
     const lastUserMessageIndex = currentMessages.findLastIndex((message) => (
@@ -333,7 +352,9 @@ export const ChatView = memo(function ChatView({
   const lastMessage = visibleMessages.at(-1);
   const lastHumanMessage = visibleMessages.findLast(isHumanUserMessage);
   const humanMessages = visibleMessages.filter(isHumanUserMessage);
-  const isEmptyChat = visibleMessages.length === 0;
+  const isEmptyChat = focusedChat
+    ? focusedItems.length === 0 && !isRunning && !questionRequest && !activeApproval && !historyHasMore
+    : visibleMessages.length === 0;
   const streamScrollKey = [
     lastMessage?.id ?? '',
     lastMessage?.updatedAt ?? '',
@@ -373,6 +394,15 @@ export const ChatView = memo(function ChatView({
     onLoadOlderHistory,
     prepareForPrepend,
   ]);
+  useEffect(() => {
+    if (
+      focusedChat
+      && messagesLoaded
+      && focusedItems.length < HISTORY_BATCH_SIZE
+      && historyHasMore
+      && !historyLoading
+    ) void onLoadOlderHistory?.();
+  }, [focusedChat, focusedItems.length, historyHasMore, historyLoading, messagesLoaded, onLoadOlderHistory]);
   const handleChatScroll = useCallback((event) => {
     const { scrollTop } = event.currentTarget;
     const scrollingUp = scrollTop < previousChatScrollTopRef.current - 1;
@@ -418,6 +448,33 @@ export const ChatView = memo(function ChatView({
       ),
     });
   }, [currentConversation?.id, renderedHumanMessageCount, scrollToRenderedMessage, visibleMessages]);
+  const handleMarkerSelectRef = useRef(handleMarkerSelect);
+  useEffect(() => {
+    handleMarkerSelectRef.current = handleMarkerSelect;
+  }, [handleMarkerSelect]);
+  const messageMentionContext = useMemo(() => ({
+    messages: currentMessages,
+    onSelect: (messageId) => handleMarkerSelectRef.current(messageId),
+  }), [currentMessages]);
+  const handleReply = useCallback(({ id, text, attachment }) => {
+    const excerpt = String(text ?? attachment?.name ?? '').replace(/\s+/g, ' ').trim();
+    const escaped = excerpt
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+    onMentionSelection?.({
+      id: crypto.randomUUID(),
+      kind: 'context_marker',
+      markerType: 'reply',
+      markerKey: id,
+      name: excerpt.length > 120 ? `${excerpt.slice(0, 120)}…` : excerpt,
+      size: 0,
+      text: `<reply_to message_id="${id}">\nThe user is replying to your message: "${escaped}"\n</reply_to>`,
+    });
+  }, [onMentionSelection]);
+  const handleReact = useCallback((targetId, emoji) => {
+    if (currentConversation?.id) onReact?.({ conversationId: currentConversation.id, targetId, emoji });
+  }, [currentConversation?.id, onReact]);
   useEffect(() => {
     const messageId = pendingMarkerMessageIdRef.current;
     if (!messageId) return;
@@ -827,7 +884,7 @@ export const ChatView = memo(function ChatView({
   return (
     <Root
       ref={chatAreaRef}
-      className={`chat-area ${compact ? 'auxiliary-chat-view' : ''} ${currentConversation?.isBot ? 'bot-chat' : ''} ${avatar ? 'has-chat-avatar' : ''} ${isEmptyChat ? 'chat-empty' : ''} ${isEmptyChat && homeEmpty && !compact ? 'chat-empty-home' : ''}`}
+      className={`chat-area ${compact ? 'auxiliary-chat-view' : ''} ${currentConversation?.isBot ? 'bot-chat' : ''} ${focusedChat ? 'focused-chat' : ''} ${avatar ? 'has-chat-avatar' : ''} ${isEmptyChat ? 'chat-empty' : ''} ${isEmptyChat && homeEmpty && !compact ? 'chat-empty-home' : ''}`}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -895,13 +952,28 @@ export const ChatView = memo(function ChatView({
           <div className="empty-chat">
             <h1>How can I help you today?</h1>
             {emptyHint && <p>{emptyHint}</p>}
-            {!compact && homeEmpty && <EmptyChatSummary
+            {!compact && homeEmpty && !inboxHidden && <EmptyChatSummary
               bots={bots} botDataByBot={botDataByBot} botsLoading={botsLoading} botsError={botsError}
               onOpenInbox={onOpenInbox} />}
           </div>
         ) : (
           <div className="messages-column">
-            {groupedMessages.map(({ message, workedMessages, workedStartedAt }) => (
+            <MessageMentionContext value={messageMentionContext}>
+            {focusedChat && (
+              <FocusedMessages
+                items={focusedItems}
+                working={isRunning && !questionRequest && !activeApproval}
+                onOpenFileReference={onOpenFileReference}
+                onFileReferenceAction={onFileReferenceAction}
+                onReact={onReact ? handleReact : undefined}
+                onReply={onMentionSelection ? handleReply : undefined}
+                onResume={(messageId) => onResume(
+                  messageId,
+                  lastAssistantMessage?.model || currentConversation?.model || currentModel,
+                )}
+              />
+            )}
+            {!focusedChat && groupedMessages.map(({ message, workedMessages, workedStartedAt }) => (
               <MessageRow
                 key={message.id}
                 message={message}
@@ -998,6 +1070,7 @@ export const ChatView = memo(function ChatView({
                 )}
               />
             ))}
+            </MessageMentionContext>
             {semaphoreWait && (
               <article
                 className="message-row assistant-row semaphore-inline-row"
@@ -1195,7 +1268,7 @@ export const ChatView = memo(function ChatView({
         onGoalProgress={onQuickQuestion && currentConversation ? handleGoalProgress : undefined}
         pendingAttachment={pendingAttachment}
         onPendingAttachmentConsumed={onPendingAttachmentConsumed}
-        messageDeliveryMode={messageDeliveryMode}
+        messageDeliveryMode={focusedChat ? 'steer' : messageDeliveryMode}
         autoFocus={!currentConversation || Boolean(currentConversation.isSideChat)}
         defaultPermissionMode={defaultPermissionMode}
         botMode={botMode}

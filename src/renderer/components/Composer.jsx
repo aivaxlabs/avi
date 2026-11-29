@@ -39,6 +39,7 @@ import {
   TextCursorInput,
   Trash2,
   Workflow,
+  Reply,
   X,
   Zap,
   Ellipsis,
@@ -1946,7 +1947,9 @@ export function Composer({
                   onContextMenu={(event) => openAttachmentMenu(event, attachment)}
                 >
                   {attachment.kind === 'context_marker'
-                    ? attachment.markerType === 'workflow'
+                    ? attachment.markerType === 'reply'
+                      ? <Reply size={13} />
+                    : attachment.markerType === 'workflow'
                       ? <Workflow size={13} />
                       : attachment.markerType === 'agent'
                         ? <BotMessageSquare size={13} />

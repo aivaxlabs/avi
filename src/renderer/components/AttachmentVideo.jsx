@@ -53,3 +53,8 @@ export function AttachmentVideo({ attachment, ...props }) {
   const source = useAttachmentPreview(attachment);
   return source ? <video {...props} src={source} /> : null;
 }
+
+export function AttachmentPdf({ attachment, ...props }) {
+  const source = useAttachmentPreview(attachment);
+  return source ? <iframe {...props} title={attachment.name} src={`${source}#toolbar=0&navpanes=0&view=FitH`} /> : null;
+}

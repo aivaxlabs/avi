@@ -2,7 +2,7 @@ import { isAbsolute } from 'node:path';
 import { getBotSettings, listAllConversations } from '../database.js';
 
 function assertCrossBotInboxAllowed(botRuntime) {
-  if (botRuntime && !getBotSettings().crossBotInbox) {
+  if (botRuntime && (botRuntime.chatMode === 'focused' || !getBotSettings().crossBotInbox)) {
     throw new Error('Cross-bot Inbox access is disabled in Settings → Bots.');
   }
 }

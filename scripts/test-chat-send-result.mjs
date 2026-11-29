@@ -74,6 +74,7 @@ try {
   );
   assert.ok(placeholderEvent);
   assert.equal(placeholderEvent.message.status, 'streaming');
+  await waitFor(() => typeof resolveFirstStream === 'function');
   resolveFirstStream();
   await waitFor(() => !immediateRunner.runs.has(immediateConversation.id));
 
@@ -106,6 +107,80 @@ try {
   });
   assert.equal(steeredResult.queued, true);
   assert.equal(steeredResult.assistantMessage ?? null, null);
+  assert.equal(queuedRunner.runs.get(queuedConversation.id).controller.signal.aborted, false);
+
+  // Focused bot chats interrupt the active run at once and continue with the new message.
+  database.setBotSettings({ chatMode: 'focused' });
+  const focusedPrompts = [];
+  const focusedRunner = buildRunner({
+    getContributions: () => ({ tools: [] }),
+    stream: ({ messages, signal }) => {
+      focusedPrompts.push(JSON.stringify(messages));
+      if (focusedPrompts.length > 1) return Promise.resolve({ assistantContent: 'Done', toolCalls: [] });
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
+    },
+  });
+  const focusedConversation = createConversation({
+    model: model.id,
+    projectPath: process.cwd(),
+    conversationType: 'bot',
+  });
+  await focusedRunner.send({ conversationId: focusedConversation.id, model: model.id, text: 'Long work' });
+  const focusedRun = focusedRunner.runs.get(focusedConversation.id);
+  await waitFor(() => focusedPrompts.length === 1);
+  await focusedRunner.send({ conversationId: focusedConversation.id, model: model.id, text: 'Stop and look at this', userInitiated: true });
+  assert.equal(focusedRun.controller.signal.aborted, true);
+  await waitFor(() => focusedPrompts.length === 2 && !focusedRunner.runs.has(focusedConversation.id));
+  assert.match(focusedPrompts[1], /Stop and look at this/);
+
+  // Reactions send a hidden <reaction> envelope with a truncated excerpt to bot chats.
+  const reactBot = database.createBot({
+    name: 'React Bot',
+    iconSeed: 'react-bot',
+    personality: 'default',
+    model: model.id,
+    conversationId: focusedConversation.id,
+    workingFolder: process.cwd(),
+  });
+  database.insertMessage({
+    id: 'bot-msg-1',
+    conversationId: reactBot.conversationId,
+    role: 'assistant',
+    status: 'completed',
+    content: '',
+    segments: [{
+      id: 'seg-1',
+      type: 'tool-call',
+      name: 'send_user_message',
+      status: 'completed',
+      argumentsText: JSON.stringify({ content: [{ type: 'text', text: 'A'.repeat(320) }] }),
+      resultText: 'Message delivered to the user.',
+    }],
+  });
+  const reactResult = await focusedRunner.react({
+    conversationId: reactBot.conversationId,
+    targetId: 'bot-msg-1:0:0',
+    emoji: '❤️',
+  });
+  assert.equal(reactResult.message.hidden, true);
+  assert.match(reactResult.message.content, /^<reaction message_id="bot-msg-1:0:0" emoji="❤️">/);
+  assert.match(reactResult.message.content, /A{280}…/);
+  await waitFor(() => !focusedRunner.runs.has(reactBot.conversationId));
+  const removeResult = await focusedRunner.react({
+    conversationId: reactBot.conversationId,
+    targetId: 'bot-msg-1:0:0',
+    emoji: null,
+  });
+  assert.match(removeResult.message.content, /^<reaction message_id="bot-msg-1:0:0" removed="true">/);
+  await waitFor(() => !focusedRunner.runs.has(reactBot.conversationId));
+  await assert.rejects(
+    () => focusedRunner.react({ conversationId: reactBot.conversationId, targetId: 'bot-msg-1:0:0', emoji: '🦄' }),
+    /emoji must be one of/,
+  );
+  await assert.rejects(
+    () => focusedRunner.react({ conversationId: immediateConversation.id, targetId: 'bot-msg-1:0:0', emoji: '👍' }),
+    /only available in bot chats/,
+  );
 
   closeDatabase();
   database = null;

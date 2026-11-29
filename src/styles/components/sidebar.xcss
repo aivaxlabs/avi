@@ -410,9 +410,14 @@
     transition: opacity 120ms var(--base-transition);
   }
 
+  .conversation-show-toggles {
+    display: flex;
+    gap: 2px;
+    margin: 2px 0 4px 23px;
+  }
+
   .conversation-show-toggle {
     width: fit-content;
-    margin: 2px 0 4px 23px;
     padding: 4px 6px;
     color: var(--text-1);
     background: transparent;

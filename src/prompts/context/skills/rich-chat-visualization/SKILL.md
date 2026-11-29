@@ -36,6 +36,19 @@ Ask :mention{thread-id="3b9e7a10-..."} for the migration status.
 - It renders as a link showing the bot or thread title and delivers the whole message to the mentioned target. Mention only when the target must act on or know the message.
 - Inside inline code or code fences the directive stays literal and is not delivered.
 
+## Message mentions
+
+Use `message-mention` to reply to an earlier user message or to a part of it, like a quoted reply in a messaging app:
+
+```markdown
+::message-mention{quote="deploy on friday"}
+
+Friday works, the build is green.
+```
+
+- It refers to the closest earlier user message, above the mention, that contains `quote`; without `quote`, to the closest earlier user message.
+- It renders as a quoted line that scrolls to the referenced message when clicked. Keep `quote` short and copied verbatim.
+
 ## Callouts
 
 Use a `callout` leaf directive as a short visual marker: a few words that name the status, such as `Not tested`, `Blocked by credentials`, `Assumption`, or `Breaking change`. Never put a full sentence or explanation in the label; write it in the following paragraph.

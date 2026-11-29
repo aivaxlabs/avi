@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import {
   claimBotPriorityItem,
   clearBotPriorityQueue,
@@ -18,6 +18,7 @@ import {
   getConversation,
   getLatestBoundaryMessageId,
   getMessage,
+  getMessages,
   enqueueBotPriorityItem,
   listAllConversations,
   listBotPriorityItems,
@@ -61,7 +62,14 @@ import {
 } from './bot-work-state.js';
 import { filePathToAttachment } from './files.js';
 import { profilePaths } from './profiles.js';
+import { taskTools } from './tools/tasks.js';
 import { traceError, traceInfo } from './trace-log.js';
+import {
+  quoteMatches,
+  reactionEmojis,
+  userMessageDeliveredResult,
+  userReactionDeliveredResult,
+} from '../shared/bot-chat.js';
 import { QUESTIONS_SCHEMA, formatQuestionAnswers } from '../shared/questions.js';
 
 const TICK_INTERVAL_MS = 30_000;
@@ -422,6 +430,7 @@ export class BotManager {
       return {
         ...bot,
         effectiveExecutionMode: bot.executionMode ?? getBotSettings().executionMode,
+        chatMode: getBotSettings().chatMode,
         resolvedWorkingFolder: workingFolder,
         resolvedDataFolder: resolveBotDataFolder(bot),
         conversation: getConversation(bot.conversationId),
@@ -603,7 +612,9 @@ export class BotManager {
     this.activating.delete(id);
     const bot = getBot(id);
     if (!bot) throw new Error('Bot not found.');
+    const activeRun = this.chatRunner?.runs.get(bot.conversationId);
     this.chatRunner?.stop(bot.conversationId, { includeSubagents: true, stoppedByUser: true });
+    if (activeRun) await Promise.allSettled([activeRun.completion]);
     updateBotScheduler(bot.id, { activeAssistantMessageId: null });
     const conversation = clearConversationMessages(bot.conversationId);
     this.broadcast('bots:updated');
@@ -1294,7 +1305,96 @@ export class BotManager {
     if (!bot) return null;
     const workingFolder = resolveBotWorkingFolder(bot);
     const dataFolder = resolveBotDataFolder(bot);
+    const { chatMode } = getBotSettings();
+    const focusedChatTools = chatMode === 'focused'
+      ? [
+          {
+            name: 'send_user_message',
+            description: 'Send a chat message to the user. In Focused chat mode this is the only way the user sees what you write: reasoning, tool calls, and text outside send_user_message and send_user_prompt are hidden. Each item is shown as its own chat bubble: text items render Markdown and should usually be one short sentence, like a real chat; file items show images, videos, and PDFs as previews and other files as attachments the user can open.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                content: {
+                  type: 'array',
+                  minItems: 1,
+                  items: {
+                    type: 'object',
+                    properties: {
+                      type: { type: 'string', enum: ['text', 'file'] },
+                      text: { type: 'string', description: 'Markdown text of a text item.' },
+                      file: { type: 'string', description: 'Absolute path of an existing file to attach.' },
+                    },
+                    required: ['type'],
+                    additionalProperties: false,
+                  },
+                },
+              },
+              required: ['content'],
+              additionalProperties: false,
+            },
+            execute: async ({ content }) => {
+              if (!Array.isArray(content) || content.length === 0) {
+                throw new Error('content must be a non-empty array of text or file items.');
+              }
+              for (const item of content) {
+                if (!['text', 'file'].includes(item?.type)) throw new Error('Each content item type must be text or file.');
+                if (item.type === 'text' && !String(item.text ?? '').trim()) {
+                  throw new Error('Text items require non-empty text.');
+                }
+                if (item.type === 'file') {
+                  if (!isAbsolute(String(item.file ?? ''))) throw new Error('File items require an absolute path.');
+                  if (!(await stat(item.file).catch(() => null))?.isFile()) {
+                    throw new Error(`File not found: ${item.file}`);
+                  }
+                }
+              }
+              return userMessageDeliveredResult;
+            },
+          },
+          {
+            name: 'send_user_reaction',
+            description: 'React with an emoji to one of the user\'s chat messages, like a reaction in a messaging app. Without quote it reacts to the latest user message; with quote, a short excerpt, it reacts to the closest earlier user message containing it. A new reaction replaces your previous one on that message. Use it when an emoji says enough, such as 👍 to acknowledge or 👀 when you start looking into something, instead of a text message saying the same.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                emoji: { type: 'string', enum: Object.keys(reactionEmojis) },
+                quote: { type: 'string', description: 'Optional short excerpt of the user message to react to.' },
+              },
+              required: ['emoji'],
+              additionalProperties: false,
+            },
+            execute: async ({ emoji, quote = '' }) => {
+              if (!Object.hasOwn(reactionEmojis, emoji)) {
+                throw new Error(`emoji must be one of: ${Object.keys(reactionEmojis).join(' ')}`);
+              }
+              if (!getMessages(conversationId).some((message) => (
+                message.role === 'user'
+                && !message.fromAgent
+                && !message.hidden
+                && (!quote.trim() || quoteMatches(message.content, quote))
+              ))) {
+                throw new Error(quote.trim()
+                  ? 'No user message contains that quote.'
+                  : 'There is no user message to react to.');
+              }
+              return userReactionDeliveredResult;
+            },
+          },
+          {
+            ...taskTools.find((tool) => tool.name === 'ask_question'),
+            name: 'send_user_prompt',
+            description: 'Ask the user focused questions in the chat and wait for actual answers before continuing. Never infer or invent answers. single_choice shows radio buttons (one answer), multiple_choice shows checkboxes (any number of answers), and free_text shows a text box. Each option is a short label, optionally with a Markdown description that explains its consequence. The user can always type an "Other" answer for choice questions. Use it only when the user can answer now; decisions that can wait belong in an Inbox pendency.',
+          },
+        ]
+      : [];
     const tools = [
+      ...focusedChatTools,
       {
         name: 'bot_semaphore_inspect',
         description: 'Inspect one application-wide semaphore, including every holder and the complete FIFO queue. Bot semaphore access is global and is not limited to this bot or threads it created.',
@@ -1364,124 +1464,6 @@ export class BotManager {
         execute: ({ name }) => this.chatRunner.releaseAllSemaphoreHolders(String(name).trim()),
       },
       {
-        name: 'bot_pendencies_list',
-        description: 'Read this bot’s user-facing pendencies and the material activity diary. Pendencies with a pending approval or a latest bot message are waiting on the user; pendencies whose latest message is from the user or from another bot (role agent, with sender) are waiting on you.',
-        approval: 'never',
-        canEditFile: false,
-        canPerformDestructiveActions: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            status: { type: 'string', enum: [...BOT_PENDENCY_STATUSES], description: 'Filter by status. Omit to list all pendencies.' },
-          },
-          additionalProperties: false,
-        },
-        execute: async (input) => {
-          await ensureBotFolders(bot);
-          const { inbox, activity } = await readBotWorkState(dataFolder);
-          const pendencies = input?.status
-            ? inbox.filter((entry) => entry.status === input.status)
-            : inbox;
-          return { pendencies, activity };
-        },
-      },
-      {
-        name: 'bot_pendency_create',
-        description: 'Create one user-facing pendency with an explanatory first message. Use it when the user must decide, approve, answer, or review something. Do not create pendencies for routine reads or tool calls.',
-        approval: 'never',
-        canEditFile: false,
-        canPerformDestructiveActions: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Short recognizable label.' },
-            content: { type: 'string', description: 'The first message: what this pendency needs from the user and why. Markdown structured like a short work email: lead sentence, short paragraphs separated by blank lines, lists for parallel items, and the requested action at the end.' },
-            requiresUserResponse: { type: 'boolean', description: 'True when the user must respond or act (default). Set false for an informational message: viewing it clears its attention indicator without completing the pendency. Ignored (always true) when questions are attached.' },
-            attachmentPaths: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Paths of files to attach to the first message.',
-            },
-            questions: { ...QUESTIONS_SCHEMA, description: PENDENCY_QUESTIONS_DESCRIPTION },
-          },
-          required: ['title', 'content'],
-          additionalProperties: false,
-        },
-        execute: async ({ title, content, attachmentPaths = [], requiresUserResponse = true, questions }) => {
-          await ensureBotFolders(bot);
-          const pendency = await createBotPendency(dataFolder, {
-            title,
-            content,
-            requiresUserResponse,
-            questions,
-            attachments: attachmentPaths.map((path) => filePathToAttachment(path)),
-          });
-          this.broadcast('bots:work-state');
-          await this.forwardPendencyMentions(bot, pendency);
-          return pendency;
-        },
-      },
-      {
-        name: 'bot_pendency_message',
-        description: 'Append a message to an existing pendency. Messaging a completed pendency reopens it for the user.',
-        approval: 'never',
-        canEditFile: false,
-        canPerformDestructiveActions: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Pendency id returned by bot_pendencies_list or bot_pendency_create.' },
-            content: { type: 'string', description: 'Markdown structured like a short work email: lead sentence, short paragraphs separated by blank lines, lists for parallel items, and the requested action at the end.' },
-            requiresUserResponse: { type: 'boolean', description: 'True when the user must respond or act (default). Set false for an informational message: viewing it clears its attention indicator without completing the pendency. Ignored (always true) when questions are attached.' },
-            attachmentPaths: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Paths of files to attach to the message.',
-            },
-            questions: { ...QUESTIONS_SCHEMA, description: PENDENCY_QUESTIONS_DESCRIPTION },
-          },
-          required: ['id', 'content'],
-          additionalProperties: false,
-        },
-        execute: async ({ id, content, attachmentPaths = [], requiresUserResponse = true, questions }) => {
-          await ensureBotFolders(bot);
-          const pendency = await appendBotPendencyMessage(dataFolder, {
-            pendencyId: id,
-            role: 'bot',
-            content,
-            requiresUserResponse,
-            questions,
-            attachments: attachmentPaths.map((path) => filePathToAttachment(path)),
-          });
-          const dismissedApprovalId = pendency.messages.at(-1).dismissedApprovalId;
-          if (dismissedApprovalId) this.approvals.delete(dismissedApprovalId);
-          this.broadcast('bots:work-state');
-          await this.forwardPendencyMentions(bot, pendency);
-          return pendency;
-        },
-      },
-      {
-        name: 'bot_pendency_complete',
-        description: 'Mark a pendency as completed once its request is fully satisfied. A pending user approval blocks completion.',
-        approval: 'never',
-        canEditFile: false,
-        canPerformDestructiveActions: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            id: { type: 'string', description: 'Pendency id returned by bot_pendencies_list or bot_pendency_create.' },
-          },
-          required: ['id'],
-          additionalProperties: false,
-        },
-        execute: async ({ id }) => {
-          await ensureBotFolders(bot);
-          const pendency = await completeBotPendency(dataFolder, id);
-          this.broadcast('bots:work-state');
-          return pendency;
-        },
-      },
-      {
         name: 'bot_activity_append',
         description: 'Write one material event to the activity diary. The diary has no automatic entries: record progress, discoveries, decisions, completions, and failures explicitly when they are material.',
         approval: 'never',
@@ -1504,24 +1486,146 @@ export class BotManager {
           return entry;
         },
       },
-      {
-        name: 'queue_user_approval',
-        description: 'Attach one protected approval request only when the next material decision or sensitive action is not already authorized by the user’s request, the bot owner’s instructions, or a prior approval. Never ask the user to approve the same scope twice. Continue with other independent work after queuing it.',
-        approval: 'never',
-        canEditFile: false,
-        canPerformDestructiveActions: false,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            title: { type: 'string', description: 'Short recognizable label for the approval request.' },
-            context: { type: 'string', description: 'Why this exact action needs the user.' },
-            prompt: { type: 'string', description: 'Exact instructions to resume this work after approval.' },
+      ...(chatMode === 'complete'
+        ? [
+          {
+            name: 'bot_pendencies_list',
+            description: 'Read this bot’s user-facing pendencies and the material activity diary. Pendencies with a pending approval or a latest bot message are waiting on the user; pendencies whose latest message is from the user or from another bot (role agent, with sender) are waiting on you.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                status: { type: 'string', enum: [...BOT_PENDENCY_STATUSES], description: 'Filter by status. Omit to list all pendencies.' },
+              },
+              additionalProperties: false,
+            },
+            execute: async (input) => {
+              await ensureBotFolders(bot);
+              const { inbox, activity } = await readBotWorkState(dataFolder);
+              const pendencies = input?.status
+                ? inbox.filter((entry) => entry.status === input.status)
+                : inbox;
+              return { pendencies, activity };
+            },
           },
-          required: ['title', 'context', 'prompt'],
-          additionalProperties: false,
-        },
-        execute: (input) => this.queueUserApproval(conversationId, input),
-      },
+          {
+            name: 'bot_pendency_create',
+            description: 'Create one user-facing pendency with an explanatory first message. Use it when the user must decide, approve, answer, or review something. Do not create pendencies for routine reads or tool calls.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Short recognizable label.' },
+                content: { type: 'string', description: 'The first message: what this pendency needs from the user and why. Markdown structured like a short work email: lead sentence, short paragraphs separated by blank lines, lists for parallel items, and the requested action at the end.' },
+                requiresUserResponse: { type: 'boolean', description: 'True when the user must respond or act (default). Set false for an informational message: viewing it clears its attention indicator without completing the pendency. Ignored (always true) when questions are attached.' },
+                attachmentPaths: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Paths of files to attach to the first message.',
+                },
+                questions: { ...QUESTIONS_SCHEMA, description: PENDENCY_QUESTIONS_DESCRIPTION },
+              },
+              required: ['title', 'content'],
+              additionalProperties: false,
+            },
+            execute: async ({ title, content, attachmentPaths = [], requiresUserResponse = true, questions }) => {
+              await ensureBotFolders(bot);
+              const pendency = await createBotPendency(dataFolder, {
+                title,
+                content,
+                requiresUserResponse,
+                questions,
+                attachments: attachmentPaths.map((path) => filePathToAttachment(path)),
+              });
+              this.broadcast('bots:work-state');
+              await this.forwardPendencyMentions(bot, pendency);
+              return pendency;
+            },
+          },
+          {
+            name: 'bot_pendency_message',
+            description: 'Append a message to an existing pendency. Messaging a completed pendency reopens it for the user.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Pendency id returned by bot_pendencies_list or bot_pendency_create.' },
+                content: { type: 'string', description: 'Markdown structured like a short work email: lead sentence, short paragraphs separated by blank lines, lists for parallel items, and the requested action at the end.' },
+                requiresUserResponse: { type: 'boolean', description: 'True when the user must respond or act (default). Set false for an informational message: viewing it clears its attention indicator without completing the pendency. Ignored (always true) when questions are attached.' },
+                attachmentPaths: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: 'Paths of files to attach to the message.',
+                },
+                questions: { ...QUESTIONS_SCHEMA, description: PENDENCY_QUESTIONS_DESCRIPTION },
+              },
+              required: ['id', 'content'],
+              additionalProperties: false,
+            },
+            execute: async ({ id, content, attachmentPaths = [], requiresUserResponse = true, questions }) => {
+              await ensureBotFolders(bot);
+              const pendency = await appendBotPendencyMessage(dataFolder, {
+                pendencyId: id,
+                role: 'bot',
+                content,
+                requiresUserResponse,
+                questions,
+                attachments: attachmentPaths.map((path) => filePathToAttachment(path)),
+              });
+              const dismissedApprovalId = pendency.messages.at(-1).dismissedApprovalId;
+              if (dismissedApprovalId) this.approvals.delete(dismissedApprovalId);
+              this.broadcast('bots:work-state');
+              await this.forwardPendencyMentions(bot, pendency);
+              return pendency;
+            },
+          },
+          {
+            name: 'bot_pendency_complete',
+            description: 'Mark a pendency as completed once its request is fully satisfied. A pending user approval blocks completion.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: 'Pendency id returned by bot_pendencies_list or bot_pendency_create.' },
+              },
+              required: ['id'],
+              additionalProperties: false,
+            },
+            execute: async ({ id }) => {
+              await ensureBotFolders(bot);
+              const pendency = await completeBotPendency(dataFolder, id);
+              this.broadcast('bots:work-state');
+              return pendency;
+            },
+          },
+          {
+            name: 'queue_user_approval',
+            description: 'Attach one protected approval request only when the next material decision or sensitive action is not already authorized by the user’s request, the bot owner’s instructions, or a prior approval. Never ask the user to approve the same scope twice. Continue with other independent work after queuing it.',
+            approval: 'never',
+            canEditFile: false,
+            canPerformDestructiveActions: false,
+            inputSchema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string', description: 'Short recognizable label for the approval request.' },
+                context: { type: 'string', description: 'Why this exact action needs the user.' },
+                prompt: { type: 'string', description: 'Exact instructions to resume this work after approval.' },
+              },
+              required: ['title', 'context', 'prompt'],
+              additionalProperties: false,
+            },
+            execute: (input) => this.queueUserApproval(conversationId, input),
+          },
+        ]
+        : []),
       ...(bot.activationMode === 'smart'
         ? [{
             name: 'set_bot_idle',
@@ -1546,7 +1650,7 @@ export class BotManager {
           }]
         : []),
     ];
-    return { bot, workingFolder, dataFolder, tools };
+    return { bot, workingFolder, dataFolder, tools, chatMode };
   }
 
   describeInvocationBot(conversationId) {
@@ -1564,6 +1668,7 @@ export class BotManager {
       workFiles: Object.keys(WORK_FILES),
       activationMode: bot.activationMode,
       executionMode: bot.executionMode ?? getBotSettings().executionMode,
+      chatMode: getBotSettings().chatMode,
       permissionMode: bot.permissionMode,
       activationPeriodMinutes: bot.activationPeriodMinutes,
       pendingApprovals: queueCount,

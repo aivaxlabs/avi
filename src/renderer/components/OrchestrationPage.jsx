@@ -75,11 +75,12 @@ const toLocalInput = (date) => {
   return local.toISOString().slice(0, 16);
 };
 
-export function OrchestrationPage({ models, onOpenThread, bots = emptyBots, botDataByBot = emptyBotData, botsLoading = false, onRefreshBots, onOpenBotPendency }) {
+export function OrchestrationPage({ inboxHidden = false, models, onOpenThread, bots = emptyBots, botDataByBot = emptyBotData, botsLoading = false, onRefreshBots, onOpenBotPendency }) {
   const initialFrom = new Date();
   initialFrom.setDate(1);
   initialFrom.setHours(0, 0, 0, 0);
-  const [activeTab, setActiveTab] = useState('inbox');
+  const [selectedTab, setActiveTab] = useState('inbox');
+  const activeTab = inboxHidden && selectedTab === 'inbox' ? 'tasks' : selectedTab;
   const [inboxQuery, setInboxQuery] = useState('');
   const [inboxFilter, setInboxFilter] = useState('all');
   const [inboxLimit, setInboxLimit] = useState(50);
@@ -405,7 +406,7 @@ export function OrchestrationPage({ models, onOpenThread, bots = emptyBots, botD
       <header className="orchestration-header" ref={rangePickerRef}>
         <div>
           <span className="orchestration-eyebrow">Operational overview</span>
-          <h1>Inbox</h1>
+          <h1>{inboxHidden ? 'Tasks overview' : 'Inbox'}</h1>
           <p>Track thread activity and consumption over time.</p>
         </div>
         {activeTab === 'models' && (
@@ -495,7 +496,7 @@ export function OrchestrationPage({ models, onOpenThread, bots = emptyBots, botD
         </button>
       </header>
 
-      <div className="orchestration-tabs" role="tablist" aria-label="Inbox views">
+      <div className="orchestration-tabs" role="tablist" aria-label={inboxHidden ? 'Overview views' : 'Inbox views'}>
         <button
           type="button"
           role="tab"
@@ -515,9 +516,11 @@ export function OrchestrationPage({ models, onOpenThread, bots = emptyBots, botD
         >
           Models summary
         </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'inbox'} onClick={() => { setActiveTab('inbox'); setRangeOpen(false); }}>
-          Inbox · {inboxRows.filter(({ pendency }) => hasOpenBotUserAction(pendency)).length}
-        </button>
+        {!inboxHidden && (
+          <button type="button" role="tab" aria-selected={activeTab === 'inbox'} onClick={() => { setActiveTab('inbox'); setRangeOpen(false); }}>
+            Inbox · {inboxRows.filter(({ pendency }) => hasOpenBotUserAction(pendency)).length}
+          </button>
+        )}
       </div>
 
       {activeTab === 'inbox' ? (

@@ -73,6 +73,29 @@ const pending = projectMessageForClient({
 assert.equal(pending.segments[0].hasResult, false);
 assert.equal(pending.segments[0].hasArguments, true);
 
+const userMessage = projectMessageForClient({
+  ...message,
+  segments: [{
+    id: 'tool-call-3',
+    type: 'tool-call',
+    name: 'send_user_message',
+    status: 'completed',
+    argumentsText: '{"content":[{"type":"text","text":"Oi"}]}',
+    resultText: 'Message delivered to the user.',
+  }, {
+    id: 'tool-call-4',
+    type: 'tool-call',
+    name: 'send_user_reaction',
+    status: 'completed',
+    argumentsText: '{"emoji":"👍"}',
+    resultText: 'Reaction delivered to the user.',
+  }],
+});
+assert.equal(userMessage.segments[0].argumentsText, '{"content":[{"type":"text","text":"Oi"}]}');
+assert.equal(userMessage.segments[0].resultText, 'Message delivered to the user.');
+assert.equal(userMessage.segments[1].argumentsText, '{"emoji":"👍"}');
+assert.equal(userMessage.segments[1].resultText, 'Reaction delivered to the user.');
+
 const event = { type: 'message', conversationId: message.conversationId, message };
 const projectedEvent = projectChatEventForClient(event);
 assert.notEqual(projectedEvent, event);

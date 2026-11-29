@@ -12,6 +12,7 @@ process.env.USERPROFILE = resolvedProfile;
 let database;
 try {
   database = await import('../src/main/database.js');
+  database.setBotSettings({ chatMode: 'complete' });
   const {
     BotManager,
     ensureBotFolders,

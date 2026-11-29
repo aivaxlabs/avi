@@ -211,6 +211,7 @@ export default function App() {
   const [botDataByBot, setBotDataByBot] = useState({});
   const [botsError, setBotsError] = useState('');
   const [botsLoading, setBotsLoading] = useState(true);
+  const [botChatMode, setBotChatMode] = useState(null);
   const [botSchedulerSnooze, setBotSchedulerSnooze] = useState({
     active: false,
     mode: null,
@@ -701,6 +702,7 @@ export default function App() {
               : shared;
           });
           setBotsError('');
+          setBotChatMode(state.chatMode ?? null);
           setBotSchedulerSnooze(state.schedulerSnooze ?? {
             active: false,
             mode: null,
@@ -718,10 +720,16 @@ export default function App() {
 
   useEffect(() => {
     void refreshBots();
-    return api.onBotsEvent(() => {
+    return api.onBotsEvent((event) => {
+      if (event?.type === 'bots:chat-mode') {
+        deleteMessageCache(event.conversationIds ?? []);
+        if (event.conversationIds?.includes(selectedConversationIdRef.current)) {
+          void loadMessagePage(selectedConversationIdRef.current);
+        }
+      }
       void refreshBots();
     });
-  }, [refreshBots]);
+  }, [deleteMessageCache, loadMessagePage, refreshBots]);
 
   useEffect(() => {
     if (!selectedId || settingsOpen || foldersOpen || orchestrationOpen || activeActionPageId || fullPageActive) return;
@@ -1514,8 +1522,12 @@ export default function App() {
       }
     }
     setMessagesByConversation((state) => {
-      let messages = upsertMessage(state[result.conversation.id] ?? [], result.message);
-      if (result.assistantMessage) messages = upsertMessage(messages, result.assistantMessage);
+      let messages = state[result.conversation.id] ?? [];
+      const knownIds = new Set(messages.map((message) => message.id));
+      // Chat events reach the renderer before this reply, so a message already in state is newer than the returned copy.
+      for (const message of [result.message, result.assistantMessage]) {
+        if (message && !knownIds.has(message.id)) messages = upsertMessage(messages, message);
+      }
       return {
         ...state,
         [result.conversation.id]: applyPendingOrder(messages, result),
@@ -2097,6 +2109,13 @@ export default function App() {
       throw nextError;
     }
   });
+  const chatOnReact = useStableCallback(async (payload) => {
+    try {
+      await api.chat.react(payload);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : String(nextError));
+    }
+  });
   const chatOnImplementPlan = useStableCallback(implementPlan);
   const chatOnAnswerQuestion = useStableCallback(resolveQuestionRequest);
   const chatOnResolveApproval = useStableCallback(resolveToolApproval);
@@ -2236,13 +2255,13 @@ export default function App() {
       || conversation.needsAttention
       || completedUnseen[conversation.id]
     )).length,
-    inbox: Object.values(botDataByBot).reduce((count, data) => count + (
+    inbox: botChatMode === 'focused' ? 0 : Object.values(botDataByBot).reduce((count, data) => count + (
       (data.inbox ?? []).filter((item) => {
         const latest = item.messages?.at(-1);
         return item.status === 'open' && latest?.role === 'bot' && !latest.readAt;
       }).length
     ), 0),
-  }), [conversations, approvalPending, inputPending, completedUnseen, botDataByBot]);
+  }), [conversations, approvalPending, inputPending, completedUnseen, botDataByBot, botChatMode]);
   const sidebarOnSetConversationTags = useStableCallback(setConversationTags);
   const sidebarOnSetFolderColor = useStableCallback(setFolderColor);
   const sidebarOnSaveChatTags = useStableCallback(saveChatTags);
@@ -2670,6 +2689,7 @@ export default function App() {
             : activeActionPageId ?? (orchestrationOpen ? 'inbox' : 'home')}
         onSelect={onSelectActivity}
         counts={activityCounts}
+        inboxHidden={botChatMode === 'focused'}
         actionPages={actionPages}
         updateAvailable={updateState?.available === true}
       />
@@ -2869,6 +2889,7 @@ export default function App() {
             {orchestrationOpen && (
               <div className="orchestration-container" inert={narrowWindow && sidePanelVisible}>
                 <OrchestrationPage
+                  inboxHidden={botChatMode === 'focused'}
                   bots={bots}
                   botDataByBot={botDataByBot}
                   botsLoading={botsLoading}
@@ -2904,9 +2925,11 @@ export default function App() {
                 name: selectedBot.id,
                 shape: selectedBot.avatarShape,
                 color: selectedBot.avatarColor,
-                state: botAvatarState(selectedBot),
+                state: running[selectedId] ? 'working' : botAvatarState(selectedBot),
               } : null}
               onShowBotInPanel={selectedBot ? chatOnShowBotInPanel : undefined}
+              focusedChat={selectedBot?.chatMode === 'focused'}
+              inboxHidden={botChatMode === 'focused'}
               emptyBackgroundEnabled={getTheme(appearance.themeId).emptyChatBackground !== false}
               emptyBackgroundThemeKey={`${appearance.themeId}:${resolvedScheme(appearance.scheme)}`}
               backgroundUrl={chatBackgroundUrl}
@@ -2935,6 +2958,7 @@ export default function App() {
               onCompress={chatOnCompress}
               onCreateSideChat={currentConversation ? chatOnCreateSideChat : undefined}
               onMentionSelection={setPendingComposerAttachment}
+              onReact={selectedBot ? chatOnReact : undefined}
               onAskSelection={currentConversation ? chatOnCreateSideChat : undefined}
               onQuickQuestion={chatOnQuickQuestion}
               subagents={subagentStatusList}
@@ -3049,6 +3073,7 @@ export default function App() {
             {!orchestrationOpen && auxiliaryPanelRendered && (
               <AuxiliaryPanel
                 closing={!auxiliaryPanelVisible}
+                inboxHidden={botChatMode === 'focused'}
                 expanded={auxiliaryExpanded}
                 onToggleExpanded={narrowWindow ? undefined : auxiliaryOnToggleExpanded}
                 sideChats={sideChats}

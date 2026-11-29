@@ -311,6 +311,30 @@
 
 .error-line {
   color: var(--text-1);
+
+  p {
+    margin: 0;
+  }
+
+  .try-again-action {
+    width: fit-content;
+    height: 28px;
+    margin-top: 8px;
+    padding: 4px 9px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-1);
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    font: inherit;
+
+    &:disabled {
+      opacity: .45;
+      cursor: wait;
+    }
+  }
 }
 
 @property --thinking-fade-top {

@@ -12,6 +12,7 @@ process.env.USERPROFILE = resolvedProfile;
 let database;
 try {
   database = await import('../src/main/database.js');
+  database.setBotSettings({ chatMode: 'complete' });
   const { BotManager, resolveBotDataFolder } = await import('../src/main/bot-manager.js');
   const { CLIENT_TOOLS } = await import('../src/main/client-tools.js');
   const { appendBotPendencyMessage } = await import('../src/main/bot-work-state.js');
@@ -274,10 +275,9 @@ try {
     },
     { action: 'release-all', name: 'release-coordination' },
   ]);
-  const botInstructions = await readFile(
-    new URL('../src/prompts/bot-instructions.md', import.meta.url),
-    'utf8',
-  );
+  const botInstructions = (await Promise.all(['bot-instructions.md', 'bot-chat/complete.md'].map((file) => (
+    readFile(new URL(`../src/prompts/${file}`, import.meta.url), 'utf8')
+  )))).join('\n');
   for (const instruction of [
     'bot_pendencies_list',
     'bot_pendency_create',
@@ -578,6 +578,61 @@ try {
     /Pendency is completed/,
   );
   database.setBotSettings({ crossBotInbox: false });
+
+  assert.throws(() => database.setBotSettings({ chatMode: 'quiet' }), /complete or focused/);
+  database.setBotSettings({ chatMode: 'focused', crossBotInbox: true });
+  const focusedToolNames = botManager.getBotRuntimeContext(created.bot.conversationId).tools.map((item) => item.name);
+  for (const inboxTool of ['bot_pendencies_list', 'bot_pendency_create', 'bot_pendency_message', 'bot_pendency_complete', 'queue_user_approval']) {
+    assert.ok(!focusedToolNames.includes(inboxTool), `Focused bots must not receive ${inboxTool}`);
+  }
+  assert.ok(focusedToolNames.includes('bot_activity_append'), 'Focused bots keep the Activity diary');
+  await assert.rejects(
+    () => tool('bots_read_work_log').execute({ id: created.bot.id }, { ...context, botRuntime: botManager.getBotRuntimeContext(peer.bot.conversationId) }),
+    /Cross-bot Inbox access is disabled/,
+  );
+  database.setBotSettings({ crossBotInbox: false });
+  const focusedTools = botManager.getBotRuntimeContext(created.bot.conversationId).tools;
+  const sendUserMessage = focusedTools.find((item) => item.name === 'send_user_message');
+  const sendUserPrompt = focusedTools.find((item) => item.name === 'send_user_prompt');
+  assert.ok(sendUserMessage && sendUserPrompt, 'Focused bots receive the user chat tools');
+  assert.deepEqual(sendUserPrompt.inputSchema, CLIENT_TOOLS.find((item) => item.name === 'ask_question').inputSchema);
+  assert.equal(botManager.describeInvocationBot(created.bot.conversationId).chatMode, 'focused');
+  const attachmentPath = join(workspace, 'focused-report.txt');
+  await writeFile(attachmentPath, 'report');
+  assert.equal(await sendUserMessage.execute({
+    content: [{ type: 'text', text: 'Here is the report:' }, { type: 'file', file: attachmentPath }],
+  }), 'Message delivered to the user.');
+  await assert.rejects(() => sendUserMessage.execute({ content: [{ type: 'text', text: ' ' }] }), /non-empty/);
+  await assert.rejects(() => sendUserMessage.execute({ content: [] }), /non-empty array/);
+  await assert.rejects(() => sendUserMessage.execute({ content: 'Hi' }), /non-empty array/);
+  await assert.rejects(() => sendUserMessage.execute({ content: [{ type: 'image', text: 'x' }] }), /text or file/);
+  await assert.rejects(() => sendUserMessage.execute({ content: [{ type: 'file', file: 'relative.pdf' }] }), /absolute/);
+  await assert.rejects(
+    () => sendUserMessage.execute({ content: [{ type: 'file', file: join(workspace, 'missing.pdf') }] }),
+    /File not found/,
+  );
+  const sendUserReaction = focusedTools.find((item) => item.name === 'send_user_reaction');
+  await assert.rejects(() => sendUserReaction.execute({ emoji: '👍' }), /no user message/);
+  database.insertMessage({
+    id: 'focused-user-message',
+    conversationId: created.bot.conversationId,
+    role: 'user',
+    status: 'sent',
+    content: 'Deploy on Friday?',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+  assert.equal(await sendUserReaction.execute({ emoji: '👍', quote: 'deploy on friday' }), 'Reaction delivered to the user.');
+  await assert.rejects(() => sendUserReaction.execute({ emoji: '👍', quote: 'missing' }), /No user message contains/);
+  await assert.rejects(() => sendUserReaction.execute({ emoji: '🦄' }), /emoji must be one of/);
+  database.setBotSettings({ chatMode: 'complete' });
+  assert.ok(!botManager.getBotRuntimeContext(created.bot.conversationId).tools
+    .some((item) => ['send_user_message', 'send_user_prompt', 'send_user_reaction'].includes(item.name)));
+  database.setBotSettings({ chatMode: 'focused' });
+  for (const [file, text] of [['complete.md', 'Everything you write in this thread is shown'], ['focused.md', 'send_user_message']]) {
+    assert.ok((await readFile(new URL(`../src/prompts/bot-chat/${file}`, import.meta.url), 'utf8')).includes(text));
+  }
+
   await tool('bots_delete').execute({ id: peer.bot.id }, context);
   await tool('bots_update').execute({ id: created.bot.id, changes: { workQueue: ['Explicit queue item', 'Other item'] } }, context);
   const cursorBefore = getBot(created.bot.id).workQueueIndex;

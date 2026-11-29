@@ -4,6 +4,9 @@ export function projectMessageForClient(message) {
     ...message,
     segments: message.segments.map((segment) => {
       if (segment.type !== 'tool-call') return segment;
+      if (['send_user_message', 'send_user_prompt', 'send_user_reaction'].includes(segment.name)) {
+        return { ...segment, conversationId: message.conversationId, messageId: message.id };
+      }
       const {
         argumentsText,
         resultText,

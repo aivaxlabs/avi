@@ -47,13 +47,16 @@ assert.match(selectedMarkup, /aria-label="Settings" aria-current="page"/);
 const activityLabels = [...defaultMarkup.matchAll(/aria-label="([^"]+)"/g)].map((match) => match[1]);
 assert.deepEqual(activityLabels, ['Main navigation', 'Home', 'Inbox', 'Folders', 'Scheduled jobs', 'Settings']);
 assert.match(render({ active: 'scheduled-jobs' }), /aria-label="Scheduled jobs" aria-current="page"/);
+const focusedMarkup = render({ active: 'inbox', inboxHidden: true, counts: { inbox: 0 } });
+assert.match(focusedMarkup, /aria-label="Tasks overview" aria-current="page"/);
+assert.doesNotMatch(focusedMarkup, /aria-label="Inbox/);
 
 const appSource = readFileSync(new URL('../src/renderer/App.jsx', import.meta.url), 'utf8');
 const countsStart = appSource.indexOf('  const activityCounts = useMemo(() => ({');
-const countsEnd = appSource.indexOf('  }), [conversations, approvalPending, inputPending, completedUnseen, botDataByBot]);', countsStart);
+const countsEnd = appSource.indexOf('  }), [conversations, approvalPending, inputPending, completedUnseen, botDataByBot, botChatMode]);', countsStart);
 assert.ok(countsStart >= 0 && countsEnd > countsStart, 'App should derive ActivityBar counts in a memo.');
 const deriveCounts = new Function(
-  'conversations', 'approvalPending', 'inputPending', 'completedUnseen', 'botDataByBot',
+  'conversations', 'approvalPending', 'inputPending', 'completedUnseen', 'botDataByBot', 'botChatMode',
   `return ${appSource.slice(countsStart).slice(0, countsEnd - countsStart).replace('  const activityCounts = useMemo(() => ', '')}});`,
 );
 const conversations = [
@@ -66,30 +69,26 @@ const conversations = [
   { id: 'semaphore-only', semaphoreWaiting: true },
   { id: 'ordinary' },
 ];
-const derived = deriveCounts(
-  conversations,
-  { approval: true },
-  { input: true },
-  { completed: true, approval: true, blocked: true },
-  {
-    botA: { inbox: [
-      { status: 'resolved', messages: [
-        { role: 'bot', status: 'informational' },
-        { role: 'bot', status: 'awaiting-response', requiresUserResponse: false },
-        { role: 'user' },
-        { role: 'bot', readAt: '2025-01-01T00:00:00Z' },
-      ] },
-      { messages: [{ role: 'user' }] },
+const botDataByBot = {
+  botA: { inbox: [
+    { status: 'resolved', messages: [
+      { role: 'bot', status: 'informational' },
+      { role: 'bot', status: 'awaiting-response', requiresUserResponse: false },
+      { role: 'user' },
+      { role: 'bot', readAt: '2025-01-01T00:00:00Z' },
     ] },
-    botB: { inbox: [
-      { status: 'completed', messages: [{ role: 'bot' }] },
-      { status: 'open', messages: [{ role: 'bot' }, { role: 'bot', readAt: '2026-09-26', requiresUserResponse: true }] },
-      { status: 'open', messages: [{ role: 'bot' }, { role: 'user' }] },
-      { status: 'open', messages: [{ role: 'bot' }, { role: 'bot', requiresUserResponse: false }] },
-      { status: 'open', approval: {}, messages: [{ role: 'bot', readAt: '2026-09-26' }] },
-    ] },
-  },
-);
-assert.deepEqual(derived, { home: 5, inbox: 1 });
+    { messages: [{ role: 'user' }] },
+  ] },
+  botB: { inbox: [
+    { status: 'completed', messages: [{ role: 'bot' }] },
+    { status: 'open', messages: [{ role: 'bot' }, { role: 'bot', readAt: '2026-09-26', requiresUserResponse: true }] },
+    { status: 'open', messages: [{ role: 'bot' }, { role: 'user' }] },
+    { status: 'open', messages: [{ role: 'bot' }, { role: 'bot', requiresUserResponse: false }] },
+    { status: 'open', approval: {}, messages: [{ role: 'bot', readAt: '2026-09-26' }] },
+  ] },
+};
+const countArgs = [conversations, { approval: true }, { input: true }, { completed: true, approval: true, blocked: true }, botDataByBot];
+assert.deepEqual(deriveCounts(...countArgs, 'complete'), { home: 5, inbox: 1 });
+assert.deepEqual(deriveCounts(...countArgs, 'focused'), { home: 5, inbox: 0 });
 
 console.log('ActivityBar count rendering, derived counts, and navigation accessibility tests passed.');

@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-const tabs = [['activation', 'Activation settings'], ['statistics', 'Statistics']];
+const tabs = [['activation', 'Activation settings'], ['chat', 'Chat Mode'], ['statistics', 'Statistics']];
+const chatModes = [
+  { id: 'complete', label: 'Complete', description: 'Shows reasoning, tool calls, and every message the bot writes. Questions, decisions, and approvals go to the Inbox. Messages you send while it works follow your delivery setting.' },
+  { id: 'focused', label: 'Focused', description: 'Shows only the messages the bot sends you, as chat bubbles. Questions and approvals happen in the chat, and the Inbox is hidden. Messages you send while it works interrupt it and are handled right away.' },
+];
 const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const number = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
 const states = { working: 'Working', queued: 'Activation queued', 'outside-window': 'Outside activation hours', sleep: 'Sleeping', disabled: 'Disabled', active: 'Ready' };
@@ -118,12 +122,55 @@ export function BotSettingsPage({ footerTarget }) {
                 <small>{key === 'startMinute' ? 'Local time. Empty times allow the full day.' : 'Overnight ranges are supported. Start and end must differ.'}</small>
               </label>)}
             </>}
-            <label className="settings-toggle-row">
+            {baseline?.chatMode !== 'focused' && <label className="settings-toggle-row">
               <span><strong>Cross-bot Inbox access</strong><small>Lets bots read every bot's Inbox and reply in other bots' pendencies. Replies are identified as written by the sending bot.</small></span>
               <input type="checkbox" className="toggle" disabled={busy} checked={draft.crossBotInbox}
                 onChange={(event) => { setNotice(''); setDraft({ ...draft, crossBotInbox: event.target.checked }); }} />
-            </label>
+            </label>}
           </div>
+        )}
+      </section>
+      <section className="settings-section" role="tabpanel" id="bots-panel-chat"
+        aria-labelledby="bots-tab-chat" hidden={tab !== 'chat'}>
+        <div className="settings-section-heading">
+          <h3>Bot chat mode</h3>
+          <p>Applies to the main chat of every bot. Switching clears every bot chat, including its context; files, memory, Inbox, and Activity are kept. Focused hides the Inbox without deleting it.</p>
+        </div>
+        {!baseline ? <div className="settings-empty">{error || 'Loading chat mode...'}</div> : (
+          <fieldset className="bot-settings-choices" disabled={busy} aria-label="Chat mode">
+            {chatModes.map(({ id, label, description }) => (
+              <label key={id} className={`bot-settings-choice${baseline.chatMode === id ? ' active' : ''}`}>
+                <input type="radio" name="bot-chat-mode" checked={baseline.chatMode === id}
+                  onChange={async () => {
+                    if (!window.confirm(`Switch bot chats to ${label}? The chat of every bot is cleared and its context starts over. Files, memory, Inbox, and Activity are kept.`)) return;
+                    setBusy(true); setError(''); setNotice('');
+                    try {
+                      const saved = await window.chatApp.bots.saveSettings({ chatMode: id });
+                      setBaseline((current) => ({ ...current, chatMode: saved.chatMode }));
+                      setDraft((current) => ({ ...current, chatMode: saved.chatMode }));
+                      setNotice(`Bot chats switched to ${label}.`);
+                    } catch (reason) { setError(reason.message); }
+                    finally { setBusy(false); }
+                  }} />
+                <span>
+                  <strong>{label}</strong>
+                  <small>{description}</small>
+                  <span className="bot-chat-preview" aria-hidden="true">
+                    <span className="bot-chat-preview-user">Anything new?</span>
+                    {id === 'focused' ? <>
+                      <span className="focused-bot-bubble">Let me check.</span>
+                      <span className="focused-bot-bubble">Nothing new matches your criteria yet.</span>
+                    </> : <>
+                      <span className="bot-chat-preview-step">Thought for 4s</span>
+                      <span className="bot-chat-preview-step">Read MEMORY.md</span>
+                      <span className="bot-chat-preview-step">Ran a terminal command</span>
+                      <span className="bot-chat-preview-text">Nothing new matches your criteria yet. The last search ran yesterday at 10 PM.</span>
+                    </>}
+                  </span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
         )}
       </section>
       <section className="settings-section bot-statistics" role="tabpanel" id="bots-panel-statistics"

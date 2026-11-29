@@ -1,4 +1,4 @@
-import { CalendarClock, Folder, Home, Inbox, Puzzle, Settings, Vault } from 'lucide-react';
+import { CalendarClock, Folder, Home, Inbox, LayoutList, Puzzle, Settings, Vault } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ProfileMenu } from './ProfileMenu.jsx';
 
@@ -39,8 +39,11 @@ function ActionPageIcon({ icon }) {
   return Icon ? <Icon size={21} aria-hidden="true" /> : <span style={{ width: 21, height: 21 }} aria-hidden="true" />;
 }
 
-export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, actionPages = [] }) {
-  const renderActivity = ({ id, label, icon: Icon }) => {
+export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, actionPages = [], inboxHidden = false }) {
+  const renderActivity = (activity) => {
+    const { id, label, icon: Icon } = activity.id === 'inbox' && inboxHidden
+      ? { id: 'inbox', label: 'Tasks overview', icon: LayoutList }
+      : activity;
     const count = counts[id] ?? 0;
     const accessibleLabel = count > 0
       ? `${label}, ${count} ${id === 'home' ? 'chats need attention or review' : 'unread messages'}`

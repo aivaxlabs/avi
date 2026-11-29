@@ -407,6 +407,394 @@
   width: 100%;
 }
 
+.focused-bot-row {
+  max-width: min(620px, 78%);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.focused-bot-bubble {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  color: oklch(from var(--primary-color) clamp(0, (0.718 - l) * 1000, 1) 0 0);
+  background: var(--primary-color);
+  border-radius: 18px 18px 18px 6px;
+  padding: 9px 14px;
+
+  .markdown-body {
+    color: inherit;
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+
+    a,
+    code,
+    blockquote,
+    th,
+    td {
+      color: inherit;
+    }
+
+    code {
+      background: color-mix(in srgb, currentColor 18%, transparent);
+    }
+
+    pre,
+    table {
+      color: var(--text-1);
+    }
+  }
+}
+
+.focused-bot-line {
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  &:hover,
+  &:focus-within {
+    .focused-bot-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+  }
+}
+
+.focused-bot-bubble-wrap {
+  position: relative;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+
+  &:has(> .message-reaction) {
+    margin-bottom: 12px;
+  }
+
+  > .message-reaction {
+    position: absolute;
+    right: 8px;
+    bottom: -14px;
+  }
+}
+
+.focused-bot-actions {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .2s var(--base-transition);
+
+  &.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
+.reaction-picker {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  width: max-content;
+  max-width: 292px;
+  gap: 2px;
+  padding: 4px;
+  background: var(--background-1);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  box-shadow: 0 2px 16px #00000022;
+  transform-origin: bottom left;
+  animation: dropdown-menu-in var(--duration-fast) var(--ease-smooth-out);
+
+  &[data-closing] {
+    animation: dropdown-menu-out var(--duration-quick) var(--ease-smooth-out) forwards;
+  }
+
+  &:has(> :nth-child(8)) {
+    border-radius: 18px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    &,
+    &[data-closing] {
+      animation: none;
+    }
+  }
+
+  button {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    color: var(--text-2);
+    background: transparent;
+    border: 0;
+    border-radius: 50%;
+    font-size: 1.35rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: transform var(--duration-fast) var(--ease-smooth-out),
+      background var(--duration-fast) var(--ease-smooth-out);
+
+    &:hover,
+    &:focus-visible {
+      background: var(--item-hover);
+      transform: scale(1.15);
+    }
+
+    &.active {
+      background: var(--item-active);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+
+      &:hover,
+      &:focus-visible {
+        transform: none;
+      }
+    }
+  }
+}
+
+.message-reaction {
+  min-width: 26px;
+  height: 24px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0 5px;
+  font-size: 1rem;
+  line-height: 1;
+  background: var(--background-2);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+
+  &:is(button) {
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--item-hover);
+    }
+  }
+
+  .user-message-content > & {
+    margin-top: -14px;
+    margin-right: 8px;
+    position: relative;
+  }
+}
+
+.message-mention {
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  color: var(--text-3);
+  font: inherit;
+  font-size: --font-sm;
+  text-align: left;
+  background: color-mix(in srgb, var(--text-1) 6%, transparent);
+  border: 0;
+  border-left: 2px solid var(--primary-color);
+  border-radius: 6px;
+
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  svg {
+    flex: 0 0 auto;
+  }
+
+  &:is(button) {
+    cursor: pointer;
+
+    &:hover,
+    &:focus-visible {
+      color: var(--text-1);
+    }
+  }
+
+  .focused-bot-bubble & {
+    color: inherit;
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    border-left-color: currentColor;
+  }
+}
+
+.focused-bot-media {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: var(--background-2);
+  cursor: pointer;
+
+  .focused-bot-row > & {
+    border-radius: 18px 18px 18px 6px;
+  }
+
+  img,
+  video {
+    display: block;
+    max-width: 360px;
+    max-height: 360px;
+    object-fit: cover;
+  }
+
+  video {
+    cursor: auto;
+  }
+}
+
+.focused-bot-file {
+  display: grid;
+  gap: 8px;
+  padding: 6px;
+  cursor: pointer;
+
+  iframe {
+    width: min(320px, 100%);
+    height: 220px;
+    border: 0;
+    border-radius: 12px;
+    background: var(--background-0);
+    pointer-events: none;
+  }
+
+  .attachment-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    justify-self: start;
+    max-width: 100%;
+    padding: 5px 10px;
+    color: var(--text-1);
+    font-size: --font-sm;
+    background: var(--background-1);
+    border-radius: 12px;
+  }
+}
+
+.focused-bot-question {
+  display: grid;
+  gap: 8px;
+  max-width: 100%;
+  padding: 10px 14px;
+  color: var(--text-1);
+  background: var(--background-1);
+  border: 1px solid color-mix(in srgb, var(--primary-color) 45%, var(--border-color));
+  border-radius: 18px 18px 18px 6px;
+
+  &.unanswered {
+    border-style: dashed;
+    border-color: var(--border-color);
+
+    .focused-question-answer {
+      color: var(--text-4);
+      font-style: italic;
+    }
+  }
+
+  p {
+    margin: 0;
+    font-weight: 500;
+  }
+}
+
+.focused-question-status,
+.focused-question-answer {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.focused-question-status {
+  color: var(--text-3);
+  font-size: --font-sm;
+}
+
+.focused-question-item {
+  display: grid;
+  gap: 4px;
+}
+
+.focused-question-answer {
+  justify-self: start;
+  color: var(--text-1);
+  font-weight: 500;
+  white-space: pre-wrap;
+
+  svg {
+    flex: 0 0 auto;
+    color: var(--primary-color);
+  }
+}
+
+.focused-bot-typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 14px;
+  background: var(--background-3);
+
+  i {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-4);
+    animation: focused-bot-typing 1.2s ease-in-out infinite;
+
+    &:nth-child(2) {
+      animation-delay: 150ms;
+    }
+
+    &:nth-child(3) {
+      animation-delay: 300ms;
+    }
+  }
+}
+
+@keyframes focused-bot-typing {
+  0%, 60%, 100% {
+    opacity: .35;
+  }
+
+  30% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focused-bot-typing i {
+    animation: none;
+    opacity: .6;
+  }
+}
+
 .semaphore-card {
   display: flex;
   align-items: center;

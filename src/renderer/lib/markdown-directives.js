@@ -133,6 +133,12 @@ function transformRichDirective(node, file) {
     });
   }
   if (name === 'avi-file-mention') return transformFileMention(node, file);
+  if (name === 'message-mention' && node.type !== 'containerDirective') {
+    node.children = [];
+    return withElement(node, 'avi-message-mention', {
+      quote: String(node.attributes?.quote ?? '').trim().slice(0, MAX_TITLE_LENGTH) || undefined,
+    });
+  }
   if (name === 'avi-tabs') return transformTabs(node);
   if (name === 'avi-tab') return node.data?.hName === 'avi-tab' ? node : null;
   if (name === 'avi-diff') {

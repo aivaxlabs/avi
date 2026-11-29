@@ -19,6 +19,7 @@ let server;
 let socket;
 try {
   database = await import('../src/main/database.js');
+  database.setBotSettings({ chatMode: 'complete' });
   const { BotManager } = await import('../src/main/bot-manager.js');
   const { PluginRuntime } = await import('../src/main/plugin-runtime.js');
   const { createPluginDomainApi } = await import('../src/main/plugin-domain-api.js');

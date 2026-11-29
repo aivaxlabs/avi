@@ -79,6 +79,27 @@ Replaces an editable user message, deletes subsequent run history, and sends the
 - `This conversation is already replacing a message.`
 - The applicable `chat:send` validation errors.
 
+## `chat:react`
+
+Adds, replaces, or removes a user emoji reaction on a Focused bot message bubble (`send_user_message` item) and delivers a hidden `<reaction>` envelope with a truncated excerpt of that bubble to the bot.
+
+### Params
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `targetId` | string | Yes | Bubble identifier (`<messageId>:<segmentIndex>:<itemIndex>`). |
+| `emoji` | string \| null | No | Supported reaction emoji (`❤️`, `👍`, `👎`, `😂`, `😮`, `😢`, `👀`, `💔`, `🎉`, `🙏`, `🔥`, `✅`), or `null` to remove the reaction. Defaults to `null`. |
+
+### Result
+
+[`SendResult`](types.md#sendresult).
+
+### Errors
+
+- `Reactions are only available in bot chats.`
+- `emoji must be one of: ...`
+- `This message cannot receive reactions.`
+
 ## `chat:retry`
 
 Retries an assistant response. With `resumeFromFailure`, Avi uses the same persisted-message serialization as ordinary continuation: confirmed tool results, media, and model/interface-compatible provider continuation are preserved, and only tools without recorded results execute again. Recovery includes the source user prompt when it has status `error`, `aborted`, or `waiting_mcp`, including an interruption before MCP initialization finished. If compaction already covered that prompt, recovery uses the checkpoint instead of replaying discarded history.

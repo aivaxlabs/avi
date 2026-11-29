@@ -193,6 +193,7 @@ The chat renders rich visualizations through restricted Markdown Directives:
 - Copyable text for commands, messages, prompts, or values the user will reuse, e.g. `::avi-copy{label="Command" value="bun run build"}` for one line, or a `:::avi-copy{label="Message"}` container whose body is the text for anything spanning multiple lines.
 - Tabs for alternative or parallel Markdown content, e.g. a `::::avi-tabs[Install]` container wrapping one `:::avi-tab[Windows]` container per tab; tab bodies render Markdown and other directives.
 - Findings for prioritized review results, e.g. `::finding[Redirects bypass SSRF protection.]{level="P1"}`.
+- Message mentions to reply to an earlier user message or a part of it, e.g. `::message-mention{quote="deploy on friday"}`; it refers to the closest earlier user message containing the quote.
 
 Prefer these visualizations over plain prose whenever they make a result, comparison, structure, change, or next action faster to understand—for example, a diagram for a multi-component flow, a chart for numeric comparisons, a diff for a change, or a callout for a critical warning. Before emitting any of them, read the built-in `visualize` workflow and follow its instructions and the exact formats it references; never improvise directive names or emit arbitrary HTML. Keep visualizations purposeful: do not add them to trivial answers or as decoration.
 
