@@ -1083,6 +1083,35 @@ try {
   assert.equal(upstreamReadEvents.filter((event) => event.type === 'retry').length, 1);
   assert.equal(upstreamReadEvents.filter((event) => event.type === 'error').length, 0);
 
+  let unavailableAttempts = 0;
+  const unavailableEvents = [];
+  await stream(
+    createProvider(
+      async () => {
+        unavailableAttempts += 1;
+        return new Response(unavailableAttempts === 1
+          ? `data: ${JSON.stringify({
+              error: {
+                code: 'service_unavailable',
+                message: 'There are no available providers to handle the model at this moment. Please, try again later.',
+              },
+            })}\n\n`
+          : 'data: [DONE]\n\n', { status: 200 });
+      },
+      (payload) => [{
+        type: 'error',
+        code: payload.error.code,
+        message: payload.error.message,
+      }],
+    ),
+    null,
+    new AbortController().signal,
+    (event) => unavailableEvents.push(event),
+  );
+  assert.equal(unavailableAttempts, 2, 'an in-stream service_unavailable error is retried');
+  assert.equal(unavailableEvents.filter((event) => event.type === 'retry').length, 1);
+  assert.equal(unavailableEvents.filter((event) => event.type === 'error').length, 0);
+
   let requestTransportAttempts = 0;
   const requestTransportEvents = [];
   await stream(

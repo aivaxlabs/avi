@@ -9,6 +9,14 @@ const resolvedProfile = resolve(testProfile);
 assert.ok(resolvedProfile.startsWith(resolvedTemp));
 process.env.USERPROFILE = resolvedProfile;
 
+const nativeSetTimeout = globalThis.setTimeout;
+const acceleratedDelays = new Set([1_000, 2_000, 4_000, 8_000, 10_000]);
+globalThis.setTimeout = (callback, delay, ...args) => nativeSetTimeout(
+  callback,
+  acceleratedDelays.has(delay) ? 1 : delay,
+  ...args,
+);
+
 try {
   const { ModelProvider } = await import('../src/main/model-provider.js');
   const { chatCompletionsApi } = await import('../src/providers/openai-compatible.js');
@@ -63,7 +71,8 @@ try {
   assert.equal(answered.assistantContent, 'Answer');
   assert.equal(answered.toolCalls.length, 0);
 
-  // A tool call whose arguments are cut off mid-JSON is an incomplete tool call.
+  // A tool call whose arguments are cut off mid-JSON is retried, then surfaced as an incomplete tool call.
+  const truncatedToolEvents = [];
   await assert.rejects(
     stream(createProvider([
       {
@@ -77,9 +86,17 @@ try {
           },
         }],
       },
-    ])),
-    (error) => error.code === 'incomplete_tool_call'
+    ]), (event) => truncatedToolEvents.push(event)),
+    (error) => error.code === 'provider_retry_exhausted'
       && /incomplete tool call \(run_in_terminal\)/.test(error.message),
+  );
+  const retries = truncatedToolEvents.filter((event) => event.type === 'retry');
+  assert.equal(retries.length, 5, 'an incomplete tool call is retried before it fails');
+  assert.ok(retries.every((event) => event.code === 'incomplete_tool_call'));
+  assert.equal(
+    truncatedToolEvents.findLast((event) => event.type === 'error')?.code,
+    'incomplete_tool_call',
+    'the surfaced error keeps the incomplete tool call code',
   );
 
   // A tool call with no name is incomplete even when its arguments parse.
@@ -93,7 +110,7 @@ try {
         }],
       },
     ])),
-    (error) => error.code === 'incomplete_tool_call',
+    (error) => error.code === 'provider_retry_exhausted',
   );
 
   // A complete tool call with valid JSON arguments is a normal completion.

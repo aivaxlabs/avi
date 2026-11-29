@@ -389,7 +389,23 @@ export class ModelProvider {
                 throw new Error('The provider returned an invalid SSE payload.');
               }
 
-              for (const event of this.implementation.eventsFrom(json, eventState)) {
+              let events;
+              try {
+                events = [...this.implementation.eventsFrom(json, eventState)];
+              } catch (error) {
+                // Providers that parse tool arguments eagerly fail the whole attempt here.
+                if (error?.code !== 'incomplete_tool_call') throw error;
+                traceError('provider.incomplete-tool-call', {
+                  provider_id: this.config.id,
+                  model: model.modelId,
+                  attempt,
+                  error: error instanceof Error ? error.message : String(error),
+                });
+                retryError = { code: error.code, message: error.message };
+                break;
+              }
+
+              for (const event of events) {
                 if (event.type === 'stream-complete') {
                   receivedTerminalEvent = true;
                   completionEvent = event.status ?? 'completed';
@@ -402,6 +418,8 @@ export class ModelProvider {
                     || event.code === 'provider_error'
                     || event.code === 'server_is_overloaded'
                     || event.code === 'upstream_stream_read_error'
+                    // AIVAX reports an upstream outage inside a 200 stream, before any output.
+                    || event.code === 'service_unavailable'
                     || (
                       event.code === 'internal_server_error'
                       && String(event.message ?? '').includes(HOST_CONNECTION_ABORTED)
@@ -583,22 +601,24 @@ export class ModelProvider {
             return false;
           });
           if (incompleteToolCall) {
-            const error = new Error(
-              `The generation ended with an incomplete tool call${
+            // A model that never finished emitting its tool call produced no usable
+            // turn, so replaying the request is the only way to recover.
+            retryError = {
+              code: 'incomplete_tool_call',
+              message: `The generation ended with an incomplete tool call${
                 incompleteToolCall.name ? ` (${incompleteToolCall.name})` : ''
               }. The stream stopped before the call was finished.`,
-            );
-            error.code = 'incomplete_tool_call';
-            throw error;
+            };
+          } else {
+            if (retryVisible) onEvent({ type: 'retry-clear' });
+            return {
+              assistantContent,
+              continuation: completedContinuation ?? [...continuationItems.entries()]
+                .sort(([left], [right]) => left - right)
+                .map(([, item]) => item),
+              toolCalls: [...toolCalls.values()],
+            };
           }
-          if (retryVisible) onEvent({ type: 'retry-clear' });
-          return {
-            assistantContent,
-            continuation: completedContinuation ?? [...continuationItems.entries()]
-              .sort(([left], [right]) => left - right)
-              .map(([, item]) => item),
-            toolCalls: [...toolCalls.values()],
-          };
         }
       }
 

@@ -12,6 +12,14 @@ process.env.TMP = resolvedProfile;
 process.env.TEMP = resolvedProfile;
 process.env.TMPDIR = resolvedProfile;
 
+const nativeSetTimeout = globalThis.setTimeout;
+const acceleratedDelays = new Set([1_000, 2_000, 4_000, 8_000, 10_000]);
+globalThis.setTimeout = (callback, delay, ...args) => nativeSetTimeout(
+  callback,
+  acceleratedDelays.has(delay) ? 1 : delay,
+  ...args,
+);
+
 const requestLogDirectory = join(resolvedProfile, '.avi', 'debug', 'request-logs');
 
 try {
@@ -122,8 +130,8 @@ try {
     await assert.rejects(provider.stream({
       model: { modelId: 'test', reasoning: [] }, messages: [], tools: [], toolHistory: [],
       signal: new AbortController().signal, onEvent() {},
-    }), (error) => error.code === 'incomplete_tool_call');
-    assert.equal(count(), before + 3);
+    }), (error) => error.code === 'provider_retry_exhausted');
+    assert.equal(count(), before + 8, 'each retried attempt captures its own failure');
     const captures = readdirSync(requestLogDirectory).map((file) => readFileSync(join(requestLogDirectory, file), 'utf8'));
     assert.ok(captures.some((text) => text.includes('{}{}') && text.includes('incomplete tool call')));
     const trace = readFileSync(join(resolvedProfile, '.aivax', 'trace.log'), 'utf8');
@@ -152,8 +160,11 @@ try {
       assert.doesNotMatch(readFileSync(join(requestLogDirectory, file), 'utf8'), /private-cookie|private-key|private-login/);
     }
 
-    const sseServer = createServer((_request, response) => {
-      response.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    const sseServer = createServer((request, response) => {
+      // Retries open a fresh attempt, so this toy server closes the connection instead
+      // of reusing a keep-alive socket it never fully consumes.
+      request.resume();
+      response.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'close' });
       response.end(`data: ${JSON.stringify(payload)}\n\ndata: [DONE]\n\n`);
     });
     await new Promise((ready) => sseServer.listen(0, '127.0.0.1', ready));
@@ -165,8 +176,8 @@ try {
       await assert.rejects(provider.stream({
         model: { modelId: 'test', reasoning: [] }, messages: [], tools: [], toolHistory: [],
         signal: new AbortController().signal, onEvent() {},
-      }), (error) => error.code === 'incomplete_tool_call');
-      assert.equal(count(), start + 1);
+      }), (error) => error.code === 'provider_retry_exhausted');
+      assert.equal(count(), start + 6);
       assert.ok(readdirSync(requestLogDirectory).some((file) => {
         const text = readFileSync(join(requestLogDirectory, file), 'utf8');
         return text.includes('capture-request-marker') && text.includes('{}{}');
