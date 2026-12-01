@@ -42,9 +42,9 @@ const QUICK_QUESTION_TOOL_NAMES = new Set([
   'chat_list_folders',
   'chat_list_threads',
   'chat_inspect_thread',
-  'bots_read_work_log',
+  'bots_read_activity',
 ]);
-const QUICK_QUESTION_SOURCES = new Set(['chat', 'files', 'git-review', 'inbox', 'goal']);
+const QUICK_QUESTION_SOURCES = new Set(['chat', 'files', 'git-review', 'goal']);
 const QUICK_QUESTION_MARKER_LIMIT = 60_000;
 const QUICK_QUESTION_FILE_LIMIT = 40_000;
 const QUICK_QUESTION_DIRECTORY_LIMIT = 200;
@@ -104,7 +104,6 @@ export class QuickChatRunner {
     threadId,
     messageId,
     botId,
-    workLogId,
     attachments = [],
     model = null,
   } = {}, { ultraScout = false } = {}) {
@@ -231,7 +230,6 @@ export class QuickChatRunner {
       'thread-id': threadId,
       'message-id': history.length > 0 ? messageId : null,
       'bot-id': botId,
-      'work-log-id': workLogId,
     })
       .filter(([, value]) => typeof value === 'string' && value)
       .map(([name, value]) => ` ${name}="${escapeXml(value)}"`)

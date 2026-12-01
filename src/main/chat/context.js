@@ -2,7 +2,6 @@ import {
   ensureConversation,
   getConversation,
   getGoal,
-  getBotSettings,
   getGoalForConversation,
   getLatestMessage,
   getMessage,
@@ -37,7 +36,6 @@ import { traceVerbose } from '../trace-log.js';
 import {
   CONTINUING_GOAL_STATUSES,
   MAX_CONSECUTIVE_CONTEXT_COMPACTION_FAILURES,
-  CROSS_BOT_INBOX_TOOL_NAMES,
   PLAN_TOOL_NAMES,
   COMPACTION_PROMPT,
 } from './constants.js';
@@ -138,18 +136,19 @@ export const contextMethods = {
         || selection.model.capabilities?.pdfFiles
         || (preferences.aivax?.connected && preferences.aivax.mediaDescriptionsEnabled)
       ))
-      .filter((tool) => (
-        !botRuntime
-        || !CROSS_BOT_INBOX_TOOL_NAMES.has(tool.name)
-        || (botRuntime.chatMode === 'complete' && getBotSettings().crossBotInbox)
-      ))
       .filter((tool) => !botRuntime || ![
         'memory_search',
         'memory_write',
         'memory_delete',
         'chat_overview',
         'sleep_semaphore',
-        ...(botRuntime?.chatMode === 'focused' ? ['ask_question'] : []),
+        'ask_question',
+        'bots_list',
+        'bots_read_activity',
+        'bots_create',
+        'bots_update',
+        'bots_delete',
+        'bots_activate',
       ].includes(tool.name))
       .filter((tool) => (
         !['chat_spawn_subagent', 'invoke_specialized_agent'].includes(tool.name)

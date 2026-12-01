@@ -14,7 +14,6 @@ import {
   checkpointMessage,
   getConversation,
   getGoal,
-  getBotSettings,
   getGoalForConversation,
   getMessage,
   getMessagesSinceCheckpoint,
@@ -59,7 +58,6 @@ import {
   STREAM_PERSIST_INTERVAL_MS,
   STREAM_RENDER_INTERVAL_MS,
   SIDE_CHAT_QUICK_COMPRESSION_MARGIN,
-  CROSS_BOT_INBOX_TOOL_NAMES,
   PLAN_TOOL_NAMES,
   SMART_APPROVE_MODEL,
   SMART_APPROVE_TIMEOUT_MS,
@@ -448,18 +446,19 @@ export const runLoopMethods = {
           ))
           .filter((tool) => tool.name !== 'start_goal' || !goalContinues)
           .filter((tool) => tool.name !== 'update_goal_status' || goalContinues)
-          .filter((tool) => (
-            !botRuntime
-            || !CROSS_BOT_INBOX_TOOL_NAMES.has(tool.name)
-            || (botRuntime.chatMode === 'complete' && getBotSettings().crossBotInbox)
-          ))
           .filter((tool) => !botRuntime || ![
             'memory_search',
             'memory_write',
             'memory_delete',
             'chat_overview',
             'sleep_semaphore',
-            ...(botRuntime?.chatMode === 'focused' ? ['ask_question'] : []),
+            'ask_question',
+            'bots_list',
+            'bots_read_activity',
+            'bots_create',
+            'bots_update',
+            'bots_delete',
+            'bots_activate',
           ].includes(tool.name))
           .filter((tool) => (
             tool.name !== 'chat_spawn_subagent'
@@ -1240,19 +1239,7 @@ export const runLoopMethods = {
             if (needsApproval && this.memoryHintThreads.has(conversationId)) {
               throw new Error('Background memory hints cannot request approval. Record memory only with tools that do not require it.');
             }
-            if (needsApproval && botRuntime && botRuntime.chatMode !== 'focused') {
-              const queuedApproval = await this.queueBotToolApproval({
-                conversationId,
-                toolName: toolCall.name,
-                invocationSummary,
-                workspacePath,
-                input,
-              });
-              if (queuedApproval) {
-                output = `Queued in the Inbox for user approval (id: ${queuedApproval.id}, pendency: ${queuedApproval.pendencyId}). Do not retry this tool until the user decides. Continue with other independent work and answer in this pendency after the decision.`;
-                tool = { ...tool, execute: () => output };
-              }
-            } else if (needsApproval) {
+            if (needsApproval) {
               const approvalId = randomUUID();
               run.phase = 'approval';
               const approved = await new Promise((resolveApproval, rejectApproval) => {
@@ -1508,6 +1495,9 @@ export const runLoopMethods = {
             isError,
             errorKind,
             mediaContent,
+            ...(toolCall.name === 'send_user_message' && !isError
+              ? { sentAt: new Date().toISOString() }
+              : {}),
           });
           persistToolState({ force: true });
           return result;

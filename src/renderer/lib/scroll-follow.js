@@ -9,6 +9,7 @@ export class ScrollFollow {
   #programmaticScrollTop = null;
   #touchY = null;
   #focusPaddingBottom = null;
+  #focusReserve = 0;
   #handlers;
 
   constructor(element, { margin = BOTTOM_MARGIN, chaseFactor = CHASE_FACTOR } = {}) {
@@ -84,6 +85,7 @@ export class ScrollFollow {
     if (this.#focusPaddingBottom === null) return;
     this.#element.style.paddingBottom = this.#focusPaddingBottom;
     this.#focusPaddingBottom = null;
+    this.#focusReserve = 0;
     this.#previousScrollTop = this.#element.scrollTop;
   }
 
@@ -125,7 +127,8 @@ export class ScrollFollow {
     if (alignedScrollTop > maximumScrollTop) {
       this.#focusPaddingBottom = this.#element.style.paddingBottom;
       const paddingBottom = Number.parseFloat(computedStyle.paddingBottom) || 0;
-      this.#element.style.paddingBottom = `${paddingBottom + alignedScrollTop - maximumScrollTop}px`;
+      this.#focusReserve = alignedScrollTop - maximumScrollTop;
+      this.#element.style.paddingBottom = `${paddingBottom + this.#focusReserve}px`;
     }
     this.#element.scrollTop = alignedScrollTop;
     this.#programmaticScrollTop = this.#element.scrollTop;
@@ -137,7 +140,19 @@ export class ScrollFollow {
   // fixed-duration animation either lags or jumps when retargeted constantly.
   chase() {
     if (this.#frame !== null || !this.#following) return;
-    this.#clearFocusPadding();
+    if (this.#focusReserve > 0) {
+      const spaceBelow = this.#element.scrollHeight - this.#element.clientHeight - this.#element.scrollTop;
+      if (spaceBelow < this.#focusReserve) {
+        const consumed = Math.max(0, Math.floor(spaceBelow));
+        if (consumed > 0) {
+          const padding = Number.parseFloat(this.#element.style.paddingBottom);
+          this.#element.style.paddingBottom = `${padding - consumed}px`;
+          this.#focusReserve -= consumed;
+        }
+        return;
+      }
+      this.#clearFocusPadding();
+    }
     const reduceMotion = typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
       : false;

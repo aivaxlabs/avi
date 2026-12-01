@@ -34,6 +34,7 @@
     font-family: inherit;
     font-size: .9rem;
     font-weight: 500;
+    box-shadow: --surface-bevel;
     font-variant-numeric: tabular-nums;
 
     > svg {
@@ -141,21 +142,71 @@
     }
   }
 
-  .composer-wrap-strip {
+  .composer-stack {
     position: relative;
-    z-index: 0;
-    width: min(680px, 95%);
+    width: min(720px, 100%);
     margin: 0 auto;
-    color: var(--text-1);
-    background: var(--background-2);
-    backdrop-filter: blur(4px);
-    border: 1px solid var(--border-color);
-    border-bottom: 0;
-    border-radius: 16px 16px 0 0;
   }
 
-  .composer-wrap-strip + .composer-wrap-strip {
-    border-radius: 0;
+  .composer-frame {
+    padding: 4px 0;
+    border: 1px solid var(--border-color);
+    border-radius: 23px;
+    background: --composer-background;
+    backdrop-filter: --composer-backdrop;
+    box-shadow: var(--surface-bevel);
+
+    &:focus-within {
+      border-color: color-mix(in srgb, var(--primary-color) 65%, var(--border-color));
+      outline: 3px solid --primary-color-opaque;
+
+      .composer {
+        background-color: --background-0;
+      }
+    }
+
+    > .composer-strip-slot {
+      overflow: clip;
+      height: auto;
+      interpolate-size: allow-keywords;
+      transition: height 180ms var(--ease-smooth-out), opacity 150ms ease;
+
+      &:first-child {
+        border-start-start-radius: inherit;
+        border-start-end-radius: inherit;
+      }
+
+      + .composer {
+        margin-top: 5px;
+      }
+
+      @starting-style {
+        height: 0;
+        opacity: 0;
+      }
+
+      &[data-closing] {
+        height: 0;
+        opacity: 0;
+      }
+
+      + .composer-strip-slot > .composer-wrap-strip {
+        border-top: 1px solid var(--border-color);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        transition: none;
+      }
+    }
+
+    .composer-wrap-strip {
+      position: relative;
+      width: 100%;
+      color: var(--text-1);
+      background: transparent;
+      border: 0;
+      border-radius: 0;
+    }
   }
 
   .goal-strip {
@@ -164,7 +215,7 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 9px;
-    padding: 7px 10px 7px 12px;
+    padding: 7px 14px 7px 16px;
 
     > svg {
       color: var(--text-2);
@@ -265,45 +316,27 @@
     }
   }
 
-  .subagent-strip {
+  .composer-frame :is(.tasks-strip, .subagent-strip) {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
+    padding: 6px 16px;
     color: var(--text-2);
     text-align: left;
     font-size: .9rem;
-    transition: color 180ms var(--base-transition),
-      background 180ms var(--base-transition);
+    cursor: pointer;
+    transition: background-color var(--duration-quick) var(--ease-smooth-out),
+      color var(--duration-quick) var(--ease-smooth-out);
 
     &:hover,
     &:focus-visible {
       color: var(--text-1);
-      background: var(--background-2);
+      background-color: color-mix(in srgb, var(--text-1) 8%, transparent);
     }
 
-    &:focus-visible {
-      outline: 2px solid var(--text-3);
-      outline-offset: -2px;
-    }
-  }
-
-  .tasks-strip {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    color: var(--text-2);
-    text-align: left;
-    font-size: .9rem;
-    transition: color 180ms var(--base-transition), background 180ms var(--base-transition);
-
-    &:hover,
-    &:focus-visible {
-      color: var(--text-1);
-      background: var(--background-2);
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
     }
 
     &:focus-visible {
@@ -314,7 +347,6 @@
 
   .pending-messages-section {
     max-height: min(250px, 32vh);
-    margin-bottom: -4px;
     padding: 0;
     overflow: hidden;
 
@@ -329,7 +361,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 6px 12px;
+    padding: 6px 16px;
     color: var(--text-4);
     border-bottom: 1px solid var(--border-color);
     font-size: .9rem;
@@ -368,7 +400,7 @@
 
   .queued-messages {
     max-height: min(210px, 26vh);
-    margin: 0;
+    margin: 0 4px;
     padding: 6px;
     overflow: auto;
     list-style: none;
@@ -535,23 +567,14 @@
   .composer {
     position: relative;
     z-index: 3;
-    width: min(720px, 100%);
-    margin: 0 auto;
-    padding: 10px 8px 8px;
+    margin-inline: 4px;
+    padding: 7px 8px 6px;
     background: var(--background-3);
     border: 1px solid var(--border-color);
-    outline: 3px solid transparent;
-    border-radius: 20px;
-
-    &:focus-within {
-      background: var(--background-0);
-      border-color: --primary-color;
-      outline: 3px solid --primary-color-opaque;
-    }
+    border-radius: 18px;
 
     &.prompt-optimizing {
       border-color: color-mix(in srgb, var(--primary-color) 55%, var(--border-color));
-      outline: 3px solid --primary-color-opaque;
     }
 
     &:has(.model-input-menu) {
@@ -580,7 +603,7 @@
     grid-template-areas: "input input input input"
       "plus permission model send";
     column-gap: 7px;
-    row-gap: 8px;
+    row-gap: 5px;
     align-items: end;
 
     > .send-button {
@@ -590,9 +613,10 @@
   }
 
   .round-button {
-    width: 34px;
-    height: 34px;
-    flex: 0 0 34px;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 30px;
+    font-weight: 500;
   }
 
   .send-button {
@@ -606,9 +630,9 @@
   }
 
   .model-pill {
-    height: 34px;
+    height: 30px;
     max-width: 270px;
-    font-weight: 400;
+    font-weight: 500;
     font-size: 1rem;
     padding: 0 11px;
     overflow: hidden;
@@ -626,7 +650,7 @@
   .composer textarea {
     grid-area: input;
     width: 100%;
-    min-height: 48px;
+    min-height: 36px;
     max-height: 500px;
     field-sizing: content;
     resize: none;
@@ -660,7 +684,8 @@
 
   .permission-mode-trigger {
     max-width: 100%;
-    height: 34px;
+    height: 30px;
+    font-weight: 500;
     display: grid;
     grid-template-columns: 14px minmax(0, auto) 13px;
     align-items: center;
@@ -693,7 +718,8 @@
   }
 
   .work-mode-chip {
-    height: 30px;
+    height: 28px;
+    font-weight: 500;
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
@@ -793,7 +819,8 @@
   .model-input-trigger {
     min-width: 0;
     max-width: 220px;
-    height: 34px;
+    height: 30px;
+    font-weight: 500;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 14px;
     align-items: center;

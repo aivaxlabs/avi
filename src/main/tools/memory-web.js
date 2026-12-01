@@ -154,7 +154,6 @@ export const memoryWebTools = [
                   : conversation.isSubagent ? 'subagent' : 'orchestrator',
               parent_thread_id: conversation?.parentConversationId ?? null,
               device_name: hostname(),
-              device_id: getRemoteSettings().relayDeviceId,
             },
           },
           responseType: 'object',

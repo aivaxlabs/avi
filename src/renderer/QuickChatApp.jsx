@@ -1,6 +1,7 @@
 import { GitFork } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ChatView } from './components/ChatView.jsx';
+import { animateConfirmedSend } from './lib/chat-motion.js';
 import { ComposerFloatButton, ComposerFloatButtonStrip } from './components/ComposerFloatButtons.jsx';
 import { applyTheme, onSystemSchemeChange, readAppearance } from './lib/apply-theme.js';
 import { setPluginThemes } from './lib/themes.js';
@@ -206,6 +207,7 @@ export default function QuickChatApp() {
         if (result.assistantMessage) next = upsertMessage(next, result.assistantMessage);
         return applyPendingOrder(next, result);
       });
+      animateConfirmedSend(result.message, payload.sendOrigin);
       return true;
     } catch (nextError) {
       setError(nextError.message);

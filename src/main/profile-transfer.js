@@ -37,6 +37,7 @@ export async function exportProfile(profile, destination) {
     try {
       copy.exec('PRAGMA secure_delete = ON');
       copy.exec("DELETE FROM session_values WHERE key IN ('providerCredentialsV2', 'providerCredentialsBunBackup')");
+      // Legacy builds stored the retired relay identity here; never let it travel with a profile.
       const remote = copy.prepare("SELECT value FROM session_values WHERE key = 'remoteSettings'").get();
       if (remote) {
         const { relayDeviceId: _device, instanceId: _instance, ...settings } = JSON.parse(remote.value);

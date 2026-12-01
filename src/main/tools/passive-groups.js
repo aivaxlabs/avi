@@ -6,8 +6,7 @@ export const PASSIVE_TOOL_GROUPS = Object.freeze({
     'bots_create',
     'bots_update',
     'bots_delete',
-    'bots_read_work_log',
-    'bots_send_work_log_message',
+    'bots_read_activity',
     'bots_activate',
   ],
   threads: [

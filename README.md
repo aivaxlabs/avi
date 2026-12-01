@@ -67,23 +67,21 @@ Avi is a harness built from scratch which brings model conversations, cross-prov
 - **Powerful orchestration**:
   - Start, inspect, and converse with parallel threads: agents can view conversations, work folders, tasks, monitor and supervise other agents.
   - Shared semaphore queues by agents to order long tasks among agents.
-  - Thread and bot mentions: an agent can deliver a response or Inbox message to another thread or bot by mentioning it.
+  - Thread and bot mentions: an agent can deliver a response to another thread or bot by mentioning it.
   - Remote MCP: persistent server that provides orchestration tools to connect to external services (Claude, ChatGPT, etc.)
-  - Overview page: opens on Inbox by default with a searchable, status-filtered list of bot conversations, plus ongoing tasks and consumption insights.
+  - Tasks overview page: ongoing tasks, tasks needing attention, recent completions, and model consumption insights.
 - **Remote control (ORPC RPC API)**:
   - Global WebSocket with administrative handlers plus isolated per-thread WebSockets for bidirectional conversation control and events, over the binary ORPC Draft 2 protocol (`avi-orpc-draft2`) with multipart UTF-8 JSON operation envelopes, bounded reconstruction, and Avi CHECKSEND SHA-256 integrity validation.
   - Browser clients authenticate with API keys (no URL secrets); discovery reports methods, capabilities, versions, and the model catalog.
   - Multiple labelled API keys with optional expiration, managed independently.
-  - Opt-in WAN bridge through the public relay with AIVAX-authenticated tickets and a stable per-install device id; only RPC streams are relayed.
-  - Relayed MCP: reach the Remote MCP tools from anywhere through AIVAX Remote.
   - Command endpoint: call Remote MCP tools as plain HTTP requests at `/commands/:tool`, including `quick_chat_invoke` for one-off Quick Chat turns.
 - **Autonomous bots**:
   - Scheduled agents that activate automatically and keep working on their own working folder.
   - Persistent work state: planned, ongoing, blocked, user-review, discarded, and completed work with typed evidence and explicit next steps.
-  - Inbox and Activity: bots ask for input through Inbox conversations you answer in place (text, images, files); Activity is the bot's first-person diary of important work.
+  - Focused and Agentic chat views: switch instantly between Focused chat bubbles and the full Agentic trace right under the bot avatar, with the selection persisted locally.
+  - Activity diary: bots record first-person accounts of important work in the Bots auxiliary panel.
   - Work queues: ordered round-robin tasks, activation windows, an **Activate now** queue picker to keep or select the next task, and per-bot snoozing for 1h, 6h, 24h, or until Avi restarts.
-  - Priority queue: Inbox replies, approvals, mentions, and prompts from other threads wait in their own queue and never interrupt a running bot.
-  - Inbox questionnaires, completion reasons, and optional cross-bot Inbox access.
+  - Priority queue: mentions, sub-agent reports, prompts from other threads, and explicit activations wait in their own queue and never interrupt a running bot.
   - Per-bot tool permissions (Approve for me, Full access, or Read-only), global activation hours, and activation statistics.
   - Bots can spawn sub-agents that report back within the same activation.
   - Attention notifications in the sidebar, with distinct indicators for working, sleeping, active, and disabled bots.
@@ -242,7 +240,7 @@ With an installed or packaged Windows executable:
 
 No environment variables are required for normal development. Providers and MCP servers are configured inside the application.
 
-Focused orchestration checks: `bun run test:side-chat` runs database and child-thread tests under Electron; `bun run test:rubber-duck` checks the current 20-turn default and 10–500 bounds. `bun run test:bots` covers bot scheduling, Inbox, persistence, tools, and Core API; `bun scripts/test-bot-composer.mjs` checks the shared command catalog separately. Bot RPC tests use the required binary ORPC transport, not legacy JSON-RPC WebSocket messages.
+Focused orchestration checks: `bun run test:side-chat` runs database and child-thread tests under Electron; `bun run test:rubber-duck` checks the current 20-turn default and 10–500 bounds. `bun run test:bots` covers bot scheduling, Activity, persistence, tools, and Core API; `bun scripts/test-bot-composer.mjs` checks the shared command catalog separately. Bot RPC tests use the required binary ORPC transport, not legacy JSON-RPC WebSocket messages.
 
 ### Isolated Electron smoke check
 

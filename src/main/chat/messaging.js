@@ -7,7 +7,6 @@ import {
   deleteMessagesFrom,
   ensureConversation,
   getBotByConversation,
-  getBotSettings,
   getConversation,
   getGoalForConversation,
   getLatestMessage,
@@ -243,9 +242,13 @@ export const messagingMethods = {
     queuePriority = false,
     userInitiated = false,
     project = {},
+    messageId = null,
     semaphoreResumeToken = null,
     replacementSendToken = null,
   }) {
+    const normalizedMessageId = typeof messageId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(messageId)
+      ? messageId
+      : null;
     if (
       this.replacingConversations.has(conversationId)
       && replacementSendToken !== REPLACEMENT_SEND_TOKEN
@@ -276,6 +279,16 @@ export const messagingMethods = {
       project,
       workMode === 'plan' ? 'plan' : ultraMode ? 'ultra' : null,
     );
+    if (normalizedMessageId) {
+      const existing = getMessage(normalizedMessageId);
+      if (existing && existing.conversationId === conversation.id) {
+        return {
+          conversation,
+          message: existing,
+          queued: ['queued', 'steered'].includes(existing.status),
+        };
+      }
+    }
     if (conversation.orchestrationMode === 'plan') {
       workMode = 'plan';
       ultraMode = false;
@@ -284,8 +297,7 @@ export const messagingMethods = {
       if (workMode === 'plan') workMode = null;
     }
     if (userInitiated && !fromAgent) this.noteBotUserInteraction(conversation.id);
-    const focusedBotMessage = userInitiated && !fromAgent && conversation.isBot
-      && getBotSettings().chatMode === 'focused';
+    const focusedBotMessage = userInitiated && !fromAgent && conversation.isBot;
     if (focusedBotMessage) steer = true;
     const pendingContinuationGeneration = this.continuationGenerations.get(conversation.id);
     pendingContinuationGeneration?.controller.abort('new-message');
@@ -319,6 +331,7 @@ export const messagingMethods = {
 
     if (this.semaphores.waitSnapshot(conversation.id) && !resumingSemaphore) {
       const queued = this.createUserMessage({
+        messageId: normalizedMessageId,
         conversationId: conversation.id,
         model,
         reasoningEffort,
@@ -348,6 +361,7 @@ export const messagingMethods = {
 
     if (this.runs.has(conversation.id)) {
       const queued = this.createUserMessage({
+        messageId: normalizedMessageId,
         conversationId: conversation.id,
         model,
         reasoningEffort,
@@ -407,6 +421,7 @@ export const messagingMethods = {
       ? this.getBotRuntimeContext(conversation.id)
       : null;
     const userMessage = this.createUserMessage({
+      messageId: normalizedMessageId,
       conversationId: conversation.id,
       model,
       reasoningEffort,
@@ -973,6 +988,7 @@ export const messagingMethods = {
   },
 
   createUserMessage({
+    messageId = null,
     conversationId,
     model,
     reasoningEffort,
@@ -988,6 +1004,7 @@ export const messagingMethods = {
     status,
   }) {
     const message = insertMessage({
+      ...(messageId ? { id: messageId } : {}),
       conversationId,
       role: 'user',
       model,

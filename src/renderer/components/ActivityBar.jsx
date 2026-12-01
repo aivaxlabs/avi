@@ -1,10 +1,10 @@
-import { CalendarClock, Folder, Home, Inbox, LayoutList, Puzzle, Settings, Vault } from 'lucide-react';
+import { CalendarClock, Folder, Home, LayoutList, Puzzle, Settings, Vault } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ProfileMenu } from './ProfileMenu.jsx';
 
 const activities = [
   { id: 'home', label: 'Home', icon: Home },
-  { id: 'inbox', label: 'Inbox', icon: Inbox },
+  { id: 'overview', label: 'Tasks overview', icon: LayoutList },
   { id: 'folders', label: 'Folders', icon: Folder },
   { id: 'scheduled-jobs', label: 'Scheduled jobs', icon: CalendarClock },
   { id: 'secret-vault', label: 'Secret Vault', icon: Vault },
@@ -39,14 +39,12 @@ function ActionPageIcon({ icon }) {
   return Icon ? <Icon size={21} aria-hidden="true" /> : <span style={{ width: 21, height: 21 }} aria-hidden="true" />;
 }
 
-export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, actionPages = [], inboxHidden = false }) {
+export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, actionPages = [] }) {
   const renderActivity = (activity) => {
-    const { id, label, icon: Icon } = activity.id === 'inbox' && inboxHidden
-      ? { id: 'inbox', label: 'Tasks overview', icon: LayoutList }
-      : activity;
+    const { id, label, icon: Icon } = activity;
     const count = counts[id] ?? 0;
     const accessibleLabel = count > 0
-      ? `${label}, ${count} ${id === 'home' ? 'chats need attention or review' : 'unread messages'}`
+      ? `${label}, ${count} chats need attention or review`
       : id === 'settings' && updateAvailable ? 'Settings, update available' : label;
 
     return (

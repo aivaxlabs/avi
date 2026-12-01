@@ -21,18 +21,13 @@ export const SIDE_CHAT_QUICK_COMPRESSION_MARGIN = 0.1;
 export const FAST_NAME_INSTRUCTIONS = 'Write a concise task title for this request, with at most 48 characters, in the same language as the request. Return only the title, without quotes, punctuation at the end, or any other text.';
 export const SMART_APPROVE_MODEL = '@perplexity/pplx-decider-flash';
 export const SMART_APPROVE_TIMEOUT_MS = 30_000;
-export const CROSS_BOT_INBOX_TOOL_NAMES = new Set([
-  'bots_list',
-  'bots_read_work_log',
-  'bots_send_work_log_message',
-]);
 export const PLAN_TOOL_NAMES = new Set([
   'ask_question',
   'chat_inspect_thread',
   'chat_list_folders',
   'chat_list_threads',
   'chat_overview',
-  'bots_read_work_log',
+  'bots_read_activity',
   'chat_list_thread_context',
   'list_semaphores',
   'chat_send_prompt',

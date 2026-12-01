@@ -42,10 +42,7 @@ const quickChatInstructions = readFileSync(new URL('../prompts/quick-chat-instru
 const quickQuestionInstructions = readFileSync(new URL('../prompts/quick-question-instructions.md', import.meta.url), 'utf8');
 const ultraScoutInstructions = readFileSync(new URL('../prompts/ultra-scout-instructions.md', import.meta.url), 'utf8');
 const botInstructions = readFileSync(new URL('../prompts/bot-instructions.md', import.meta.url), 'utf8');
-const botChatInstructions = {
-  complete: readFileSync(new URL('../prompts/bot-chat/complete.md', import.meta.url), 'utf8'),
-  focused: readFileSync(new URL('../prompts/bot-chat/focused.md', import.meta.url), 'utf8'),
-};
+const botChatInstructions = readFileSync(new URL('../prompts/bot-chat/focused.md', import.meta.url), 'utf8');
 const candidPersonality = readFileSync(new URL('../prompts/personality/candid.md', import.meta.url), 'utf8');
 const cynicalPersonality = readFileSync(new URL('../prompts/personality/cynical.md', import.meta.url), 'utf8');
 const friendlyPersonality = readFileSync(new URL('../prompts/personality/friendly.md', import.meta.url), 'utf8');
@@ -272,15 +269,13 @@ export const dynamicContextInjectors = new Map([
     return [
       '<bot_context>',
       botInstructions,
-      botChatInstructions[bot.chatMode] ?? botChatInstructions.complete,
+      botChatInstructions,
       '',
       `Bot name: ${bot.name}`,
       `Bot id: ${bot.id}`,
       `Working folder: ${bot.workingFolder}`,
       `Bot data folder: ${bot.dataFolder}`,
-      bot.chatMode === 'focused'
-        ? `Memory and Activity files: MEMORY.md, diary.json (in the bot data folder; manage diary.json only through the bot_activity_append tool)`
-        : `Memory, Inbox, and Activity files: ${bot.workFiles.join(', ')} (in the bot data folder; manage JSON state only through bot_pendency_*, bot_pendencies_list, and bot_activity_append tools)`,
+      'Memory and Activity files: MEMORY.md, diary.json (in the bot data folder; manage diary.json only through the bot_activity_append tool)',
       `Activation mode: ${bot.activationMode} (every ${bot.activationPeriodMinutes} minutes)`,
       `Permission mode: ${{
         read_only: 'Read-only (only read, search, and query; never create, modify, or delete)',
@@ -289,7 +284,6 @@ export const dynamicContextInjectors = new Map([
       bot.executionMode === 'direct'
         ? 'Execution mode: direct. Perform most work in this bot conversation; delegate only independent supporting work.'
         : 'Execution mode: orchestrator. Delegate most implementation work to work threads and coordinate their results.',
-      `Pending user approvals: ${bot.pendingApprovals}`,
       ...(String(bot.instructions ?? '').trim()
         ? ['', '<bot_owner_instructions>', String(bot.instructions).trim(), '</bot_owner_instructions>']
         : []),

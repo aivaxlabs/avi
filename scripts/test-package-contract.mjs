@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { builtinModules } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -48,3 +49,47 @@ for (const file of readdirSync(join(repoRoot, 'scripts'))) {
   assert.ok(!/prepare-chisel|before-pack/i.test(source), `${file} does not reference removed Chisel scripts`);
 }
 console.log('ok - no test script references the removed Chisel packaging scripts');
+
+const builtinSet = new Set(builtinModules.flatMap((name) => [name, name.replace(/^node:/, '')]));
+const importPattern = /(?:import\s+(?:[^'"\n;]*?\s+from\s+)?|import\s*\(\s*|require\s*\(\s*)['"]([^'"]+)['"]/g;
+const runtimeDirs = ['src/main', 'src/preload', 'src/providers', 'src/shared'];
+
+function collectRuntimeFiles(dirPath) {
+  const files = [];
+  for (const entry of readdirSync(dirPath, { withFileTypes: true })) {
+    const entryPath = join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectRuntimeFiles(entryPath));
+    } else if (/\.(?:js|mjs|cjs)$/.test(entry.name)) {
+      files.push(entryPath);
+    }
+  }
+  return files;
+}
+
+for (const relativeDir of runtimeDirs) {
+  for (const filePath of collectRuntimeFiles(join(repoRoot, relativeDir))) {
+    const source = readFileSync(filePath, 'utf8');
+    for (const match of source.matchAll(importPattern)) {
+      const specifier = match[1];
+      if (
+        specifier.startsWith('./')
+        || specifier.startsWith('../')
+        || specifier.startsWith('/')
+        || specifier === 'electron'
+        || specifier.startsWith('node:')
+        || builtinSet.has(specifier)
+      ) {
+        continue;
+      }
+      const packageName = specifier.startsWith('@')
+        ? specifier.split('/').slice(0, 2).join('/')
+        : specifier.split('/')[0];
+      assert.ok(
+        pkg.dependencies[packageName],
+        `${filePath.slice(repoRoot.length + 1)} imports '${specifier}', which must be declared in package.json dependencies`,
+      );
+    }
+  }
+}
+console.log('ok - packaged runtime sources only import declared dependencies');

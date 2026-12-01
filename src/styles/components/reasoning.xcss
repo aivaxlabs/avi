@@ -210,6 +210,29 @@
 }
 
 
+.thinking-swap {
+  display: inline-block;
+  animation: thinking-label-swap var(--duration-fast) var(--ease-smooth-out);
+}
+
+.tool-status-slot {
+  display: inline-block;
+  overflow: clip;
+  vertical-align: bottom;
+  width: 0;
+  opacity: 0;
+  transition: width 180ms var(--ease-smooth-out), opacity 150ms ease;
+
+  &[data-pending] {
+    width: 17px;
+    opacity: 1;
+  }
+
+  &:not([data-pending]) .tool-line-spinner {
+    animation: none;
+  }
+}
+
 .tool-line-spinner {
   animation: tool-line-spin 800ms linear infinite;
 }
@@ -376,8 +399,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tool-line-spinner {
-    animation-duration: 1.6s;
+  .tool-line-spinner,
+  .thinking-swap {
+    animation: none;
+  }
+
+  .tool-status-slot {
+    transition: none;
   }
 
   .tool-details,

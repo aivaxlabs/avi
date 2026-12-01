@@ -633,7 +633,6 @@ try {
       thread_role: 'quick_chat',
       parent_thread_id: null,
       device_name: hostname(),
-      device_id: getRemoteSettings().relayDeviceId,
     },
   });
   await assert.rejects(

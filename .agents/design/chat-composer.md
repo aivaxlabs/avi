@@ -14,9 +14,9 @@ Reuse these implementations rather than recreating them:
 
 ## Layout contract
 
-`.composer-wrap` anchors the normal composer with pointer events limited to interactive children. Preserve the centered `min(720px, 100%)` input and `min(680px, 95%)` supporting strips. The grid places text first, then attachment, permission/mode, model, and a stable trailing primary action.
+`.composer-wrap` anchors the normal composer with pointer events limited to interactive children. Keep the strips and input in the same centered `min(720px, 100%)` frame. The transparent folder and usage row stays outside it. The grid places text first, then attachment, permission/mode, model, and a stable trailing primary action.
 
-Retain the textarea's 14px text, 1.35 line height, 48px minimum, content-driven growth, and bounded scrolling; action-row controls are 34px. Preserve the focused surface and outline. Inline editing stays in normal flow with Cancel; empty main chat has its own layout. Truncate long model/project labels and hide secondary permission text at existing breakpoints before reducing the input area.
+Retain the textarea's 14px text, 1.35 line height, 36px minimum, content-driven growth, and bounded scrolling; primary action-row controls are 30px. Indicate focus through the frame border rather than a composer outline; retain keyboard focus indicators on individual controls. Inline editing stays in normal flow with Cancel; empty main chat has its own layout. Truncate long model/project labels and hide secondary permission text at existing breakpoints before reducing the input area.
 
 ## Input and runtime contracts
 

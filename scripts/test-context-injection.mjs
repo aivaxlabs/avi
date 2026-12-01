@@ -465,33 +465,22 @@ try {
       workingFolder: root,
       dataFolder: root,
       workFiles: [],
-      chatMode: 'focused',
     },
   });
-  assert.ok(focusedBotContext.includes('There is no Inbox: this chat is the only conversation with the user.'));
+  assert.ok(focusedBotContext.includes('## Bot conversation'));
   assert.ok(focusedBotContext.includes('Every entry must stand alone'));
   for (const inboxMarker of ['bot_pendency', 'bot-pendency-update', 'queue_user_approval', 'Inbox pendenc']) {
-    assert.ok(!focusedBotContext.includes(inboxMarker), `Focused bot context leaked Inbox guidance: ${inboxMarker}`);
+    assert.ok(!focusedBotContext.includes(inboxMarker), `Bot context leaked Inbox guidance: ${inboxMarker}`);
   }
   for (const statusPolicyMarker of [
-    'use `bot_pendencies_list` to read your Inbox',
     'When the activation contains `<focus-task>`',
     'Use `update_tasks` for a substantial multi-step execution checklist',
-    'The checklist tracks your work; the Inbox is not a task board',
     'Execute bounded work directly',
-    'Continue with independent work when a pendency waits for the user',
-    'Never read or edit `inbox.json` or `diary.json` through filesystem tools',
-    'Create a pendency with `bot_pendency_create` only when',
-    'A `<bot-pendency-update>` message contains a reply',
-    'send the answer to the same pendency with `bot_pendency_message`',
-    'Set `requiresUserResponse: true` when a response or action is needed',
-    'Informational messages lose their attention indicator when viewed',
-    'Use `bot_pendency_complete` when the conversation is fully resolved',
+    'Never read or edit `diary.json` through filesystem tools',
     'Write in the first person',
     'Every entry must stand alone',
     'Do not log routine checks with no change',
     'Do not ask again for already authorized editing, implementation, testing, or validation',
-    'only an explicit Approve/Deny decision does',
   ]) {
     assert.ok(
       botInjected.includes(statusPolicyMarker),

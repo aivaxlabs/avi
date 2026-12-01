@@ -133,15 +133,17 @@ export function buildFocusedChatItems(messages) {
       } catch {
         return [];
       }
+      const sentAt = segment.sentAt ?? message.createdAt ?? null;
       const bubbles = (Array.isArray(content) ? content : []).flatMap((item, index) => {
         if (item?.type === 'text' && String(item.text ?? '').trim()) {
-          return [{ key: index, id: `${id}:${index}`, text: item.text }];
+          return [{ key: index, id: `${id}:${index}`, sentAt, text: item.text }];
         }
         if (item?.type !== 'file' || typeof item.file !== 'string') return [];
         const name = item.file.split(/[\\/]/).at(-1);
         return [{
           key: index,
           id: `${id}:${index}`,
+          sentAt,
           attachment: {
             id: `${id}:${index}`,
             name,

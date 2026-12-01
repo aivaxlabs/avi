@@ -33,7 +33,7 @@ The memory toggle remains unavailable without both an account and a collection. 
 | `thread_role` | `orchestrator`, `subagent`, `side_chat`, or `quick_chat`. |
 | `parent_thread_id` | Parent thread of a sub-agent or side chat. |
 | `device_name` | Computer host name. |
-| `device_id` | Stable Avi device ID, shared with Remote relay. |
+| `device_id` | Stable Avi device ID. |
 
 `memory_search` accepts an optional [document filter](https://docs.aivax.net/docs/filters/document-filters), such as `tags has "decision" and updatedAt >= now-7d` or `metadata.thread_role = "subagent"`, to restrict results by tags, name, content, dates, or metadata. The bundled `memory-filters` skill teaches agents the complete filter syntax and the Avi metadata keys. With `detailed: true`, the search returns a JSON array with `id`, `name`, `createdAt`, `updatedAt`, `score`, `metadata`, and `content` for each result instead of the plain-text listing.
 

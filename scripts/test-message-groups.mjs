@@ -334,16 +334,23 @@ assert.equal(
   'Child-thread activity must not affect recovery for the visible thread.',
 );
 
-const focusedSegment = (callId, content, status = 'completed', resultText = 'Message delivered to the user.') => ({
+const focusedSegment = (
+  callId,
+  content,
+  status = 'completed',
+  resultText = 'Message delivered to the user.',
+  sentAt = null,
+) => ({
   type: 'tool-call',
   callId,
   name: 'send_user_message',
   status,
   resultText,
+  ...(sentAt ? { sentAt } : {}),
   argumentsText: JSON.stringify({ content }),
 });
 const focusedItems = buildFocusedChatItems([
-  { id: 'u1', role: 'user', content: 'Hi', fromAgent: false },
+  { id: 'u1', role: 'user', content: 'Hi', fromAgent: false, attachments: [] },
   { id: 'act', role: 'user', content: '<bot-activation at="x" kind="work"></bot-activation>', fromAgent: true },
   {
     id: 'a1',
@@ -358,7 +365,7 @@ const focusedItems = buildFocusedChatItems([
         { type: 'file', file: 'c:/foo.pdf' },
         { type: 'file', file: 'C:\\shots\\screen.PNG' },
         { type: 'file', file: 'C:/clips/demo.mp4' },
-      ]),
+      ], 'completed', 'Message delivered to the user.', '2026-01-01T00:00:08.000Z'),
       focusedSegment('c2', [{ type: 'text', text: 'pending' }], 'running'),
       focusedSegment('c4', [{ type: 'text', text: 'interrupted' }], 'completed', null),
       { type: 'tool-call', callId: 'c3', name: 'send_user_message', status: 'completed', argumentsText: '{' },
@@ -374,10 +381,26 @@ assert.deepEqual(focusedItems[1].bubbles.map((bubble) => bubble.text ?? bubble.a
   'image_url',
   'video_url',
 ]);
+assert.deepEqual(
+  focusedItems[1].bubbles.map((bubble) => bubble.sentAt),
+  Array(5).fill('2026-01-01T00:00:08.000Z'),
+  'each bubble uses the delivery time of its send_user_message call',
+);
 assert.equal(focusedItems[1].bubbles[2].attachment.name, 'foo.pdf');
 assert.equal(focusedItems[1].bubbles[2].attachment.mime, 'application/pdf');
 assert.equal(focusedItems[1].bubbles[3].attachment.name, 'screen.PNG');
 assert.equal(focusedItems[2].error, 'Provider failed.');
+const legacyFocusedItems = buildFocusedChatItems([{
+  id: 'old-message',
+  role: 'assistant',
+  createdAt: '2024-05-01T12:34:00.000Z',
+  segments: [focusedSegment('old-send', [{ type: 'text', text: 'Older bubble' }])],
+}]);
+assert.equal(
+  legacyFocusedItems[0].bubbles[0].sentAt,
+  '2024-05-01T12:34:00.000Z',
+  'older bubbles without a delivery timestamp fall back to the parent message time',
+);
 
 const promptSegment = (callId, resultText, status = 'completed') => ({
   type: 'tool-call',
@@ -425,5 +448,21 @@ assert.deepEqual(reactionItems.map((item) => item.id), ['u1', 'u2', 'a1:0']);
 assert.equal(reactionItems[0].reaction, '👍');
 assert.equal(reactionItems[1].reaction, '👀');
 assert.deepEqual(reactionItems[2].bubbles.map((bubble) => [bubble.id, bubble.reaction]), [['a1:0:0', null], ['a1:0:1', '❤️']]);
+
+const { default: React } = await import('react');
+const { renderToStaticMarkup } = await import('react-dom/server');
+const { FocusedMessages } = await import('../src/renderer/components/FocusedMessages.jsx');
+const dividerMarkup = renderToStaticMarkup(React.createElement(FocusedMessages, {
+  items: focusedItems,
+  firstUnreadItemId: 'a1:2',
+}));
+assert.match(dividerMarkup, /role="separator"[^>]*><span>New messages<\/span>/);
+assert.ok(dividerMarkup.indexOf('New messages') < dividerMarkup.indexOf('Olá, ciclano!'));
+assert.ok(dividerMarkup.indexOf('New messages') > dividerMarkup.indexOf('Hi'));
+assert.doesNotMatch(
+  renderToStaticMarkup(React.createElement(FocusedMessages, { items: focusedItems })),
+  /New messages/,
+  'the divider is absent without unread messages',
+);
 
 console.log('Message grouping tests passed.');

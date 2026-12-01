@@ -9,6 +9,7 @@ const QUICK_REACTIONS = 6;
 
 export function FocusedMessages({
   items,
+  firstUnreadItemId = null,
   working,
   onOpenFileReference,
   onFileReferenceAction,
@@ -82,50 +83,64 @@ export function FocusedMessages({
 
   return (
     <>
-      {items.map((item) => (item.message ? <Message key={item.id} message={item.message} reaction={item.reaction} /> : item.error ? (
-        <div key={item.id} className="error-line">
-          <p>{item.error}</p>
-          {item.retryable && (
-            <button
-              className="try-again-action"
-              type="button"
-              disabled={resuming}
-              title="Continue from the last confirmed step"
-              onClick={async () => {
-                setResuming(true);
-                try {
-                  await onResume?.(item.messageId);
-                } finally {
-                  setResuming(false);
-                }
-              }}
-            >
-              <RotateCcw size={14} />
-              <span>{resuming ? 'Trying...' : 'Try again'}</span>
-            </button>
+      {items.map((item, index) => (
+        <div key={item.id} className="focused-chat-item">
+          {item.id === firstUnreadItemId && (
+            <div className="new-messages-divider" data-message-id={`unread:${item.id}`} role="separator">
+              <span>New messages</span>
+            </div>
           )}
-        </div>
-      ) : item.question ? (
-        <article key={item.id} className="message-row focused-bot-row" data-message-id={item.id}>
-          <div className={`focused-bot-question${item.question.answered ? '' : ' unanswered'}`}>
-            <span className="focused-question-status">
-              <CircleHelp size={13} aria-hidden="true" />
-              {item.question.answered ? 'Answered' : 'Not answered'}
-            </span>
-            {item.question.items.map(({ question, answer }, index) => (
-              <div key={index} className="focused-question-item">
-                <p>{question}</p>
-                <span className="focused-question-answer">
-                  {answer ? <Check size={13} aria-hidden="true" /> : <Minus size={13} aria-hidden="true" />}
-                  {answer || 'No answer'}
+          {item.message ? <Message message={item.message} reaction={item.reaction} /> : item.error ? (
+            <div className="error-line">
+              <p>{item.error}</p>
+              {item.retryable && (
+                <button
+                  className="try-again-action"
+                  type="button"
+                  disabled={resuming}
+                  title="Continue from the last confirmed step"
+                  onClick={async () => {
+                    setResuming(true);
+                    try {
+                      await onResume?.(item.messageId);
+                    } finally {
+                      setResuming(false);
+                    }
+                  }}
+                >
+                  <RotateCcw size={14} />
+                  <span>{resuming ? 'Trying...' : 'Try again'}</span>
+                </button>
+              )}
+            </div>
+          ) : item.question ? (
+            <article className="message-row focused-bot-row" data-message-id={item.id}>
+              <div className={`focused-bot-question${item.question.answered ? '' : ' unanswered'}`}>
+                <span className="focused-question-status">
+                  <CircleHelp size={13} aria-hidden="true" />
+                  {item.question.answered ? 'Answered' : 'Not answered'}
                 </span>
+                {item.question.items.map(({ question, answer }, index) => (
+                  <div key={index} className="focused-question-item">
+                    <p>{question}</p>
+                    <span className="focused-question-answer">
+                      {answer ? <Check size={13} aria-hidden="true" /> : <Minus size={13} aria-hidden="true" />}
+                      {answer || 'No answer'}
+                    </span>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </article>
-      ) : (
-        <MessageAnchorContext key={item.id} value={item.id}>
-          <article className="message-row focused-bot-row" data-message-id={item.id}>
+            </article>
+          ) : (
+        <MessageAnchorContext value={item.id}>
+          <article
+            className={[
+              'message-row focused-bot-row',
+              items[index - 1]?.bubbles && item.id !== firstUnreadItemId && 'consecutive',
+              items[index + 1]?.bubbles && items[index + 1].id !== firstUnreadItemId && 'followed-by-message',
+            ].filter(Boolean).join(' ')}
+            data-message-id={item.id}
+          >
             {item.bubbles.map((bubble) => (
               <div key={bubble.key} className="focused-bot-line" data-message-id={bubble.id}>
                 <div className="focused-bot-bubble-wrap">
@@ -142,8 +157,13 @@ export function FocusedMessages({
                     </button>
                   )}
                 </div>
-                {(onReact || onReply) && (
+                {(bubble.sentAt || onReact || onReply) && (
                   <div className={`focused-bot-actions${picker?.id === bubble.id ? ' open' : ''}`}>
+                    {bubble.sentAt && (
+                      <time className="focused-bot-sent-time" dateTime={bubble.sentAt}>
+                        {new Date(bubble.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      </time>
+                    )}
                     {onReact && (
                       <button
                         type="button"
@@ -205,8 +225,10 @@ export function FocusedMessages({
               </div>
             ))}
           </article>
-        </MessageAnchorContext>
-      )))}
+            </MessageAnchorContext>
+          )}
+        </div>
+      ))}
       <div role="status">
         {working && (
           <div className="message-row focused-bot-row">

@@ -244,6 +244,26 @@
       padding: 16px 6px calc(var(--composer-clearance, 176px) + 32px) 16px;
     }
 
+    &.has-chat-avatar .chat-scroll {
+      padding-top: 84px;
+    }
+
+    &.has-bot-view-tabs .chat-scroll {
+      padding-top: 122px;
+    }
+
+    .bot-view-tabs {
+      border-radius: var(--code-radius);
+
+      button {
+        border-radius: var(--code-radius);
+
+        &[aria-selected="true"] {
+          box-shadow: inset 0 -2px var(--primary-color);
+        }
+      }
+    }
+
     .file-drop-overlay {
       padding: 20px;
 
@@ -263,7 +283,7 @@
   }
 
   .messages-column {
-    gap: 18px;
+    --message-gap: 18px;
     padding-bottom: 4px;
   }
 
@@ -286,8 +306,8 @@
   .composer-wrap {
     padding: 10px 24px 16px;
 
-    .composer-wrap-strip {
-      border-radius: var(--code-radius) var(--code-radius) 0 0;
+    .composer-frame {
+      border-radius: calc(var(--code-radius-large) + 4px);
     }
 
     .composer {

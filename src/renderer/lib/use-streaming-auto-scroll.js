@@ -16,6 +16,7 @@ export function useStreamingAutoScroll({
   const previousFocusKeyRef = useRef(focusKey);
   const pendingRunFocusKeyRef = useRef(null);
   const focusPendingRef = useRef(false);
+  const initialScrollPendingRef = useRef(true);
   const continueFollowingAfterFocusRef = useRef(false);
   const recenterFrameRef = useRef(null);
   const prependRestoreRef = useRef(null);
@@ -24,12 +25,12 @@ export function useStreamingAutoScroll({
   const frameResetKeyRef = useRef(resetKey);
   const wasRunningRef = useRef(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scrollElement = scrollRef.current;
     if (!scrollElement) return undefined;
     const follow = new ScrollFollow(scrollElement);
     followRef.current = follow;
-    follow.jumpToBottom();
+    initialScrollPendingRef.current = true;
     return () => {
       if (recenterFrameRef.current !== null) cancelAnimationFrame(recenterFrameRef.current);
       if (prependFrameRef.current !== null) cancelAnimationFrame(prependFrameRef.current);
@@ -53,23 +54,33 @@ export function useStreamingAutoScroll({
     prependResetKeyRef.current = undefined;
   }, [resetKey]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const follow = followRef.current;
     const scrollElement = scrollRef.current;
     if (!follow || !scrollElement) return;
 
-    const resetChanged = resetKey !== previousResetKeyRef.current;
     const focusChanged = focusKey !== previousFocusKeyRef.current;
     previousFocusKeyRef.current = focusKey;
-    if (resetChanged) {
+    if (resetKey !== previousResetKeyRef.current) {
       previousResetKeyRef.current = resetKey;
-      previousScrollKeyRef.current = scrollKey;
-      focusPendingRef.current = focusKey !== undefined;
+      initialScrollPendingRef.current = true;
+      focusPendingRef.current = false;
       continueFollowingAfterFocusRef.current = false;
       pendingRunFocusKeyRef.current = null;
+    }
+
+    if (initialScrollPendingRef.current) {
+      previousScrollKeyRef.current = scrollKey;
       wasRunningRef.current = isRunning;
-      follow.setFollowing(true);
-    } else if (focusChanged) {
+      if (focusReady) {
+        initialScrollPendingRef.current = false;
+        follow.setFollowing(true);
+        follow.jumpToBottom();
+      }
+      return;
+    }
+
+    if (focusChanged) {
       focusPendingRef.current = focusKey !== undefined;
       continueFollowingAfterFocusRef.current = isRunning;
     }
@@ -81,7 +92,7 @@ export function useStreamingAutoScroll({
           .find((element) => element.dataset.messageId === focusKey)
         : null;
       if (target) {
-        if (focusChanged && !resetChanged) {
+        if (focusChanged) {
           wasRunningRef.current = isRunning;
           pendingRunFocusKeyRef.current = isRunning ? null : focusKey;
         }
@@ -96,11 +107,8 @@ export function useStreamingAutoScroll({
           follow.alignStart(target);
           follow.setFollowing(continueFollowingAfterFocusRef.current);
         });
-        return;
       }
     }
-
-    if (resetChanged) follow.jumpToBottom();
   }, [focusKey, focusReady, isRunning, resetKey, scrollKey]);
 
   const prepareForPrepend = useCallback(() => {

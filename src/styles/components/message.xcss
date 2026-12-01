@@ -4,17 +4,15 @@
   min-width: 0;
   margin: 0 auto;
   display: grid;
-  gap: 22px;
+  --message-gap: 22px;
+  --bot-group-gap: 3px;
+  gap: var(--message-gap);
   padding-bottom: 8px;
 }
 
 .message-row {
   min-width: 0;
   display: flex;
-}
-
-.messages-column > .message-row:last-child {
-  animation: message-row-in var(--duration-fast) var(--ease-smooth-out);
 }
 
 .user-row {
@@ -52,7 +50,7 @@
 .user-bubble {
   max-width: 100%;
   color: var(--text-1);
-  background: var(--background-2);
+  background: var(--background-0);
   border: 1px solid var(--border-color);
   border-radius: 16px 16px 6px 16px;
   padding: 10px 14px;
@@ -60,6 +58,12 @@
   & :empty {
     display: none;
   }
+}
+
+.user-bubble,
+.user-attachment-list > :is(.user-attachment-image, .user-attachment-video, .attachment-pill),
+.focused-bot-bubble {
+  box-shadow: var(--surface-bevel);
 }
 
 .user-attachment-list {
@@ -407,19 +411,58 @@
   width: 100%;
 }
 
+.focused-chat-item {
+  display: contents;
+}
+
+.new-messages-divider {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0 20px;
+  color: var(--text-3);
+  font-size: var(--font-xs);
+
+  &::before,
+  &::after {
+    content: "";
+    height: 1px;
+    flex: 1;
+    background: var(--border-color);
+  }
+}
+
 .focused-bot-row {
   max-width: min(620px, 78%);
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  gap: var(--bot-group-gap, 8px);
+}
+
+.focused-chat .focused-chat-item > .focused-bot-row.followed-by-message {
+  margin-block-end: calc(var(--bot-group-gap) - var(--message-gap));
+
+  .focused-bot-bubble {
+    border-bottom-left-radius: 4px;
+  }
+}
+
+.focused-chat .focused-chat-item > .focused-bot-row.consecutive .focused-bot-bubble,
+.focused-chat .focused-bot-row .focused-bot-line + .focused-bot-line .focused-bot-bubble {
+  border-top-left-radius: 4px;
+}
+
+.focused-chat .focused-bot-row .focused-bot-line:has(+ .focused-bot-line) .focused-bot-bubble {
+  border-bottom-left-radius: 4px;
 }
 
 .focused-bot-bubble {
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
-  color: oklch(from var(--primary-color) clamp(0, (0.718 - l) * 1000, 1) 0 0);
-  background: var(--primary-color);
+  color: #fff;
+  background: oklch(from var(--primary-color) min(l, .53) c h);
   border-radius: 18px 18px 18px 6px;
   padding: 9px 14px;
 
@@ -490,6 +533,7 @@
   position: relative;
   flex: 0 0 auto;
   display: flex;
+  align-items: center;
   gap: 2px;
   opacity: 0;
   pointer-events: none;
@@ -503,6 +547,14 @@
   @media (prefers-reduced-motion: reduce) {
     transition: none;
   }
+}
+
+.focused-bot-sent-time {
+  padding: 0 3px;
+  color: var(--text-4);
+  font-size: var(--font-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .reaction-picker {
@@ -532,6 +584,7 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+
     &,
     &[data-closing] {
       animation: none;
@@ -692,9 +745,9 @@
     justify-self: start;
     max-width: 100%;
     padding: 5px 10px;
-    color: var(--text-1);
+    color: inherit;
     font-size: --font-sm;
-    background: var(--background-1);
+    background: rgb(0 0 0 / 12%);
     border-radius: 12px;
   }
 }
@@ -779,7 +832,10 @@
 }
 
 @keyframes focused-bot-typing {
-  0%, 60%, 100% {
+
+  0%,
+  60%,
+  100% {
     opacity: .35;
   }
 
@@ -1665,12 +1721,27 @@
 }
 
 .edit-summary {
-  margin-top: 12px;
-  overflow: hidden;
+  box-sizing: border-box;
+  position: relative;
+  margin-block: 15px;
   color: var(--text-3);
-  background: var(--background-2);
+  background: var(--background-1);
   border: 1px solid var(--border-color);
   border-radius: 12px;
+
+  & ::before {
+    box-sizing: border-box;
+    content: '';
+    position: absolute;
+    inset: -6px;
+    width: calc(100% + 12px);
+    height: calc(100% + 12px);
+    background-color: --background-2;
+    border: 1px solid --border-color;
+    border-radius: 16px;
+    box-shadow: --surface-bevel;
+    z-index: -1;
+  }
 }
 
 .edit-summary-header {
@@ -1739,7 +1810,6 @@
     &:hover,
     &:focus-visible {
       color: var(--text-1);
-      background: var(--background-3);
     }
 
     > span:first-child {
@@ -1795,13 +1865,6 @@
   }
 }
 
-@keyframes message-row-in {
-  from {
-    opacity: 0;
-    transform: translateY(var(--distance-base));
-  }
-}
-
 @keyframes thinking-gradient {
   0% {
     background-position: -100% 0;
@@ -1840,7 +1903,6 @@
     display: none;
   }
 
-  .messages-column > .message-row:last-child,
   .assistant-placeholder-label,
   .message-usage-popover,
   .message-usage-popover[data-closing],
@@ -2496,6 +2558,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .copyable-panel-header button,
   .rich-tabs-list button {
     transition: none;

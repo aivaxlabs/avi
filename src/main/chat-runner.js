@@ -26,7 +26,6 @@ export class ChatRunner {
     getBotRuntimeContext = () => null,
     getBotManager = () => null,
     describeInvocationBot = () => null,
-    queueBotToolApproval = () => null,
     noteBotUserInteraction = () => false,
     noteBotRunStarted = () => {},
     noteBotRunFinished = () => {},
@@ -48,7 +47,6 @@ export class ChatRunner {
     this.getBotRuntimeContext = getBotRuntimeContext;
     this.getBotManager = getBotManager;
     this.describeInvocationBot = describeInvocationBot;
-    this.queueBotToolApproval = queueBotToolApproval;
     this.noteBotUserInteraction = noteBotUserInteraction;
     this.noteBotRunStarted = noteBotRunStarted;
     this.noteBotRunFinished = noteBotRunFinished;

@@ -17,10 +17,16 @@
   --item-hover: var(--background-3);
   --item-active: var(--background-4);
   --border-color: var(--background-4);
+  --surface-bevel:
+    inset 0 1px 4px rgb(255 255 255 / 42%),
+    inset 0 -2px 3px rgb(0 0 0 / 2%),
+    0 3px 15px -4px rgb(0 0 0 / 09%);
   --link-color: var(--primary-color);
   --git-untracked-status-color: var(--success-color);
   --git-modified-status-color: var(--warn-color);
   --git-conflict-status-color: var(--danger-color);
+  --composer-backdrop: blur(3px) brightness(.8) contrast(1.2) saturate(1.5);
+  --composer-background: color-mix(in srgb, var(--background-1) 82%, transparent);
   font-family: var(--font-ui);
   font-size: 14px;
   color: var(--text-1);
@@ -28,6 +34,12 @@
 
   &[data-color-scheme="dark"] {
     color-scheme: dark;
+    --composer-backdrop: blur(3px);
+    --composer-background: color-mix(in srgb, var(--background-2) 82%, transparent);
+    --surface-bevel:
+      inset 0 1px 4px rgb(255 255 255 / 4%),
+      inset 0 -2px 3px rgb(0 0 0 / 22%),
+      0 3px 15px -4px rgb(0 0 0 / 33%);
   }
 }
 

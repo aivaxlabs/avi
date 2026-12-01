@@ -12,12 +12,11 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BlobAvatar } from './BlobAvatar.jsx';
 import { ChatFind } from './ChatFind.jsx';
 import { Composer } from './Composer.jsx';
-import { EmptyChatSummary } from './EmptyChatSummary.jsx';
 import { FocusedMessages } from './FocusedMessages.jsx';
 import { areComposerPropsEqual } from '../lib/composer-props.js';
 import { consolidateFileEdits } from '../lib/file-edits.js';
@@ -42,6 +41,10 @@ import { QuestionForm } from './QuestionForm.jsx';
 const HISTORY_BATCH_SIZE = 4;
 const HISTORY_LOAD_THRESHOLD = 80;
 const MESSAGE_MARKERS_WIDTH = 50;
+const BOT_CHAT_VIEWS = [
+  ['focused', 'Focused'],
+  ['agentic', 'Agentic'],
+];
 
 const MessageRow = memo(function MessageRow({
   message,
@@ -238,11 +241,6 @@ export const ChatView = memo(function ChatView({
   onResolveApproval,
   onChooseModel,
   botMode = false,
-  bots,
-  botDataByBot,
-  botsLoading,
-  botsError,
-  onOpenInbox,
   onShowBotInPanel,
   onChooseProject,
   allowProjectChange = false,
@@ -266,8 +264,9 @@ export const ChatView = memo(function ChatView({
   homeEmpty = true,
   compact = false,
   avatar = null,
-  focusedChat = false,
-  inboxHidden = false,
+  botChatView = null,
+  onBotChatViewChange = null,
+  lastSeenAt = null,
   emptyBackgroundEnabled = true,
   emptyBackgroundThemeKey,
   backgroundUrl = null,
@@ -290,6 +289,7 @@ export const ChatView = memo(function ChatView({
     conversationId: null,
     humanMessageCount: HISTORY_BATCH_SIZE,
   });
+  const [visitLastSeenAt] = useState(() => lastSeenAt);
   const previousChatScrollTopRef = useRef(0);
   const pendingMarkerMessageIdRef = useRef(null);
   const modelName = getModelDisplayName(models, currentModel);
@@ -312,6 +312,8 @@ export const ChatView = memo(function ChatView({
   const visibleMessages = currentMessages
     .filter((message) => !message.hidden)
     .filter((message) => !['queued', 'steered'].includes(message.status));
+  const focusedChat = botChatView === 'focused';
+  const showBotViewTabs = Boolean(botMode && avatar && botChatView && onBotChatViewChange && !compact);
   const renderedHumanMessageCount = historyWindow.conversationId === currentConversation?.id
     ? historyWindow.humanMessageCount
     : HISTORY_BATCH_SIZE;
@@ -319,8 +321,11 @@ export const ChatView = memo(function ChatView({
     visibleMessages,
     renderedHumanMessageCount,
   );
-  const renderedMessages = visibleMessages.slice(historyStartIndex);
-  const groupedMessages = groupAssistantTurns(renderedMessages);
+  const groupedMessages = useMemo(
+    () => (focusedChat ? [] : groupAssistantTurns(visibleMessages.slice(historyStartIndex))),
+    [focusedChat, visibleMessages, historyStartIndex],
+  );
+  const lastAssistantMessage = visibleMessages.findLast((message) => message.role === 'assistant');
   const focusedItems = useMemo(
     () => (focusedChat
       ? buildFocusedChatItems(currentMessages.filter((message) => (
@@ -333,8 +338,46 @@ export const ChatView = memo(function ChatView({
           && index === list.findLastIndex((candidate) => candidate.error),
       }))
       : []),
-    [focusedChat, currentMessages],
+    [focusedChat, currentMessages, isRunning],
   );
+  const motionTail = useRef(null);
+  useLayoutEffect(() => {
+    const key = `${currentConversation?.id}:${botChatView}`;
+    const entries = focusedChat ? focusedItems : groupedMessages;
+    const lastId = focusedChat ? entries.at(-1)?.id : entries.at(-1)?.message.id;
+    const previous = motionTail.current;
+    motionTail.current = messagesLoaded ? { key, lastId } : null;
+    if (!messagesLoaded || previous?.key !== key || lastId === previous.lastId
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const anchor = previous.lastId == null ? -1 : entries.findLastIndex((item) => (
+      (focusedChat ? item.id : item.message.id) === previous.lastId
+    ));
+    if (previous.lastId != null && anchor < 0) return;
+    const ids = entries.slice(anchor + 1).flatMap((item) => focusedChat
+      ? (item.bubbles ?? []).map((bubble) => bubble.id)
+      : item.message.role === 'assistant' ? [item.message.id] : []);
+    ids.forEach((id, index) => {
+      const row = chatAreaRef.current.querySelector(`[data-message-id="${CSS.escape(id)}"]`);
+      const bubble = row?.querySelector('.focused-bot-bubble-wrap, .assistant-message');
+      bubble?.animate([{ opacity: 0, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }], {
+        duration: 220, delay: Math.min(index, 4) * 24, fill: 'backwards', easing: 'ease-out',
+      });
+    });
+  }, [botChatView, currentConversation?.id, focusedChat, focusedItems, groupedMessages, messagesLoaded]);
+  const firstUnreadMessageId = currentMessages.find((message) => (
+    !message.hidden
+    && !['queued', 'steered'].includes(message.status)
+    && (!visitLastSeenAt || new Date(message.createdAt).getTime() > new Date(visitLastSeenAt).getTime())
+  ))?.id ?? null;
+  const firstUnreadItemId = focusedChat
+    ? focusedItems.find((item) => (
+      item.message?.id === firstUnreadMessageId
+      || item.messageId === firstUnreadMessageId
+      || item.id?.startsWith(`${firstUnreadMessageId}:`)
+    ))?.id ?? null
+    : firstUnreadMessageId;
+  const needsUnreadHistory = focusedChat && historyHasMore && !historyLoading
+    && new Date(currentMessages[0]?.createdAt).getTime() > new Date(visitLastSeenAt ?? 0).getTime();
   const hasOlderMessages = historyStartIndex > 0;
   const editStats = useMemo(() => {
     const lastUserMessageIndex = currentMessages.findLastIndex((message) => (
@@ -348,7 +391,6 @@ export const ChatView = memo(function ChatView({
       deletions: stats.deletions + edit.deletions,
     }), { files: 0, additions: 0, deletions: 0 });
   }, [currentMessages]);
-  const lastAssistantMessage = visibleMessages.findLast((message) => message.role === 'assistant');
   const lastMessage = visibleMessages.at(-1);
   const lastHumanMessage = visibleMessages.findLast(isHumanUserMessage);
   const humanMessages = visibleMessages.filter(isHumanUserMessage);
@@ -367,7 +409,7 @@ export const ChatView = memo(function ChatView({
   const { scrollRef, prepareForPrepend } = useStreamingAutoScroll({
     scrollKey: streamScrollKey,
     isRunning,
-    resetKey: currentConversation?.id,
+    resetKey: `${currentConversation?.id ?? ''}:${botChatView ?? 'default'}`,
     focusKey: lastHumanMessage?.id ?? null,
     focusReady: messagesLoaded,
     prependKey: groupedMessages[0]?.message.id ?? null,
@@ -394,6 +436,11 @@ export const ChatView = memo(function ChatView({
     onLoadOlderHistory,
     prepareForPrepend,
   ]);
+
+  useEffect(() => {
+    if (needsUnreadHistory) void onLoadOlderHistory?.();
+  }, [needsUnreadHistory, onLoadOlderHistory]);
+
   useEffect(() => {
     if (
       focusedChat
@@ -884,7 +931,7 @@ export const ChatView = memo(function ChatView({
   return (
     <Root
       ref={chatAreaRef}
-      className={`chat-area ${compact ? 'auxiliary-chat-view' : ''} ${currentConversation?.isBot ? 'bot-chat' : ''} ${focusedChat ? 'focused-chat' : ''} ${avatar ? 'has-chat-avatar' : ''} ${isEmptyChat ? 'chat-empty' : ''} ${isEmptyChat && homeEmpty && !compact ? 'chat-empty-home' : ''}`}
+      className={`chat-area ${compact ? 'auxiliary-chat-view' : ''} ${currentConversation?.isBot ? 'bot-chat' : ''} ${focusedChat ? 'focused-chat' : ''} ${avatar ? 'has-chat-avatar' : ''} ${showBotViewTabs ? 'has-bot-view-tabs' : ''} ${isEmptyChat ? 'chat-empty' : ''} ${isEmptyChat && homeEmpty && !compact ? 'chat-empty-home' : ''}`}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -920,6 +967,41 @@ export const ChatView = memo(function ChatView({
             fps={30}
             followPointer
           />
+          {showBotViewTabs && (
+            <div className="bot-view-tabs" role="tablist" aria-label="Bot chat view">
+              {BOT_CHAT_VIEWS.map(([id, label], index) => {
+                const selected = botChatView === id;
+                return (
+                  <button
+                    key={id}
+                    id={`bot-view-tab-${id}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => {
+                      if (!selected) onBotChatViewChange(id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                      event.preventDefault();
+                      const nextIndex = event.key === 'Home'
+                        ? 0
+                        : event.key === 'End'
+                          ? BOT_CHAT_VIEWS.length - 1
+                          : (index + (event.key === 'ArrowRight' ? 1 : -1) + BOT_CHAT_VIEWS.length)
+                            % BOT_CHAT_VIEWS.length;
+                      const nextId = BOT_CHAT_VIEWS[nextIndex][0];
+                      onBotChatViewChange(nextId);
+                      document.getElementById(`bot-view-tab-${nextId}`)?.focus();
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
       {messagesLoaded && markersFit && (
@@ -952,9 +1034,6 @@ export const ChatView = memo(function ChatView({
           <div className="empty-chat">
             <h1>How can I help you today?</h1>
             {emptyHint && <p>{emptyHint}</p>}
-            {!compact && homeEmpty && !inboxHidden && <EmptyChatSummary
-              bots={bots} botDataByBot={botDataByBot} botsLoading={botsLoading} botsError={botsError}
-              onOpenInbox={onOpenInbox} />}
           </div>
         ) : (
           <div className="messages-column">
@@ -962,6 +1041,7 @@ export const ChatView = memo(function ChatView({
             {focusedChat && (
               <FocusedMessages
                 items={focusedItems}
+                firstUnreadItemId={firstUnreadItemId}
                 working={isRunning && !questionRequest && !activeApproval}
                 onOpenFileReference={onOpenFileReference}
                 onFileReferenceAction={onFileReferenceAction}
@@ -1268,7 +1348,7 @@ export const ChatView = memo(function ChatView({
         onGoalProgress={onQuickQuestion && currentConversation ? handleGoalProgress : undefined}
         pendingAttachment={pendingAttachment}
         onPendingAttachmentConsumed={onPendingAttachmentConsumed}
-        messageDeliveryMode={focusedChat ? 'steer' : messageDeliveryMode}
+        messageDeliveryMode={botMode ? 'steer' : messageDeliveryMode}
         autoFocus={!currentConversation || Boolean(currentConversation.isSideChat)}
         defaultPermissionMode={defaultPermissionMode}
         botMode={botMode}
@@ -1370,14 +1450,7 @@ export const ChatView = memo(function ChatView({
   );
 }, (previous, next) => {
   const allProps = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  const hasVisibleMessages = (props) => (props.currentMessages ?? []).some((message) => (
-    !message.hidden && !['queued', 'steered'].includes(message.status)
-  ));
-  const botSummaryHidden = hasVisibleMessages(previous) && hasVisibleMessages(next);
   return [...allProps].every((property) => {
-    if (botSummaryHidden && ['bots', 'botDataByBot', 'botsLoading', 'botsError'].includes(property)) {
-      return true;
-    }
     if (property === 'currentProject') {
       return previous[property] === next[property] || (
         previous[property]?.path === next[property]?.path

@@ -3295,6 +3295,75 @@
     line-height: 1.45;
   }
 
+  .remote-opencode-url-input {
+    width: min(360px, 100%);
+    min-width: 220px;
+  }
+
+  .remote-opencode-code {
+    font-family: var(--font-code);
+    font-size: .85rem;
+    word-break: break-all;
+  }
+
+  .remote-opencode-qr-row {
+    align-items: center;
+    justify-content: flex-start;
+    gap: 18px;
+  }
+
+  .remote-opencode-qr-box {
+    flex: 0 0 auto;
+    width: 196px;
+    height: 196px;
+    padding: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: #ffffff;
+  }
+
+  .remote-opencode-qr-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .remote-opencode-qr-expired {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 196px;
+    height: 196px;
+    padding: 16px;
+    border-radius: 10px;
+    border: 1px dashed var(--border-color);
+    background: var(--background-2);
+    color: var(--text-3);
+    font-size: .85rem;
+    text-align: center;
+  }
+
+  .remote-opencode-qr-details {
+    flex: 1 1 220px;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+
+    > strong {
+      color: var(--text-1);
+      font-size: 1rem;
+      font-weight: 500;
+    }
+
+    > span {
+      color: var(--text-3);
+      font-size: .9rem;
+      line-height: 1.4;
+    }
+  }
+
   @media (max-width: 760px) {
 
     .settings-card-row {

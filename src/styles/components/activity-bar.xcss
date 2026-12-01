@@ -184,7 +184,7 @@
   transition-duration: var(--duration-medium);
 }
 
-.app-shell.inbox-active .home-composer {
+.app-shell.overview-active .home-composer {
   grid-template-columns: minmax(0, 1fr);
 }
 
@@ -258,7 +258,7 @@
     flex-basis: 48px;
   }
 
-  .chat-view-slot .chat-scroll {
+  .chat-view-slot .chat-area:not(.has-chat-avatar) .chat-scroll {
     padding-top: 48px;
   }
 

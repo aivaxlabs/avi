@@ -151,6 +151,7 @@ export class StreamAccumulator {
         toolCall.status = event.isError ? 'error' : 'completed';
         if (event.errorKind) toolCall.errorKind = event.errorKind;
         toolCall.resultText = event.output;
+        if (event.sentAt) toolCall.sentAt = event.sentAt;
         if (event.mediaContent?.length) toolCall.mediaContent = event.mediaContent;
       }
       return;

@@ -177,6 +177,11 @@
     background: var(--sidebar-background-active);
   }
 
+  .nav-actions button.active,
+  .conversation-item.active {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-1) 10%, transparent), var(--surface-bevel);
+  }
+
   .conversation-item:hover .icon-button,
   .conversation-item.menu-open .icon-button {
     opacity: .4;

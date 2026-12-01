@@ -135,7 +135,7 @@ function safeFileSegment(value, fallback) {
 export const threadListingTools = [
   {
     name: 'chat_overview',
-    description: 'Overview of running or waiting threads, recently finished turns (completed, error, or aborted), and open bot inbox work logs. Excludes hidden side chats unless called from one.',
+    description: 'Overview of running or waiting threads and recently finished turns (completed, error, or aborted). Excludes hidden side chats unless called from one.',
     approval: 'never',
     canEditFile: false,
     canPerformDestructiveActions: false,
@@ -147,10 +147,9 @@ export const threadListingTools = [
       },
       additionalProperties: false,
     },
-    execute: async ({ recentMinutes = 60, limit = 20 }, { chatRunner, botManager, conversationId }) => {
+    execute: async ({ recentMinutes = 60, limit = 20 }, { chatRunner, conversationId }) => {
       if (!Number.isInteger(recentMinutes) || recentMinutes < 1 || recentMinutes > 10080) throw new Error('Invalid recentMinutes.');
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid limit.');
-      if (!botManager) throw new Error('Bot management is not available.');
       const source = conversationId ? getConversation(conversationId) : null;
       const running = [];
       const recentlyFinished = [];
@@ -176,16 +175,9 @@ export const threadListingTools = [
         }
       }
       recentlyFinished.sort((a, b) => Date.parse(b.finishedAt) - Date.parse(a.finishedAt));
-      const data = await botManager.listBotDataByBot();
       return {
         running,
         recentlyFinished: recentlyFinished.slice(0, limit),
-        botInbox: botManager.describeBots().map((bot) => ({
-          id: bot.id,
-          name: bot.name,
-          inbox: data[bot.id]?.inbox.filter((item) => item.status === 'open') ?? [],
-          error: data[bot.id]?.error ?? null,
-        })).filter((bot) => bot.inbox.length > 0 || bot.error),
       };
     },
   },

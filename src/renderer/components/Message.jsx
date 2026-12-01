@@ -69,6 +69,7 @@ import { consolidateFileEdits, createUndoPrompt } from '../lib/file-edits.js';
 import { isHumanUserMessage, parseStructuredUserMessage } from '../lib/message-groups.js';
 import { quoteMatches } from '../../shared/bot-chat.js';
 import { remarkAviDirectives } from '../lib/markdown-directives.js';
+import { directivesToMarkdown } from '../../shared/directive-markdown.js';
 import { ScrollFollow } from '../lib/scroll-follow.js';
 import { classNames, formatMetricDuration } from '../lib/format.js';
 import { AttachmentImage, AttachmentVideo } from './AttachmentVideo.jsx';
@@ -639,7 +640,9 @@ function AssistantMessage({
     setLabelState({
       ...labelWalk,
       label: thinkingLabel,
-      previous: labelState.label === thinkingLabel ? labelState.previous : labelState.label,
+      previous: globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+        ? null
+        : labelState.label === thinkingLabel ? labelState.previous : labelState.label,
     });
   }
 
@@ -1586,8 +1589,8 @@ function ThinkingGroup({ items, streaming, trailing }) {
   return (
     <div className={classNames('thinking-group', tools.length > 0 && 'has-tools', open && 'open')}>
       <button type="button" className="thinking-summary" onClick={() => setManualOpen(!open)}>
-        <span className="thinking-label">{label}</span>
-        <span className="tools-label">{toolsLabel}</span>
+        <span className="thinking-label"><span className="thinking-swap" key={label}>{label}</span></span>
+        <span className="tools-label"><span className="thinking-swap" key={toolsLabel}>{toolsLabel}</span></span>
         {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
       </button>
       <div className="thinking-details" aria-hidden={!open}>
@@ -1698,13 +1701,14 @@ function MutedSegment({ segment }) {
           aria-expanded={detailsOpen}
           onClick={toggleDetails}
         >
-          {!hasResult && (
+          <span className="tool-status-slot" data-pending={!hasResult || undefined}>
             <LoaderCircle
               className="tool-line-spinner"
               size={12}
-              aria-label="Waiting for tool output"
+              aria-label={hasResult ? undefined : 'Waiting for tool output'}
+              aria-hidden={hasResult || undefined}
             />
-          )}
+          </span>
           <ToolIcon size={13} aria-hidden="true" />
           <span>
             <strong>{TOOL_LABELS[name] ?? name}</strong>
@@ -2159,5 +2163,5 @@ function formatWorkedDuration(startValue, endValue) {
 }
 
 function copyText(text) {
-  return navigator.clipboard.writeText(text ?? '');
+  return navigator.clipboard.writeText(directivesToMarkdown(text));
 }

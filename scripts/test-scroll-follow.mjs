@@ -253,9 +253,16 @@ const atBottom = (element) => element.scrollHeight - element.scrollTop - element
 
   assert.equal(targetTop - scenario.element.scrollTop, 22);
 
+  scenario.grow(8);
+  scenario.follow.chase();
+  scenario.scheduler.flush();
+  assert.equal(targetTop - scenario.element.scrollTop, 22, 'the first tokens must not displace the user bubble');
+  assert.equal(scenario.element.paddingBottom, 20, 'the response consumes the reserved space');
+
   scenario.grow(500);
   scenario.follow.chase();
   scenario.scheduler.flush();
+  assert.equal(scenario.element.style.paddingBottom, '', 'restores normal composer clearance when the reserve is exhausted');
   assert.ok(atBottom(scenario.element) <= 1, 'follows the response after focusing the user message');
 }
 

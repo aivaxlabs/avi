@@ -1,6 +1,8 @@
 # UI basics
 
-The Avi window has an Activity Bar and a shared page composer. Home contains the chat Sidebar, conversation area, message composer, and auxiliary panel; Inbox, Folders, and Settings reuse the same page surface.
+The Avi window has an Activity Bar and a shared page composer. Home contains the chat Sidebar, conversation area, message composer, and auxiliary panel; Tasks overview, Folders, and Settings reuse the same page surface.
+
+**New chat** shows a centered welcome message above the composer. Goal, task and queue strips expand the composer's frame above the input. The folder picker and usage meters stay below it on a transparent background. Sent messages move from the input into the conversation; arriving bot bubbles, status changes and strips use short transitions. With reduced motion enabled, these changes appear immediately.
 
 ## Workspaces
 
@@ -12,11 +14,11 @@ Context and file search follow symlinks everywhere, retaining existing exclusion
 
 ## Sidebar
 
-The Activity Bar provides **Home**, **Inbox**, **Folders**, **Scheduled jobs** (see [Scheduled jobs](Scheduled%20jobs.md)), and **Secret Vault** (see [Secret Vault](Secret%20Vault.md)), with the profile icon and **Settings** fixed at the bottom. The profile icon opens, adds, and edits profiles; see [Profiles](Profiles.md). Pages contributed by enabled plugins appear after a separator below Secret Vault; hover one to see its title and plugin. Home is the default and keeps **New chat**, **Quick chat**, conversation search (**Search chats**, Control+K: before typing it lists the 12 most recent chats with their folder, age, and status such as Working, Awaiting approval, Blocked, or Completed; filter by **folder**, **last update**, and **Archive** (**Do not include** by default, or **Include**, which marks archived threads and restores one when you open it), and sort results by best match or most recently updated; matching terms are highlighted; ↑/↓, Enter, and Esc navigate, open, and close), bots, and chronological/model/folder grouping in the existing Sidebar. Right-click a folder, or open its actions menu, and choose **Quick chat** to open a temporary chat in that directory. See [Side and quick chats](Side%20and%20quick%20chats.md). Collapsing the chat Sidebar leaves its main action icons beneath the expand button. In windows 700 px wide or narrower, the Activity Bar and Sidebar are hidden behind a menu button at the top left. The button opens them as an opaque drawer over the chat without moving it; select a destination or conversation, click outside the drawer, press Escape, or press `Control+B` to close it. The Sidebar cannot be resized in this mode. Switching Activity Bar destinations keeps the current chat mounted, including its unsent message.
+The Activity Bar provides **Home**, **Tasks overview**, **Folders**, **Scheduled jobs** (see [Scheduled jobs](Scheduled%20jobs.md)), and **Secret Vault** (see [Secret Vault](Secret%20Vault.md)), with the profile icon and **Settings** fixed at the bottom. The profile icon opens, adds, and edits profiles; see [Profiles](Profiles.md). Pages contributed by enabled plugins appear after a separator below Secret Vault; hover one to see its title and plugin. Home is the default and keeps **New chat**, **Quick chat**, conversation search (**Search chats**, Control+K: before typing it lists the 12 most recent chats with their folder, age, and status such as Working, Awaiting approval, Blocked, or Completed; filter by **folder**, **last update**, and **Archive** (**Do not include** by default, or **Include**, which marks archived threads and restores one when you open it), and sort results by best match or most recently updated; matching terms are highlighted; ↑/↓, Enter, and Esc navigate, open, and close), bots, and chronological/model/folder grouping in the existing Sidebar. Right-click a folder, or open its actions menu, and choose **Quick chat** to open a temporary chat in that directory. See [Side and quick chats](Side%20and%20quick%20chats.md). Collapsing the chat Sidebar leaves its main action icons beneath the expand button. In windows 700 px wide or narrower, the Activity Bar and Sidebar are hidden behind a menu button at the top left. The button opens them as an opaque drawer over the chat without moving it; select a destination or conversation, click outside the drawer, press Escape, or press `Control+B` to close it. The Sidebar cannot be resized in this mode. Switching Activity Bar destinations keeps the current chat mounted, including its unsent message.
 
 **Folders** lists known working folders, with **Global** pinned above the scrolling list. **Filter folders** searches names and paths without hiding Global; long names truncate, and only the folder list scrolls. Open a folder to access **MCP Servers**, **Context**, **Threads**, and **Archive**. Global uses the home folder for threads and MCP servers and `~/.agents` for context. Threads and Archive show only the selected folder; global retention and cleanup remain in Settings → Maintenance. Use **All folders** to return to the list.
 
-The **Home** badge counts chats awaiting approval or input, blocked chats, chats marked as needing attention, and unseen completions awaiting review, counting each chat once. Running or semaphore-waiting chats alone do not increase it. The **Inbox** badge counts open Inbox entries whose latest message is an unread bot message, including informational messages. Historical messages, completed entries, and already-read requests for replies or approvals do not increase it. Both badges hide at zero and display `99+` above 99; their tooltips expose the full counts.
+The **Home** badge counts chats awaiting approval or input, blocked chats, chats marked as needing attention, and unseen completions awaiting review, counting each chat once. Running or semaphore-waiting chats alone do not increase it. The badge hides at zero and displays `99+` above 99; its tooltip exposes the full count.
 
 With transparency enabled, the Activity Bar remains transparent, the chat Sidebar has a light tint, and the shared composer carries the subtle edge shadow on every page. Opaque mode uses theme-aware borders.
 
@@ -26,7 +28,7 @@ Hovering over a conversation shows its details. The **Folder** field displays on
 
 ## Conversation area
 
-The center area displays messages, reasoning, and tool traces when **Chat reasoning traces** is set to **Visible**. File, image, audio, and PDF support depends on the capabilities declared by the selected model. Avi loads recent history first and fetches older pages as you scroll upward, including in an opened auxiliary thread.
+The center area displays messages, reasoning, and tool traces when **Chat reasoning traces** is set to **Visible**. File, image, audio, and PDF support depends on the capabilities declared by the selected model. Chats open at the end of the conversation. Avi loads recent history first and fetches older pages as you scroll upward, including in an opened auxiliary thread.
 
 While the assistant works, the status line under the message shows the most recent of these: the goal of the tool being invoked, the status the model sends as a single bold reasoning line (also used by the Ultra scout), or **Thinking** when there is neither. When several tools are invoked together, the line shows the latest tool first and then, every 3 seconds, each of the other tools in the order they were invoked, ending on the latest. Each change cross-fades into the next.
 
@@ -132,17 +134,13 @@ Before its first sub-agent, the Ultra orchestrator records the shared team conte
 
 The base instructions keep the main implementation with the agent and encourage sub-agents for exploration, research, analysis, and tests that can proceed independently in parallel. When several independent tasks exist, the agent prefers separate, bounded assignments across multiple sub-agents rather than concentrating them in one. It avoids duplicating delegated work, inspects progress and results, guides sub-agents when needed, and integrates their evidence. The base prompt does not reference specific mode names; session-specific instructions define any different division of work or scope restrictions, including read-only Plan delegation.
 
-### Inbox dashboard
+### Tasks overview
 
-**Inbox** in the Activity Bar replaces the former Overview entry and opens on the **Inbox** tab by default. The **Inbox** tab brings together conversations from every bot in an email-style list, grouped by the local date of the latest message, newest first. Each row shows the bot, subject, latest-message preview, attachments indicator, and time. Search bot names and message text, or filter by **Needs you**, **Open**, and **Completed**. The dot and tab count indicate conversations needing your input, not unread messages. Select a row to open that exact conversation in the Bots panel, where replies, attachments, completion, and approvals remain available. Inbox is independent of the model usage date range.
-
-When bots use the Focused [chat mode](Bots.md#bot-chats), the Inbox is hidden: the Activity Bar entry becomes **Tasks overview**, opens on that tab, and shows no Inbox tab or count.
+**Tasks overview** in the Activity Bar opens on the **Tasks overview** tab and also includes **Models summary**.
 
 **Tasks overview** shows only user-created threads in **Recently completed**, **Tasks requiring attention**, and **Ongoing tasks**. Threads created by agents, bots, sub-agents, and side chats are excluded from these lists. **Models summary** still includes usage from all conversation types.
 
-Inbox and the shared Tasks overview/Models summary load independently in parallel, so you can use Inbox while statistics load. Inbox initially renders 50 entries; **Show more** reveals another 50. Search and status filters apply to the entire Inbox, and shortened list previews do not change the full message in the side panel.
-
-The **Inbox** page is an observability surface, not an execution mode. It summarizes Tasks and Goals, recent activity, work requiring attention, model responses, token use, and model rankings over a selected time range.
+The **Tasks overview** page is an observability surface, not an execution mode. It summarizes Tasks and Goals, recent activity, work requiring attention, model responses, token use, and model rankings over a selected time range.
 
 ## Settings
 

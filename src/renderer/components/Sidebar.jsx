@@ -1117,13 +1117,13 @@ const BotItem = memo(function BotItem({
         <span className="conversation-title">{bot.name}</span>
       </button>
       <span className="bot-item-indicator">
-        {bot.attentionCount > 0 ? (
+        {bot.importantUnreadCount > 0 ? (
           <span
             className="bot-queue-badge"
-            title="Inbox needs your attention"
-            aria-label={`${bot.attentionCount} pendenc${bot.attentionCount === 1 ? 'y' : 'ies'} awaiting your response`}
+            title="Important unread messages"
+            aria-label={`${bot.importantUnreadCount} important unread message${bot.importantUnreadCount === 1 ? '' : 's'}`}
           >
-            {bot.attentionCount}
+            {bot.importantUnreadCount}
           </span>
         ) : bot.running || bot.scheduleState === 'working' ? (
           <LoaderCircle className="run-spinner" size={13} aria-label="Working" />

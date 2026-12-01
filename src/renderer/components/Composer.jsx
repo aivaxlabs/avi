@@ -45,7 +45,9 @@ import {
   Ellipsis,
 } from 'lucide-react';
 import {
+  Children,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -67,7 +69,7 @@ import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { WorkspaceDialog } from './WorkspaceDialog.jsx';
 import { ProviderUsages } from './ProviderUsages.jsx';
-import { Overlay, Presence } from './Overlay.jsx';
+import { Overlay, Presence, usePresence } from './Overlay.jsx';
 
 const commandResultLimit = 30;
 const largeExpandedTextLength = 20_000;
@@ -881,6 +883,9 @@ export function Composer({
       await onSend(payload);
       return;
     }
+    const field = textAreaRef.current;
+    const rect = field?.getBoundingClientRect();
+    const sendOrigin = rect && { chat: field.closest('.chat-area'), x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     setText('');
     setCursorPosition(0);
     setAttachments([]);
@@ -890,7 +895,7 @@ export function Composer({
       composerStatesRef.current.set(persistenceScope, cleared);
       saveComposerSnapshot(cleared);
     }
-    if (await onSend(payload) === false) {
+    if (await onSend({ ...payload, sendOrigin }) === false) {
       setText(payload.text);
       setAttachments(payload.attachments);
     }
@@ -1415,405 +1420,7 @@ export function Composer({
           </button>
         </div>
       )}
-      {goalPreparation && !activeGoal && (
-        <ComposerStrip
-          className="goal-strip preparing"
-          aria-label="Defining Goal criteria"
-          aria-live="polite"
-        >
-          <LoaderCircle className="goal-strip-spinner" size={15} aria-hidden="true" />
-          <span className="goal-strip-copy">
-            <strong title={goalPreparation.specification}>{goalPreparation.specification}</strong>
-            <small>Defining Goal criteria...</small>
-          </span>
-        </ComposerStrip>
-      )}
-      {visibleGoal && (
-        <ComposerStrip
-          className={`goal-strip${activeGoal?.status === 'paused' ? ' paused' : ''}${finishedGoal ? ` ${finishedGoal.status}` : ''}`}
-          aria-label={`Goal ${visibleGoal.status}`}
-        >
-          {finishedGoal ? (
-            finishedGoal.status === 'completed'
-              ? <Check size={15} aria-hidden="true" />
-              : finishedGoal.status === 'blocked'
-                ? <ShieldQuestion size={15} aria-hidden="true" />
-                : <X size={15} aria-hidden="true" />
-          ) : (
-            <Target size={15} aria-hidden="true" />
-          )}
-          <span className="goal-strip-copy">
-            <strong title={visibleGoal.specification}>{visibleGoal.specification}</strong>
-            <small>
-              {goalTokenLabel && (
-                <>
-                  <span title={`${goalTokens.toLocaleString()} tokens`}>{goalTokenLabel} tokens</span>
-                  <span aria-hidden="true">·</span>
-                </>
-              )}
-              <Clock3 size={12} aria-hidden="true" />
-              <span>{goalElapsedLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span>{goalStatusLabel}</span>
-            </small>
-          </span>
-          {activeGoal && (
-          <span className="goal-strip-actions">
-            {onGoalProgress && (
-              <button
-                type="button"
-                title="Ask about Goal progress"
-                aria-label="Ask about Goal progress"
-                onClick={(event) => onGoalProgress(event.currentTarget.getBoundingClientRect())}
-              >
-                <Gauge size={14} aria-hidden="true" />
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={Boolean(goalAction)}
-              title={activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
-              aria-label={activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
-              onClick={async () => {
-                const action = activeGoal.status === 'paused' ? 'resume' : 'pause';
-                setGoalAction(action);
-                await onGoalAction?.(action);
-                setGoalAction(null);
-              }}
-            >
-              {activeGoal.status === 'paused'
-                ? <Play size={14} aria-hidden="true" />
-                : <Pause size={14} aria-hidden="true" />}
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(goalAction)}
-              title="Edit Goal"
-              aria-label="Edit Goal"
-              onClick={() => {
-                setGoalSpecification(activeGoal.specification);
-                setGoalDialogOpen(true);
-              }}
-            >
-              <Pencil size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(goalAction)}
-              title="Stop Goal"
-              aria-label="Stop Goal"
-              onClick={async () => {
-                setGoalAction('stop');
-                await onGoalAction?.('stop');
-                setGoalAction(null);
-              }}
-            >
-              <Square size={13} aria-hidden="true" />
-            </button>
-          </span>
-          )}
-          {finishedGoal && (
-            <span className="goal-strip-actions">
-              <button
-                type="button"
-                disabled={Boolean(goalAction)}
-                title="Discard Goal"
-                aria-label="Discard Goal"
-                onClick={async () => {
-                  setGoalAction('discard');
-                  await onGoalAction?.('discard');
-                  setGoalAction(null);
-                }}
-              >
-                <Trash2 size={14} aria-hidden="true" />
-              </button>
-            </span>
-          )}
-        </ComposerStrip>
-      )}
-      {tasks.length > 0 && (
-        <ComposerStrip as="button" className="tasks-strip" type="button" aria-label="Open thread tasks" onClick={onOpenTasks}>
-          <ListChecks size={15} aria-hidden="true" />
-          <span aria-live="polite">{tasks.filter((task) => task.done).length}/{tasks.length} tasks completed</span>
-          <ChevronRight size={15} aria-hidden="true" />
-        </ComposerStrip>
-      )}
-      {subagents.length > 0 && (
-        <ComposerStrip
-          as="button"
-          className="subagent-strip"
-          type="button"
-          aria-label="Open sub-agents panel"
-          onClick={onOpenSubagents}
-        >
-          <Network size={15} aria-hidden="true" />
-          <span aria-live="polite">
-            {workingSubagents} sub-agent{workingSubagents === 1 ? '' : 's'} working,{' '}
-            {finishedSubagents} finished
-            {failedSubagents > 0 ? `, ${failedSubagents} failed` : ''}
-          </span>
-          <ChevronRight size={15} aria-hidden="true" />
-        </ComposerStrip>
-      )}
-      {[
-        {
-          queueType: 'steer',
-          label: 'Steer',
-          description: 'Applied after the current assistant turn',
-          messages: steeredMessages,
-        },
-        {
-          queueType: 'queue',
-          label: 'Queue',
-          description: 'Sent after the assistant finishes',
-          messages: queuedMessages,
-        },
-      ].filter((section) => section.messages.length > 0).map((section) => (
-        <ComposerStrip
-          key={section.queueType}
-          as="section"
-          className={`pending-messages-section ${section.queueType}-messages-section`}
-          aria-label={`${section.label} messages`}
-        >
-          <header className="pending-messages-header">
-            <span className="pending-messages-title">
-              {section.queueType === 'steer'
-                ? <CornerDownLeft size={13} aria-hidden="true" />
-                : <Clock3 size={13} aria-hidden="true" />}
-              <strong>{section.label}</strong>
-              <span>{section.messages.length}</span>
-            </span>
-            <span>{section.description}</span>
-          </header>
-          <ol className="queued-messages">
-            {section.messages.map((message, index) => (
-              <li
-                key={message.id}
-                className={[
-                  section.queueType === 'steer' && 'steered',
-                  draggedPendingMessage?.queueType === section.queueType
-                    && draggedPendingMessage?.messageId === message.id
-                    && 'dragging',
-                  queuedMenu?.messageId === message.id && 'menu-open',
-                ].filter(Boolean).join(' ')}
-                onDragOver={(event) => {
-                  if (
-                    queueMutationPending
-                    || draggedPendingMessage?.queueType !== section.queueType
-                    || draggedPendingMessage.messageId === message.id
-                  ) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (
-                    queueMutationPending
-                    || draggedPendingMessage?.queueType !== section.queueType
-                    || draggedPendingMessage.messageId === message.id
-                  ) return;
-                  const messageIds = section.messages
-                    .map((item) => item.id)
-                    .filter((messageId) => messageId !== draggedPendingMessage.messageId);
-                  messageIds.splice(index, 0, draggedPendingMessage.messageId);
-                  setDraggedPendingMessage(null);
-                  setQueueMutationPending(true);
-                  Promise.resolve(onReorderQueued(section.queueType, messageIds))
-                    .finally(() => setQueueMutationPending(false));
-                }}
-              >
-                <button
-                  className="queued-message-grip"
-                  type="button"
-                  draggable={!queueMutationPending}
-                  disabled={queueMutationPending}
-                  title="Drag or use the arrow keys to reorder"
-                  aria-label={`Reorder ${section.label.toLowerCase()} message ${index + 1}`}
-                  onKeyDown={(event) => {
-                    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-                    event.preventDefault();
-                    const nextIndex = event.key === 'ArrowUp' ? index - 1 : index + 1;
-                    if (nextIndex < 0 || nextIndex >= section.messages.length) return;
-                    const messageIds = section.messages.map((item) => item.id);
-                    [messageIds[index], messageIds[nextIndex]] = [
-                      messageIds[nextIndex],
-                      messageIds[index],
-                    ];
-                    setQueueMutationPending(true);
-                    Promise.resolve(onReorderQueued(section.queueType, messageIds))
-                      .finally(() => setQueueMutationPending(false));
-                  }}
-                  onDragStart={(event) => {
-                    setDraggedPendingMessage({
-                      queueType: section.queueType,
-                      messageId: message.id,
-                    });
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData('text/plain', message.id);
-                  }}
-                  onDragEnd={() => setDraggedPendingMessage(null)}
-                >
-                  <GripVertical size={14} />
-                </button>
-                <span className="queued-message-position" aria-hidden="true">{index + 1}</span>
-                <span
-                  className="queued-message-copy"
-                  title={message.content || message.attachments.map((attachment) => attachment.name).join(', ')}
-                >
-                  {message.content
-                    || message.attachments.map((attachment) => attachment.name).join(', ')
-                    || 'Message with attachments'}
-                </span>
-                <div className="queued-message-actions">
-                  {section.queueType === 'queue' && (
-                    <button
-                      type="button"
-                      className="queued-message-steer"
-                      title="Prioritize after the current assistant turn"
-                      disabled={queueMutationPending}
-                      onClick={() => {
-                        setQueueMutationPending(true);
-                        Promise.resolve(onSteerQueued(
-                          message.id,
-                          section.messages.map((item) => item.id),
-                        )).finally(() => setQueueMutationPending(false));
-                      }}
-                    >
-                      <CornerDownLeft size={13} />
-                      <span>Steer</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    title={`Remove from ${section.label.toLowerCase()}`}
-                    aria-label={`Remove from ${section.label.toLowerCase()}`}
-                    disabled={queueMutationPending}
-                    onClick={() => {
-                      setQueueMutationPending(true);
-                      Promise.resolve(onCancelQueued(message.id))
-                        .finally(() => setQueueMutationPending(false));
-                    }}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    title="More actions"
-                    aria-label="More queued message actions"
-                    data-queue-menu-trigger={message.id}
-                    className={queuedMenu?.messageId === message.id ? 'active' : ''}
-                    onClick={(event) => {
-                      const rect = event.currentTarget.getBoundingClientRect();
-                      setQueuedMenu((current) => (
-                        current?.messageId === message.id
-                          ? null
-                          : { messageId: message.id, top: rect.bottom + 6, left: rect.right - 180 }
-                      ));
-                    }}
-                  >
-                    <Ellipsis size={14} />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ol>
-        </ComposerStrip>
-      ))}
-      <Presence when={queuedMenu}>{(queuedMenu) => createPortal(
-        <DropdownMenu
-          className="queued-message-actions-menu"
-          fixed
-          role="menu"
-          aria-label="Queued message actions"
-          style={{ top: queuedMenu.top, left: queuedMenu.left }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape') return;
-            event.preventDefault();
-            const messageId = queuedMenu.messageId;
-            setQueuedMenu(null);
-            queueMicrotask(() => (
-              document.querySelector(`[data-queue-menu-trigger="${messageId}"]`)?.focus()
-            ));
-          }}
-        >
-          <DropdownMenuItem
-            icon={<Pencil size={14} />}
-            role="menuitem"
-            disabled={editingQueuedMessageId === queuedMenu.messageId}
-            onClick={async () => {
-              const message = pendingMessages.find((item) => item.id === queuedMenu.messageId);
-              if (!message) return;
-              setEditingQueuedMessageId(message.id);
-              try {
-                if (!await onCancelQueued(message.id)) return;
-                const messageText = message.content ?? '';
-                setText(messageText);
-                setCursorPosition(messageText.length);
-                setAttachments(message.attachments ?? []);
-                setCommandStage(null);
-                setCommandDraft(null);
-                setCommandIndex(0);
-                setQueuedMenu(null);
-                queueMicrotask(() => textAreaRef.current?.focus());
-              } finally {
-                setEditingQueuedMessageId(null);
-              }
-            }}
-          >
-            {editingQueuedMessageId === queuedMenu.messageId ? 'Opening...' : 'Edit message'}
-          </DropdownMenuItem>
-        </DropdownMenu>,
-        document.body,
-      )}</Presence>
-      <Presence when={attachmentMenu}>{(attachmentMenu) => createPortal(
-        <DropdownMenu
-          ref={attachmentMenuRef}
-          className="attachment-context-menu"
-          fixed
-          role="menu"
-          aria-label={`Actions for ${attachmentMenu.attachment.name}`}
-          style={{ left: attachmentMenu.left, top: attachmentMenu.top }}
-          onKeyDown={(event) => {
-            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-            event.preventDefault();
-            const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]:not(:disabled)')];
-            const index = items.indexOf(document.activeElement);
-            const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-              : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-            items[next]?.focus();
-          }}
-        >
-          <DropdownMenuItem
-            icon={<Copy size={14} />}
-            role="menuitem"
-            onClick={() => {
-              const { attachment, target } = attachmentMenu;
-              setAttachmentMenu(null);
-              target.focus();
-              window.chatApp.attachments.copyFile(attachment).catch((error) => {
-                window.alert(`Could not copy "${attachment.name}": ${error?.message || 'Unknown error.'}`);
-              });
-            }}
-          >
-            Copy file
-          </DropdownMenuItem>
-          {attachmentMenu.attachment.kind === 'text_inline' && typeof attachmentMenu.attachment.text === 'string' && (
-            <DropdownMenuItem
-              icon={<TextCursorInput size={14} />}
-              role="menuitem"
-              onClick={() => {
-                const { attachment } = attachmentMenu;
-                setAttachmentMenu(null);
-                expandAttachment(attachment);
-              }}
-            >
-              Expand in composer
-            </DropdownMenuItem>
-          )}
-        </DropdownMenu>,
-        document.body,
-      )}</Presence>
-      <div className={`composer${promptExpanding ? ' prompt-optimizing' : ''}`} aria-busy={Boolean(promptExpanding)}>
+      <div className="composer-stack">
         {commandMode && (
           <section
             className="command-picker"
@@ -1894,675 +1501,1082 @@ export function Composer({
             </div>
           </section>
         )}
-        {visibleAttachments.length > 0 && (
-          <div className="attachment-strip">
-            {visibleAttachments.map((attachment) => (
-              attachment.kind === 'image_url' && attachment.dataUrl ? (
-                <figure
-                  key={attachment.id}
-                  className="attachment-image"
-                  {...attachmentOpenProps(attachment, setPreviewAttachment)}
-                  onContextMenu={(event) => openAttachmentMenu(event, attachment)}
-                >
-                  <img src={attachment.dataUrl} alt={attachment.name} draggable="false" />
-                  <figcaption>
-                    <span title={attachment.name}>{attachment.name}</span>
-                    <small>{formatBytes(attachment.size)}</small>
-                  </figcaption>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${attachment.name}`}
-                    title={`Remove ${attachment.name}`}
-                    onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))}
-                  >
-                    <X size={13} />
-                  </button>
-                </figure>
-              ) : attachment.kind === 'video_url' && (attachment.path || attachment.dataUrl) ? (
-                <figure
-                  key={attachment.id}
-                  className="attachment-image attachment-video"
-                  {...attachmentOpenProps(attachment, setPreviewAttachment)}
-                  onContextMenu={(event) => openAttachmentMenu(event, attachment)}
-                >
-                  <AttachmentVideo attachment={attachment} controls muted preload="metadata" />
-                  <figcaption>
-                    <span title={attachment.name}>{attachment.name}</span>
-                    <small>{formatBytes(attachment.size)}</small>
-                  </figcaption>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${attachment.name}`}
-                    title={`Remove ${attachment.name}`}
-                    onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))}
-                  >
-                    <X size={13} />
-                  </button>
-                </figure>
-              ) : (
-                <span
-                  key={attachment.id}
-                  className={`attachment-chip${attachment.kind === 'context_marker' ? ' context-marker' : ''}`}
-                  {...attachmentOpenProps(attachment, setPreviewAttachment)}
-                  onContextMenu={(event) => openAttachmentMenu(event, attachment)}
-                >
-                  {attachment.kind === 'context_marker'
-                    ? attachment.markerType === 'reply'
-                      ? <Reply size={13} />
-                    : attachment.markerType === 'workflow'
-                      ? <Workflow size={13} />
-                      : attachment.markerType === 'agent'
-                        ? <BotMessageSquare size={13} />
-                      : attachment.markerType === 'work_item'
-                        ? <ListChecks size={13} />
-                        : attachment.markerType === 'directory_reference'
-                          ? <FolderOpen size={13} />
-                          : attachment.markerType?.startsWith('file_')
-                            ? <FileText size={13} />
-                            : <Sparkles size={13} />
-                    : <Paperclip size={13} />}
-                  <span className="attachment-name" title={attachment.name}>{attachment.name}</span>
-                  {attachment.kind !== 'context_marker' && <small>{formatBytes(attachment.size)}</small>}
-                  <button
-                    type="button"
-                    aria-label={`Remove ${attachment.name}`}
-                    title={`Remove ${attachment.name}`}
-                    onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))}
-                  >
-                    <X size={12} />
-                  </button>
-                </span>
-              )
-            ))}
-          </div>
-        )}
-        {promptExpanding && (
-          <div className="prompt-optimization-status" role="status" aria-live="polite">
-            <LoaderCircle size={14} />
-            <span>{promptExpanding === 'translate' ? 'Translating prompt...' : 'Optimizing prompt...'}</span>
-          </div>
-        )}
-        <div className="composer-main">
-          <textarea
-            ref={textAreaRef}
-            value={text}
-            autoFocus={autoFocus}
-            onChange={(event) => {
-              setText(event.target.value);
-              setCursorPosition(event.target.selectionStart ?? event.target.value.length);
-            }}
-            onSelect={(event) => {
-              setCursorPosition(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
-            }}
-            onPaste={handlePaste}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            placeholder={commandMode === 'models'
-              ? 'Filter models...'
-              : commandMode === 'efforts'
-                ? 'Filter reasoning efforts...'
-                : effectiveWorkMode === 'plan'
-                  ? 'Describe your task to generate a plan...'
-                  : activeGoal?.status === 'paused'
-                    ? 'Goal paused...'
-                    : activeGoal
-                      ? 'Guide the active Goal...'
-                      : effectiveWorkMode === 'goal'
-                        ? 'Describe the Goal...'
-                        : effectiveUltraMode
-                          ? 'Describe the objective for the Ultra team...'
-                          : `Message ${modelName || 'model'}`}
-            aria-expanded={Boolean(commandMode)}
-            aria-controls={commandMode ? 'composer-command-list' : undefined}
-            aria-activedescendant={activeCommandOption ? `composer-command-option-${commandIndex}` : undefined}
-          />
-          <div className="plus-holder" ref={plusHolderRef}>
-            <button
-              className="round-button"
-              type="button"
-              title="Composer actions"
-              aria-label="Open composer actions"
-              aria-haspopup="menu"
-              aria-expanded={plusOpen}
-              onClick={() => setPlusOpen((value) => !value)}
+        <div className="composer-frame">
+          <ComposerStripSlots key={conversationId ?? 'draft'}>
+          {goalPreparation && !activeGoal && (
+            <ComposerStrip
+              className="goal-strip preparing"
+              aria-label="Defining Goal criteria"
+              aria-live="polite"
             >
-              <Plus size={18} />
-            </button>
-            <Presence when={plusOpen}>{() => (
-              <DropdownMenu className="attachment-dropdown-menu" role="menu">
-                {!botMode && (
-                  <>
-                    <DropdownMenuItem
-                      active={ultraMode}
-                      icon={<Zap size={14} />}
-                      role="menuitemcheckbox"
-                      aria-checked={ultraMode}
-                      onClick={() => {
-                        changeUltraMode(!ultraMode);
-                        setPlusOpen(false);
-                      }}
-                    >
-                      Ultra
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      active={Boolean(activeGoal) || workMode === 'goal'}
-                      icon={<Target size={14} />}
-                      role="menuitemcheckbox"
-                      aria-checked={Boolean(activeGoal) || workMode === 'goal'}
-                      onClick={() => {
-                        if (activeGoal) {
-                          setGoalSpecification(activeGoal.specification);
-                          setGoalDialogOpen(true);
-                        } else {
-                          changeWorkMode(workMode === 'goal' ? null : 'goal');
-                        }
-                        setPlusOpen(false);
-                      }}
-                    >
-                      Goal
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      active={workMode === 'plan'}
-                      icon={<ListChecks size={14} />}
-                      role="menuitemcheckbox"
-                      aria-checked={workMode === 'plan'}
-                      onClick={() => {
-                        changeWorkMode(workMode === 'plan' ? null : 'plan');
-                        setPlusOpen(false);
-                      }}
-                    >
-                      Plan
-                    </DropdownMenuItem>
-                  </>
-                )}
-                <DropdownMenuItem
-                  icon={promptExpanding
-                    ? <LoaderCircle className="goal-strip-spinner" size={14} />
-                    : <Sparkles size={14} />}
-                  disabled={promptExpanding || !text.trim()}
-                  onClick={() => rewritePrompt(text)}
-                >
-                  {promptExpanding === 'optimize' ? 'Optimizing prompt...' : 'Expand prompt'}
-                </DropdownMenuItem>
-                <DropdownMenuItem icon={<HardDrive size={14} />} onClick={attachFromComputer}>
-                  Attach from computer
-                </DropdownMenuItem>
-              </DropdownMenu>
-            )}</Presence>
-          </div>
-          {!botMode && (
-          <div className="composer-mode-controls">
-            <div className="permission-mode-holder" ref={permissionMenuRef}>
-              <button
-                className="permission-mode-trigger"
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={permissionMenuOpen}
-                title={activePermissionMode?.description}
-                onClick={() => setPermissionMenuOpen((value) => !value)}
-              >
-                {permissionMode === 'read_only' && <Eye size={14} />}
-                {permissionMode === 'ask_for_approval' && <ShieldQuestion size={14} />}
-                {permissionMode === 'approve_for_me' && <ShieldCheck size={14} />}
-                {permissionMode === 'full_access' && <ShieldOff size={14} />}
-                <span>{activePermissionMode?.label}</span>
-                <ChevronDown size={13} />
-              </button>
-              <Presence when={permissionMenuOpen}>{() => (
-                <DropdownMenu className="permission-mode-menu" role="menu">
-                  {permissionModes.map((mode) => (
-                    <DropdownMenuItem
-                      key={mode.id}
-                      active={mode.id === permissionMode}
-                      icon={{
-                        read_only: <Eye size={14} />,
-                        ask_for_approval: <ShieldQuestion size={14} />,
-                        approve_for_me: <ShieldCheck size={14} />,
-                      }[mode.id] ?? <ShieldOff size={14} />}
-                      role="menuitemradio"
-                      aria-checked={mode.id === permissionMode}
-                      onClick={() => {
-                        setPermissionMode(mode.id);
-                        setPermissionMenuOpen(false);
-                      }}
-                    >
-                      <span className="permission-mode-copy">
-                        <strong>{mode.label}</strong>
-                        <small>{mode.description}</small>
-                      </span>
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenu>
-              )}</Presence>
-            </div>
-            {(workMode === 'plan' || (workMode && !activeGoal)) && (
-              <button
-                className="work-mode-chip"
-                type="button"
-                title={`Exit ${workMode === 'goal' ? 'Goal' : 'Plan'} mode`}
-                aria-label={`Exit ${workMode === 'goal' ? 'Goal' : 'Plan'} mode`}
-                onClick={() => changeWorkMode(null)}
-              >
-                {workMode === 'goal'
-                  ? <Target size={12} aria-hidden="true" />
-                  : <ListChecks size={12} aria-hidden="true" />}
-                <span>{workMode === 'goal' ? 'Goal' : 'Plan'}</span>
-                <X size={12} aria-hidden="true" />
-              </button>
-            )}
-            {ultraMode && (
-              <button
-                className="work-mode-chip"
-                type="button"
-                title="Exit Ultra mode"
-                aria-label="Exit Ultra mode"
-                onClick={() => changeUltraMode(false)}
-              >
-                <Zap size={12} aria-hidden="true" />
-                <span>Ultra</span>
-                <X size={12} aria-hidden="true" />
-              </button>
-            )}
-          </div>
+              <LoaderCircle className="goal-strip-spinner" size={15} aria-hidden="true" />
+              <span className="goal-strip-copy">
+                <strong title={goalPreparation.specification}>{goalPreparation.specification}</strong>
+                <small>Defining Goal criteria...</small>
+              </span>
+            </ComposerStrip>
           )}
-          <div className="model-input-holder" ref={modelMenuRef}>
-            {botMode ? (
-              <span
-                className="model-input-label bot-model-label"
-                title="The model is configured in the bot settings"
-              >
-                {chipModel.name || 'Model'}
-                {chipModel.isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
-                {chipEffortLabel && (
-                  <span className="model-input-effort"> - {chipEffortLabel}</span>
-                )}
-              </span>
-            ) : (
-            <button
-              className="model-input-trigger"
-              type="button"
-              title={currentModelConfig || modelName
-                ? `${chipModel.name}${chipEffortLabel ? ` - ${chipEffortLabel}` : ''}`
-                : undefined}
-              onClick={() => {
-                setAdvancedPickerOpen(activeIntelligenceIndex < 0);
-                setAdvancedModelSubmenuOpen(false);
-                setAdvancedEffortSubmenuOpen(false);
-                intelligencePreviewIndexRef.current = null;
-                setIntelligencePreviewIndex(null);
-                setModelMenuOpen((value) => !value);
-              }}
+          {visibleGoal && (
+            <ComposerStrip
+              className={`goal-strip${activeGoal?.status === 'paused' ? ' paused' : ''}${finishedGoal ? ` ${finishedGoal.status}` : ''}`}
+              motionKey={`${visibleGoal.status}:${visibleGoal.specification}`}
+              aria-label={`Goal ${visibleGoal.status}`}
             >
-              <span
-                className="model-input-label"
-                title={currentModelConfig || modelName
-                  ? `${chipModel.name}${chipEffortLabel ? ` - ${chipEffortLabel}` : ''}`
-                  : undefined}
-              >
-                <span className="model-input-name">
-                  {chipModel.name || 'Choose model'}
-                  {chipModel.isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
-                  {chipEffortLabel && (
-                    <span className="model-input-effort"> - {chipEffortLabel}</span>
-                  )}
-                </span>
-              </span>
-              <ChevronDown size={14} />
-            </button>
-            )}
-            <Presence when={modelMenuOpen && (!hasIntelligenceSlider || advancedPickerOpen)}>{() => (
-              <DropdownMenu
-                className="model-input-menu"
-                role="menu"
-                aria-label="Model and reasoning"
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') return;
-                  event.preventDefault();
-                  closeModelMenu();
-                }}
-              >
-                {hasIntelligenceSlider && (
-                  <DropdownMenuItem
-                    className="model-reasoning-trigger"
-                    onClick={() => {
-                      setAdvancedPickerOpen(false);
-                      setAdvancedModelSubmenuOpen(false);
-                      setAdvancedEffortSubmenuOpen(false);
-                    }}
-                  >
+              {finishedGoal ? (
+                finishedGoal.status === 'completed'
+                  ? <Check size={15} aria-hidden="true" />
+                  : finishedGoal.status === 'blocked'
+                    ? <ShieldQuestion size={15} aria-hidden="true" />
+                    : <X size={15} aria-hidden="true" />
+              ) : (
+                <Target size={15} aria-hidden="true" />
+              )}
+              <span className="goal-strip-copy">
+                <strong title={visibleGoal.specification}>{visibleGoal.specification}</strong>
+                <small>
+                  {goalTokenLabel && (
                     <>
-                      <span>Advanced</span>
-                      <ChevronDown size={13} />
+                      <span title={`${goalTokens.toLocaleString()} tokens`}>{goalTokenLabel} tokens</span>
+                      <span aria-hidden="true">·</span>
                     </>
-                  </DropdownMenuItem>
+                  )}
+                  <Clock3 size={12} aria-hidden="true" />
+                  <span>{goalElapsedLabel}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{goalStatusLabel}</span>
+                </small>
+              </span>
+              {activeGoal && (
+              <span className="goal-strip-actions">
+                {onGoalProgress && (
+                  <button
+                    type="button"
+                    title="Ask about Goal progress"
+                    aria-label="Ask about Goal progress"
+                    onClick={(event) => onGoalProgress(event.currentTarget.getBoundingClientRect())}
+                  >
+                    <Gauge size={14} aria-hidden="true" />
+                  </button>
                 )}
-                <div
-                  className="model-reasoning-submenu-holder"
-                  onMouseEnter={() => {
-                    setAdvancedModelSubmenuOpen(true);
-                    setAdvancedEffortSubmenuOpen(false);
-                  }}
-                  onMouseLeave={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) {
-                      setAdvancedModelSubmenuOpen(false);
-                    }
-                  }}
-                  onFocus={() => {
-                    setAdvancedModelSubmenuOpen(true);
-                    setAdvancedEffortSubmenuOpen(false);
-                  }}
-                  onBlur={(event) => {
-                    if (!event.currentTarget.contains(event.relatedTarget)) {
-                      setAdvancedModelSubmenuOpen(false);
-                    }
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' || event.key === 'ArrowLeft') {
-                      event.preventDefault();
-                      setAdvancedModelSubmenuOpen(false);
-                      event.currentTarget.querySelector('.model-reasoning-trigger')?.focus();
-                    } else if (event.key === 'ArrowRight') {
-                      event.preventDefault();
-                      const holder = event.currentTarget;
-                      setAdvancedModelSubmenuOpen(true);
-                      queueMicrotask(() => (
-                        holder.querySelector('.model-reasoning-submenu button')?.focus()
-                      ));
-                    }
+                <button
+                  type="button"
+                  disabled={Boolean(goalAction)}
+                  title={activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
+                  aria-label={activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
+                  onClick={async () => {
+                    const action = activeGoal.status === 'paused' ? 'resume' : 'pause';
+                    setGoalAction(action);
+                    await onGoalAction?.(action);
+                    setGoalAction(null);
                   }}
                 >
-                  <DropdownMenuItem
-                    className="model-reasoning-trigger"
-                    aria-haspopup="menu"
-                    aria-expanded={advancedModelSubmenuOpen}
-                    onClick={() => {
-                      setAdvancedModelSubmenuOpen((open) => !open);
-                      setAdvancedEffortSubmenuOpen(false);
+                  {activeGoal.status === 'paused'
+                    ? <Play size={14} aria-hidden="true" />
+                    : <Pause size={14} aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(goalAction)}
+                  title="Edit Goal"
+                  aria-label="Edit Goal"
+                  onClick={() => {
+                    setGoalSpecification(activeGoal.specification);
+                    setGoalDialogOpen(true);
+                  }}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(goalAction)}
+                  title="Stop Goal"
+                  aria-label="Stop Goal"
+                  onClick={async () => {
+                    setGoalAction('stop');
+                    await onGoalAction?.('stop');
+                    setGoalAction(null);
+                  }}
+                >
+                  <Square size={13} aria-hidden="true" />
+                </button>
+              </span>
+              )}
+              {finishedGoal && (
+                <span className="goal-strip-actions">
+                  <button
+                    type="button"
+                    disabled={Boolean(goalAction)}
+                    title="Discard Goal"
+                    aria-label="Discard Goal"
+                    onClick={async () => {
+                      setGoalAction('discard');
+                      await onGoalAction?.('discard');
+                      setGoalAction(null);
                     }}
                   >
-                    <>
-                      <span>Model</span>
-                      <span>
-                        <span className="model-reasoning-name">{chipModel.name || 'Choose model'}</span>
-                        {chipModel.isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
-                        <ChevronRight size={13} />
-                      </span>
-                    </>
-                  </DropdownMenuItem>
-                  <Presence when={advancedModelSubmenuOpen}>{() => (
-                    <DropdownMenu className="model-reasoning-submenu" submenu>
-                      {favoriteModels.slice(0, 5).map((model) => {
-                        const { name, isFast } = splitFastModelName(model.name || model.id);
-                        return (
-                          <DropdownMenuItem
-                            key={model.id}
-                            active={model.id === currentModel}
-                            aria-label={`${model.name || model.id}, ${model.providerName}`}
-                            onClick={() => chooseModel(model.id)}
-                          >
-                            <span className="model-reasoning-model">
-                              <span>{name}</span>
-                              {isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
-                            </span>
-                          </DropdownMenuItem>
-                        );
-                      })}
-                      {favoriteModels.length === 0 && (
-                        <span className="dropdown-menu-empty">No favorite models</span>
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </span>
+              )}
+            </ComposerStrip>
+          )}
+          {tasks.length > 0 && (
+            <ComposerStrip motionKey={`${tasks.length}:${tasks.filter((task) => task.done).length}`} as="button" className="tasks-strip" type="button" aria-label="Open thread tasks" onClick={onOpenTasks}>
+              <ListChecks size={15} aria-hidden="true" />
+              <span aria-live="polite">{tasks.filter((task) => task.done).length}/{tasks.length} tasks completed</span>
+              <ChevronRight size={15} aria-hidden="true" />
+            </ComposerStrip>
+          )}
+          {subagents.length > 0 && (
+            <ComposerStrip
+              as="button"
+              motionKey={`${workingSubagents}:${finishedSubagents}:${failedSubagents}`}
+              className="subagent-strip"
+              type="button"
+              aria-label="Open sub-agents panel"
+              onClick={onOpenSubagents}
+            >
+              <Network size={15} aria-hidden="true" />
+              <span aria-live="polite">
+                {workingSubagents} sub-agent{workingSubagents === 1 ? '' : 's'} working,{' '}
+                {finishedSubagents} finished
+                {failedSubagents > 0 ? `, ${failedSubagents} failed` : ''}
+              </span>
+              <ChevronRight size={15} aria-hidden="true" />
+            </ComposerStrip>
+          )}
+          {[
+            {
+              queueType: 'steer',
+              label: 'Steer',
+              description: 'Applied after the current assistant turn',
+              messages: steeredMessages,
+            },
+            {
+              queueType: 'queue',
+              label: 'Queue',
+              description: 'Sent after the assistant finishes',
+              messages: queuedMessages,
+            },
+          ].map((section) => section.messages.length > 0 && (
+            <ComposerStrip
+              key={section.queueType}
+              motionKey={section.messages.map(({ id }) => id).join(':')}
+              as="section"
+              className={`pending-messages-section ${section.queueType}-messages-section`}
+              aria-label={`${section.label} messages`}
+            >
+              <header className="pending-messages-header">
+                <span className="pending-messages-title">
+                  {section.queueType === 'steer'
+                    ? <CornerDownLeft size={13} aria-hidden="true" />
+                    : <Clock3 size={13} aria-hidden="true" />}
+                  <strong>{section.label}</strong>
+                  <span>{section.messages.length}</span>
+                </span>
+                <span>{section.description}</span>
+              </header>
+              <ol className="queued-messages">
+                {section.messages.map((message, index) => (
+                  <li
+                    key={message.id}
+                    className={[
+                      section.queueType === 'steer' && 'steered',
+                      draggedPendingMessage?.queueType === section.queueType
+                        && draggedPendingMessage?.messageId === message.id
+                        && 'dragging',
+                      queuedMenu?.messageId === message.id && 'menu-open',
+                    ].filter(Boolean).join(' ')}
+                    onDragOver={(event) => {
+                      if (
+                        queueMutationPending
+                        || draggedPendingMessage?.queueType !== section.queueType
+                        || draggedPendingMessage.messageId === message.id
+                      ) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = 'move';
+                    }}
+                    onDrop={(event) => {
+                      event.preventDefault();
+                      if (
+                        queueMutationPending
+                        || draggedPendingMessage?.queueType !== section.queueType
+                        || draggedPendingMessage.messageId === message.id
+                      ) return;
+                      const messageIds = section.messages
+                        .map((item) => item.id)
+                        .filter((messageId) => messageId !== draggedPendingMessage.messageId);
+                      messageIds.splice(index, 0, draggedPendingMessage.messageId);
+                      setDraggedPendingMessage(null);
+                      setQueueMutationPending(true);
+                      Promise.resolve(onReorderQueued(section.queueType, messageIds))
+                        .finally(() => setQueueMutationPending(false));
+                    }}
+                  >
+                    <button
+                      className="queued-message-grip"
+                      type="button"
+                      draggable={!queueMutationPending}
+                      disabled={queueMutationPending}
+                      title="Drag or use the arrow keys to reorder"
+                      aria-label={`Reorder ${section.label.toLowerCase()} message ${index + 1}`}
+                      onKeyDown={(event) => {
+                        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                        event.preventDefault();
+                        const nextIndex = event.key === 'ArrowUp' ? index - 1 : index + 1;
+                        if (nextIndex < 0 || nextIndex >= section.messages.length) return;
+                        const messageIds = section.messages.map((item) => item.id);
+                        [messageIds[index], messageIds[nextIndex]] = [
+                          messageIds[nextIndex],
+                          messageIds[index],
+                        ];
+                        setQueueMutationPending(true);
+                        Promise.resolve(onReorderQueued(section.queueType, messageIds))
+                          .finally(() => setQueueMutationPending(false));
+                      }}
+                      onDragStart={(event) => {
+                        setDraggedPendingMessage({
+                          queueType: section.queueType,
+                          messageId: message.id,
+                        });
+                        event.dataTransfer.effectAllowed = 'move';
+                        event.dataTransfer.setData('text/plain', message.id);
+                      }}
+                      onDragEnd={() => setDraggedPendingMessage(null)}
+                    >
+                      <GripVertical size={14} />
+                    </button>
+                    <span className="queued-message-position" aria-hidden="true">{index + 1}</span>
+                    <span
+                      className="queued-message-copy"
+                      title={message.content || message.attachments.map((attachment) => attachment.name).join(', ')}
+                    >
+                      {message.content
+                        || message.attachments.map((attachment) => attachment.name).join(', ')
+                        || 'Message with attachments'}
+                    </span>
+                    <div className="queued-message-actions">
+                      {section.queueType === 'queue' && (
+                        <button
+                          type="button"
+                          className="queued-message-steer"
+                          title="Prioritize after the current assistant turn"
+                          disabled={queueMutationPending}
+                          onClick={() => {
+                            setQueueMutationPending(true);
+                            Promise.resolve(onSteerQueued(
+                              message.id,
+                              section.messages.map((item) => item.id),
+                            )).finally(() => setQueueMutationPending(false));
+                          }}
+                        >
+                          <CornerDownLeft size={13} />
+                          <span>Steer</span>
+                        </button>
                       )}
-                      <div className="dropdown-menu-divider" />
-                      <DropdownMenuItem
-                        icon={<Search size={14} />}
+                      <button
+                        type="button"
+                        title={`Remove from ${section.label.toLowerCase()}`}
+                        aria-label={`Remove from ${section.label.toLowerCase()}`}
+                        disabled={queueMutationPending}
                         onClick={() => {
-                          closeModelMenu();
-                          setModelPickerOpen(true);
+                          setQueueMutationPending(true);
+                          Promise.resolve(onCancelQueued(message.id))
+                            .finally(() => setQueueMutationPending(false));
                         }}
                       >
-                        Explore models
-                      </DropdownMenuItem>
+                        <Trash2 size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        title="More actions"
+                        aria-label="More queued message actions"
+                        data-queue-menu-trigger={message.id}
+                        className={queuedMenu?.messageId === message.id ? 'active' : ''}
+                        onClick={(event) => {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          setQueuedMenu((current) => (
+                            current?.messageId === message.id
+                              ? null
+                              : { messageId: message.id, top: rect.bottom + 6, left: rect.right - 180 }
+                          ));
+                        }}
+                      >
+                        <Ellipsis size={14} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </ComposerStrip>
+          ))}
+          </ComposerStripSlots>
+          <Presence when={queuedMenu}>{(queuedMenu) => createPortal(
+            <DropdownMenu
+              className="queued-message-actions-menu"
+              fixed
+              role="menu"
+              aria-label="Queued message actions"
+              style={{ top: queuedMenu.top, left: queuedMenu.left }}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return;
+                event.preventDefault();
+                const messageId = queuedMenu.messageId;
+                setQueuedMenu(null);
+                queueMicrotask(() => (
+                  document.querySelector(`[data-queue-menu-trigger="${messageId}"]`)?.focus()
+                ));
+              }}
+            >
+              <DropdownMenuItem
+                icon={<Pencil size={14} />}
+                role="menuitem"
+                disabled={editingQueuedMessageId === queuedMenu.messageId}
+                onClick={async () => {
+                  const message = pendingMessages.find((item) => item.id === queuedMenu.messageId);
+                  if (!message) return;
+                  setEditingQueuedMessageId(message.id);
+                  try {
+                    if (!await onCancelQueued(message.id)) return;
+                    const messageText = message.content ?? '';
+                    setText(messageText);
+                    setCursorPosition(messageText.length);
+                    setAttachments(message.attachments ?? []);
+                    setCommandStage(null);
+                    setCommandDraft(null);
+                    setCommandIndex(0);
+                    setQueuedMenu(null);
+                    queueMicrotask(() => textAreaRef.current?.focus());
+                  } finally {
+                    setEditingQueuedMessageId(null);
+                  }
+                }}
+              >
+                {editingQueuedMessageId === queuedMenu.messageId ? 'Opening...' : 'Edit message'}
+              </DropdownMenuItem>
+            </DropdownMenu>,
+            document.body,
+          )}</Presence>
+          <Presence when={attachmentMenu}>{(attachmentMenu) => createPortal(
+            <DropdownMenu
+              ref={attachmentMenuRef}
+              className="attachment-context-menu"
+              fixed
+              role="menu"
+              aria-label={`Actions for ${attachmentMenu.attachment.name}`}
+              style={{ left: attachmentMenu.left, top: attachmentMenu.top }}
+              onKeyDown={(event) => {
+                if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+                event.preventDefault();
+                const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]:not(:disabled)')];
+                const index = items.indexOf(document.activeElement);
+                const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+                  : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                items[next]?.focus();
+              }}
+            >
+              <DropdownMenuItem
+                icon={<Copy size={14} />}
+                role="menuitem"
+                onClick={() => {
+                  const { attachment, target } = attachmentMenu;
+                  setAttachmentMenu(null);
+                  target.focus();
+                  window.chatApp.attachments.copyFile(attachment).catch((error) => {
+                    window.alert(`Could not copy "${attachment.name}": ${error?.message || 'Unknown error.'}`);
+                  });
+                }}
+              >
+                Copy file
+              </DropdownMenuItem>
+              {attachmentMenu.attachment.kind === 'text_inline' && typeof attachmentMenu.attachment.text === 'string' && (
+                <DropdownMenuItem
+                  icon={<TextCursorInput size={14} />}
+                  role="menuitem"
+                  onClick={() => {
+                    const { attachment } = attachmentMenu;
+                    setAttachmentMenu(null);
+                    expandAttachment(attachment);
+                  }}
+                >
+                  Expand in composer
+                </DropdownMenuItem>
+              )}
+            </DropdownMenu>,
+            document.body,
+          )}</Presence>
+          <div className={`composer${promptExpanding ? ' prompt-optimizing' : ''}`} aria-busy={Boolean(promptExpanding)}>
+            {visibleAttachments.length > 0 && (
+              <div className="attachment-strip">
+                {visibleAttachments.map((attachment) => (
+                  attachment.kind === 'image_url' && attachment.dataUrl ? (
+                    <figure
+                      key={attachment.id}
+                      className="attachment-image"
+                      {...attachmentOpenProps(attachment, setPreviewAttachment)}
+                      onContextMenu={(event) => openAttachmentMenu(event, attachment)}
+                    >
+                      <img src={attachment.dataUrl} alt={attachment.name} draggable="false" />
+                      <figcaption>
+                        <span title={attachment.name}>{attachment.name}</span>
+                        <small>{formatBytes(attachment.size)}</small>
+                      </figcaption>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${attachment.name}`}
+                        title={`Remove ${attachment.name}`}
+                        onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))}
+                      >
+                        <X size={13} />
+                      </button>
+                    </figure>
+                  ) : attachment.kind === 'video_url' && (attachment.path || attachment.dataUrl) ? (
+                    <figure
+                      key={attachment.id}
+                      className="attachment-image attachment-video"
+                      {...attachmentOpenProps(attachment, setPreviewAttachment)}
+                      onContextMenu={(event) => openAttachmentMenu(event, attachment)}
+                    >
+                      <AttachmentVideo attachment={attachment} controls muted preload="metadata" />
+                      <figcaption>
+                        <span title={attachment.name}>{attachment.name}</span>
+                        <small>{formatBytes(attachment.size)}</small>
+                      </figcaption>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${attachment.name}`}
+                        title={`Remove ${attachment.name}`}
+                        onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))}
+                      >
+                        <X size={13} />
+                      </button>
+                    </figure>
+                  ) : (
+                    <span
+                      key={attachment.id}
+                      className={`attachment-chip${attachment.kind === 'context_marker' ? ' context-marker' : ''}`}
+                      {...attachmentOpenProps(attachment, setPreviewAttachment)}
+                      onContextMenu={(event) => openAttachmentMenu(event, attachment)}
+                    >
+                      {attachment.kind === 'context_marker'
+                        ? attachment.markerType === 'reply'
+                          ? <Reply size={13} />
+                        : attachment.markerType === 'workflow'
+                          ? <Workflow size={13} />
+                          : attachment.markerType === 'agent'
+                            ? <BotMessageSquare size={13} />
+                          : attachment.markerType === 'work_item'
+                            ? <ListChecks size={13} />
+                            : attachment.markerType === 'directory_reference'
+                              ? <FolderOpen size={13} />
+                              : attachment.markerType?.startsWith('file_')
+                                ? <FileText size={13} />
+                                : <Sparkles size={13} />
+                        : <Paperclip size={13} />}
+                      <span className="attachment-name" title={attachment.name}>{attachment.name}</span>
+                      {attachment.kind !== 'context_marker' && <small>{formatBytes(attachment.size)}</small>}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${attachment.name}`}
+                        title={`Remove ${attachment.name}`}
+                        onClick={() => setAttachments((items) => items.filter((item) => item.id !== attachment.id))}
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  )
+                ))}
+              </div>
+            )}
+            {promptExpanding && (
+              <div className="prompt-optimization-status" role="status" aria-live="polite">
+                <LoaderCircle size={14} />
+                <span>{promptExpanding === 'translate' ? 'Translating prompt...' : 'Optimizing prompt...'}</span>
+              </div>
+            )}
+            <div className="composer-main">
+              <textarea
+                ref={textAreaRef}
+                value={text}
+                autoFocus={autoFocus}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setCursorPosition(event.target.selectionStart ?? event.target.value.length);
+                }}
+                onSelect={(event) => {
+                  setCursorPosition(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
+                }}
+                onPaste={handlePaste}
+                onKeyDown={handleKeyDown}
+                rows={1}
+                placeholder={commandMode === 'models'
+                  ? 'Filter models...'
+                  : commandMode === 'efforts'
+                    ? 'Filter reasoning efforts...'
+                    : effectiveWorkMode === 'plan'
+                      ? 'Describe your task to generate a plan...'
+                      : activeGoal?.status === 'paused'
+                        ? 'Goal paused...'
+                        : activeGoal
+                          ? 'Guide the active Goal...'
+                          : effectiveWorkMode === 'goal'
+                            ? 'Describe the Goal...'
+                            : effectiveUltraMode
+                              ? 'Describe the objective for the Ultra team...'
+                              : `Message ${modelName || 'model'}`}
+                aria-expanded={Boolean(commandMode)}
+                aria-controls={commandMode ? 'composer-command-list' : undefined}
+                aria-activedescendant={activeCommandOption ? `composer-command-option-${commandIndex}` : undefined}
+              />
+              <div className="plus-holder" ref={plusHolderRef}>
+                <button
+                  className="round-button"
+                  type="button"
+                  title="Composer actions"
+                  aria-label="Open composer actions"
+                  aria-haspopup="menu"
+                  aria-expanded={plusOpen}
+                  onClick={() => setPlusOpen((value) => !value)}
+                >
+                  <Plus size={18} />
+                </button>
+                <Presence when={plusOpen}>{() => (
+                  <DropdownMenu className="attachment-dropdown-menu" role="menu">
+                    {!botMode && (
+                      <>
+                        <DropdownMenuItem
+                          active={ultraMode}
+                          icon={<Zap size={14} />}
+                          role="menuitemcheckbox"
+                          aria-checked={ultraMode}
+                          onClick={() => {
+                            changeUltraMode(!ultraMode);
+                            setPlusOpen(false);
+                          }}
+                        >
+                          Ultra
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          active={Boolean(activeGoal) || workMode === 'goal'}
+                          icon={<Target size={14} />}
+                          role="menuitemcheckbox"
+                          aria-checked={Boolean(activeGoal) || workMode === 'goal'}
+                          onClick={() => {
+                            if (activeGoal) {
+                              setGoalSpecification(activeGoal.specification);
+                              setGoalDialogOpen(true);
+                            } else {
+                              changeWorkMode(workMode === 'goal' ? null : 'goal');
+                            }
+                            setPlusOpen(false);
+                          }}
+                        >
+                          Goal
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          active={workMode === 'plan'}
+                          icon={<ListChecks size={14} />}
+                          role="menuitemcheckbox"
+                          aria-checked={workMode === 'plan'}
+                          onClick={() => {
+                            changeWorkMode(workMode === 'plan' ? null : 'plan');
+                            setPlusOpen(false);
+                          }}
+                        >
+                          Plan
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                    <DropdownMenuItem
+                      icon={promptExpanding
+                        ? <LoaderCircle className="goal-strip-spinner" size={14} />
+                        : <Sparkles size={14} />}
+                      disabled={promptExpanding || !text.trim()}
+                      onClick={() => rewritePrompt(text)}
+                    >
+                      {promptExpanding === 'optimize' ? 'Optimizing prompt...' : 'Expand prompt'}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem icon={<HardDrive size={14} />} onClick={attachFromComputer}>
+                      Attach from computer
+                    </DropdownMenuItem>
+                  </DropdownMenu>
+                )}</Presence>
+              </div>
+              {!botMode && (
+              <div className="composer-mode-controls">
+                <div className="permission-mode-holder" ref={permissionMenuRef}>
+                  <button
+                    className="permission-mode-trigger"
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={permissionMenuOpen}
+                    title={activePermissionMode?.description}
+                    onClick={() => setPermissionMenuOpen((value) => !value)}
+                  >
+                    {permissionMode === 'read_only' && <Eye size={14} />}
+                    {permissionMode === 'ask_for_approval' && <ShieldQuestion size={14} />}
+                    {permissionMode === 'approve_for_me' && <ShieldCheck size={14} />}
+                    {permissionMode === 'full_access' && <ShieldOff size={14} />}
+                    <span>{activePermissionMode?.label}</span>
+                    <ChevronDown size={13} />
+                  </button>
+                  <Presence when={permissionMenuOpen}>{() => (
+                    <DropdownMenu className="permission-mode-menu" role="menu">
+                      {permissionModes.map((mode) => (
+                        <DropdownMenuItem
+                          key={mode.id}
+                          active={mode.id === permissionMode}
+                          icon={{
+                            read_only: <Eye size={14} />,
+                            ask_for_approval: <ShieldQuestion size={14} />,
+                            approve_for_me: <ShieldCheck size={14} />,
+                          }[mode.id] ?? <ShieldOff size={14} />}
+                          role="menuitemradio"
+                          aria-checked={mode.id === permissionMode}
+                          onClick={() => {
+                            setPermissionMode(mode.id);
+                            setPermissionMenuOpen(false);
+                          }}
+                        >
+                          <span className="permission-mode-copy">
+                            <strong>{mode.label}</strong>
+                            <small>{mode.description}</small>
+                          </span>
+                        </DropdownMenuItem>
+                      ))}
                     </DropdownMenu>
                   )}</Presence>
                 </div>
-                {currentModelConfig?.reasoning.length > 0 && (
-                  <div
-                    className="model-reasoning-submenu-holder"
-                    onMouseEnter={() => {
-                      setAdvancedEffortSubmenuOpen(true);
-                      setAdvancedModelSubmenuOpen(false);
-                    }}
-                    onMouseLeave={(event) => {
-                      if (!event.currentTarget.contains(event.relatedTarget)) {
-                        setAdvancedEffortSubmenuOpen(false);
-                      }
-                    }}
-                    onFocus={() => {
-                      setAdvancedEffortSubmenuOpen(true);
-                      setAdvancedModelSubmenuOpen(false);
-                    }}
-                    onBlur={(event) => {
-                      if (!event.currentTarget.contains(event.relatedTarget)) {
-                        setAdvancedEffortSubmenuOpen(false);
-                      }
-                    }}
+                {(workMode === 'plan' || (workMode && !activeGoal)) && (
+                  <button
+                    className="work-mode-chip"
+                    type="button"
+                    title={`Exit ${workMode === 'goal' ? 'Goal' : 'Plan'} mode`}
+                    aria-label={`Exit ${workMode === 'goal' ? 'Goal' : 'Plan'} mode`}
+                    onClick={() => changeWorkMode(null)}
+                  >
+                    {workMode === 'goal'
+                      ? <Target size={12} aria-hidden="true" />
+                      : <ListChecks size={12} aria-hidden="true" />}
+                    <span>{workMode === 'goal' ? 'Goal' : 'Plan'}</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                )}
+                {ultraMode && (
+                  <button
+                    className="work-mode-chip"
+                    type="button"
+                    title="Exit Ultra mode"
+                    aria-label="Exit Ultra mode"
+                    onClick={() => changeUltraMode(false)}
+                  >
+                    <Zap size={12} aria-hidden="true" />
+                    <span>Ultra</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              )}
+              <div className="model-input-holder" ref={modelMenuRef}>
+                {botMode ? (
+                  <span
+                    className="model-input-label bot-model-label"
+                    title="The model is configured in the bot settings"
+                  >
+                    {chipModel.name || 'Model'}
+                    {chipModel.isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
+                    {chipEffortLabel && (
+                      <span className="model-input-effort"> - {chipEffortLabel}</span>
+                    )}
+                  </span>
+                ) : (
+                <button
+                  className="model-input-trigger"
+                  type="button"
+                  title={currentModelConfig || modelName
+                    ? `${chipModel.name}${chipEffortLabel ? ` - ${chipEffortLabel}` : ''}`
+                    : undefined}
+                  onClick={() => {
+                    setAdvancedPickerOpen(activeIntelligenceIndex < 0);
+                    setAdvancedModelSubmenuOpen(false);
+                    setAdvancedEffortSubmenuOpen(false);
+                    intelligencePreviewIndexRef.current = null;
+                    setIntelligencePreviewIndex(null);
+                    setModelMenuOpen((value) => !value);
+                  }}
+                >
+                  <span
+                    className="model-input-label"
+                    title={currentModelConfig || modelName
+                      ? `${chipModel.name}${chipEffortLabel ? ` - ${chipEffortLabel}` : ''}`
+                      : undefined}
+                  >
+                    <span className="model-input-name">
+                      {chipModel.name || 'Choose model'}
+                      {chipModel.isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
+                      {chipEffortLabel && (
+                        <span className="model-input-effort"> - {chipEffortLabel}</span>
+                      )}
+                    </span>
+                  </span>
+                  <ChevronDown size={14} />
+                </button>
+                )}
+                <Presence when={modelMenuOpen && (!hasIntelligenceSlider || advancedPickerOpen)}>{() => (
+                  <DropdownMenu
+                    className="model-input-menu"
+                    role="menu"
+                    aria-label="Model and reasoning"
                     onKeyDown={(event) => {
-                      if (event.key === 'Escape' || event.key === 'ArrowLeft') {
-                        event.preventDefault();
-                        setAdvancedEffortSubmenuOpen(false);
-                        event.currentTarget.querySelector('.model-reasoning-trigger')?.focus();
-                      } else if (event.key === 'ArrowRight') {
-                        event.preventDefault();
-                        const holder = event.currentTarget;
-                        setAdvancedEffortSubmenuOpen(true);
-                        queueMicrotask(() => (
-                          holder.querySelector('.model-reasoning-submenu button')?.focus()
-                        ));
-                      }
+                      if (event.key !== 'Escape') return;
+                      event.preventDefault();
+                      closeModelMenu();
                     }}
                   >
+                    {hasIntelligenceSlider && (
+                      <DropdownMenuItem
+                        className="model-reasoning-trigger"
+                        onClick={() => {
+                          setAdvancedPickerOpen(false);
+                          setAdvancedModelSubmenuOpen(false);
+                          setAdvancedEffortSubmenuOpen(false);
+                        }}
+                      >
+                        <>
+                          <span>Advanced</span>
+                          <ChevronDown size={13} />
+                        </>
+                      </DropdownMenuItem>
+                    )}
+                    <div
+                      className="model-reasoning-submenu-holder"
+                      onMouseEnter={() => {
+                        setAdvancedModelSubmenuOpen(true);
+                        setAdvancedEffortSubmenuOpen(false);
+                      }}
+                      onMouseLeave={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget)) {
+                          setAdvancedModelSubmenuOpen(false);
+                        }
+                      }}
+                      onFocus={() => {
+                        setAdvancedModelSubmenuOpen(true);
+                        setAdvancedEffortSubmenuOpen(false);
+                      }}
+                      onBlur={(event) => {
+                        if (!event.currentTarget.contains(event.relatedTarget)) {
+                          setAdvancedModelSubmenuOpen(false);
+                        }
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+                          event.preventDefault();
+                          setAdvancedModelSubmenuOpen(false);
+                          event.currentTarget.querySelector('.model-reasoning-trigger')?.focus();
+                        } else if (event.key === 'ArrowRight') {
+                          event.preventDefault();
+                          const holder = event.currentTarget;
+                          setAdvancedModelSubmenuOpen(true);
+                          queueMicrotask(() => (
+                            holder.querySelector('.model-reasoning-submenu button')?.focus()
+                          ));
+                        }
+                      }}
+                    >
+                      <DropdownMenuItem
+                        className="model-reasoning-trigger"
+                        aria-haspopup="menu"
+                        aria-expanded={advancedModelSubmenuOpen}
+                        onClick={() => {
+                          setAdvancedModelSubmenuOpen((open) => !open);
+                          setAdvancedEffortSubmenuOpen(false);
+                        }}
+                      >
+                        <>
+                          <span>Model</span>
+                          <span>
+                            <span className="model-reasoning-name">{chipModel.name || 'Choose model'}</span>
+                            {chipModel.isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
+                            <ChevronRight size={13} />
+                          </span>
+                        </>
+                      </DropdownMenuItem>
+                      <Presence when={advancedModelSubmenuOpen}>{() => (
+                        <DropdownMenu className="model-reasoning-submenu" submenu>
+                          {favoriteModels.slice(0, 5).map((model) => {
+                            const { name, isFast } = splitFastModelName(model.name || model.id);
+                            return (
+                              <DropdownMenuItem
+                                key={model.id}
+                                active={model.id === currentModel}
+                                aria-label={`${model.name || model.id}, ${model.providerName}`}
+                                onClick={() => chooseModel(model.id)}
+                              >
+                                <span className="model-reasoning-model">
+                                  <span>{name}</span>
+                                  {isFast && <Zap size={12} fill="currentColor" aria-hidden="true" />}
+                                </span>
+                              </DropdownMenuItem>
+                            );
+                          })}
+                          {favoriteModels.length === 0 && (
+                            <span className="dropdown-menu-empty">No favorite models</span>
+                          )}
+                          <div className="dropdown-menu-divider" />
+                          <DropdownMenuItem
+                            icon={<Search size={14} />}
+                            onClick={() => {
+                              closeModelMenu();
+                              setModelPickerOpen(true);
+                            }}
+                          >
+                            Explore models
+                          </DropdownMenuItem>
+                        </DropdownMenu>
+                      )}</Presence>
+                    </div>
+                    {currentModelConfig?.reasoning.length > 0 && (
+                      <div
+                        className="model-reasoning-submenu-holder"
+                        onMouseEnter={() => {
+                          setAdvancedEffortSubmenuOpen(true);
+                          setAdvancedModelSubmenuOpen(false);
+                        }}
+                        onMouseLeave={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) {
+                            setAdvancedEffortSubmenuOpen(false);
+                          }
+                        }}
+                        onFocus={() => {
+                          setAdvancedEffortSubmenuOpen(true);
+                          setAdvancedModelSubmenuOpen(false);
+                        }}
+                        onBlur={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) {
+                            setAdvancedEffortSubmenuOpen(false);
+                          }
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape' || event.key === 'ArrowLeft') {
+                            event.preventDefault();
+                            setAdvancedEffortSubmenuOpen(false);
+                            event.currentTarget.querySelector('.model-reasoning-trigger')?.focus();
+                          } else if (event.key === 'ArrowRight') {
+                            event.preventDefault();
+                            const holder = event.currentTarget;
+                            setAdvancedEffortSubmenuOpen(true);
+                            queueMicrotask(() => (
+                              holder.querySelector('.model-reasoning-submenu button')?.focus()
+                            ));
+                          }
+                        }}
+                      >
+                        <DropdownMenuItem
+                          className="model-reasoning-trigger"
+                          aria-haspopup="menu"
+                          aria-expanded={advancedEffortSubmenuOpen}
+                          onClick={() => {
+                            setAdvancedEffortSubmenuOpen((open) => !open);
+                            setAdvancedModelSubmenuOpen(false);
+                          }}
+                        >
+                          <>
+                            <span>Effort</span>
+                            <span>
+                              {chipEffortLabel ?? 'Default'}
+                              <ChevronRight size={13} />
+                            </span>
+                          </>
+                        </DropdownMenuItem>
+                        <Presence when={advancedEffortSubmenuOpen}>{() => (
+                          <DropdownMenu className="model-reasoning-submenu" submenu>
+                            {currentModelConfig.reasoning.map((effort) => (
+                              <DropdownMenuItem
+                                key={effort}
+                                active={effort === activeReasoningEffort}
+                                icon={(
+                                  <span className="model-reasoning-check">
+                                    {effort === activeReasoningEffort && <Check size={13} />}
+                                  </span>
+                                )}
+                                onClick={() => {
+                                  setReasoningEffort(effort);
+                                  if (persistState) writePersistedReasoningEffort(currentModel, effort);
+                                  closeModelMenu();
+                                }}
+                              >
+                                {titleCaseEffort(effort)}
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenu>
+                        )}</Presence>
+                      </div>
+                    )}
+                  </DropdownMenu>
+                )}</Presence>
+                <Presence when={modelMenuOpen && hasIntelligenceSlider && !advancedPickerOpen}>{() => (
+                  <DropdownMenu
+                    className="intelligence-menu"
+                    role="dialog"
+                    aria-label="Choose intelligence level"
+                    onKeyDown={(event) => {
+                      if (event.key !== 'Escape') return;
+                      event.preventDefault();
+                      closeModelMenu();
+                    }}
+                  >
+                    <div
+                      className="intelligence-slider"
+                      data-max={committedIntelligenceIndex === maxIntelligenceIndex || undefined}
+                      style={{
+                        '--intelligence-fill': `${sliderFillPercent}%`,
+                        '--intelligence-thumb-offset': `${sliderThumbOffset}px`,
+                      }}
+                    >
+                      <span className="intelligence-slider-track" aria-hidden="true" />
+                      <input
+                        className="intelligence-slider-input"
+                        type="range"
+                        min={0}
+                        max={maxIntelligenceIndex}
+                        step={0.01}
+                        defaultValue={committedIntelligenceIndex}
+                        aria-label="Intelligence level"
+                        aria-valuetext={activeSliderValue}
+                        onChange={(event) => {
+                          const position = Number(event.currentTarget.value);
+                          updateIntelligenceSliderPosition(event.currentTarget, position);
+                          const nextIndex = Math.round(position);
+                          if (intelligencePreviewIndexRef.current !== nextIndex) {
+                            intelligencePreviewIndexRef.current = nextIndex;
+                            setIntelligencePreviewIndex(nextIndex);
+                          }
+                        }}
+                        onPointerUp={(event) => {
+                          const snappedIndex = Math.round(Number(event.currentTarget.value));
+                          updateIntelligenceSliderPosition(event.currentTarget, snappedIndex);
+                          commitIntelligencePreview(snappedIndex);
+                        }}
+                        onPointerCancel={(event) => {
+                          updateIntelligenceSliderPosition(
+                            event.currentTarget,
+                            committedIntelligenceIndex,
+                          );
+                          intelligencePreviewIndexRef.current = null;
+                          setIntelligencePreviewIndex(null);
+                        }}
+                        onKeyDown={(event) => {
+                          const currentIndex = Math.round(Number(event.currentTarget.value));
+                          const nextIndex = event.key === 'Home'
+                            ? 0
+                            : event.key === 'End'
+                              ? maxIntelligenceIndex
+                              : ['ArrowRight', 'ArrowUp', 'PageUp'].includes(event.key)
+                                ? Math.min(currentIndex + 1, maxIntelligenceIndex)
+                                : ['ArrowLeft', 'ArrowDown', 'PageDown'].includes(event.key)
+                                  ? Math.max(currentIndex - 1, 0)
+                                  : null;
+                          if (nextIndex === null) return;
+                          event.preventDefault();
+                          updateIntelligenceSliderPosition(event.currentTarget, nextIndex);
+                          commitIntelligencePreview(nextIndex);
+                        }}
+                        onBlur={() => {
+                          intelligencePreviewIndexRef.current = null;
+                          setIntelligencePreviewIndex(null);
+                        }}
+                      />
+                      <div className="intelligence-slider-dots" aria-hidden="true">
+                        {usableIntelligenceLevels.map((level, index) => (
+                          <span
+                            key={level.id}
+                            className={index <= intelligenceLevelIndex ? 'filled' : ''}
+                            style={{ left: `${usableIntelligenceLevels.length > 1
+                              ? (index / (usableIntelligenceLevels.length - 1)) * 100
+                              : 50}%` }}
+                          />
+                        ))}
+                      </div>
+                      <span className="intelligence-slider-thumb" aria-hidden="true" />
+                    </div>
                     <DropdownMenuItem
                       className="model-reasoning-trigger"
-                      aria-haspopup="menu"
-                      aria-expanded={advancedEffortSubmenuOpen}
                       onClick={() => {
-                        setAdvancedEffortSubmenuOpen((open) => !open);
+                        setAdvancedPickerOpen(true);
                         setAdvancedModelSubmenuOpen(false);
+                        setAdvancedEffortSubmenuOpen(false);
                       }}
                     >
                       <>
-                        <span>Effort</span>
-                        <span>
-                          {chipEffortLabel ?? 'Default'}
-                          <ChevronRight size={13} />
-                        </span>
+                        <span>Advanced</span>
+                        <ChevronRight size={13} />
                       </>
                     </DropdownMenuItem>
-                    <Presence when={advancedEffortSubmenuOpen}>{() => (
-                      <DropdownMenu className="model-reasoning-submenu" submenu>
-                        {currentModelConfig.reasoning.map((effort) => (
-                          <DropdownMenuItem
-                            key={effort}
-                            active={effort === activeReasoningEffort}
-                            icon={(
-                              <span className="model-reasoning-check">
-                                {effort === activeReasoningEffort && <Check size={13} />}
-                              </span>
-                            )}
-                            onClick={() => {
-                              setReasoningEffort(effort);
-                              if (persistState) writePersistedReasoningEffort(currentModel, effort);
-                              closeModelMenu();
-                            }}
-                          >
-                            {titleCaseEffort(effort)}
-                          </DropdownMenuItem>
-                        ))}
-                      </DropdownMenu>
-                    )}</Presence>
-                  </div>
-                )}
-              </DropdownMenu>
-            )}</Presence>
-            <Presence when={modelMenuOpen && hasIntelligenceSlider && !advancedPickerOpen}>{() => (
-              <DropdownMenu
-                className="intelligence-menu"
-                role="dialog"
-                aria-label="Choose intelligence level"
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') return;
-                  event.preventDefault();
-                  closeModelMenu();
-                }}
-              >
-                <div
-                  className="intelligence-slider"
-                  data-max={committedIntelligenceIndex === maxIntelligenceIndex || undefined}
-                  style={{
-                    '--intelligence-fill': `${sliderFillPercent}%`,
-                    '--intelligence-thumb-offset': `${sliderThumbOffset}px`,
-                  }}
+                  </DropdownMenu>
+                )}</Presence>
+              </div>
+              {inline && (
+                <button
+                  className="round-button composer-cancel-button"
+                  type="button"
+                  onClick={onCancel}
+                  aria-label="Cancel editing"
+                  title="Cancel editing"
                 >
-                  <span className="intelligence-slider-track" aria-hidden="true" />
-                  <input
-                    className="intelligence-slider-input"
-                    type="range"
-                    min={0}
-                    max={maxIntelligenceIndex}
-                    step={0.01}
-                    defaultValue={committedIntelligenceIndex}
-                    aria-label="Intelligence level"
-                    aria-valuetext={activeSliderValue}
-                    onChange={(event) => {
-                      const position = Number(event.currentTarget.value);
-                      updateIntelligenceSliderPosition(event.currentTarget, position);
-                      const nextIndex = Math.round(position);
-                      if (intelligencePreviewIndexRef.current !== nextIndex) {
-                        intelligencePreviewIndexRef.current = nextIndex;
-                        setIntelligencePreviewIndex(nextIndex);
-                      }
-                    }}
-                    onPointerUp={(event) => {
-                      const snappedIndex = Math.round(Number(event.currentTarget.value));
-                      updateIntelligenceSliderPosition(event.currentTarget, snappedIndex);
-                      commitIntelligencePreview(snappedIndex);
-                    }}
-                    onPointerCancel={(event) => {
-                      updateIntelligenceSliderPosition(
-                        event.currentTarget,
-                        committedIntelligenceIndex,
+                  <X size={16} />
+                </button>
+              )}
+              {goalPreparation ? (
+                <button
+                  className="round-button send-button"
+                  type="button"
+                  disabled
+                  aria-label="Defining Goal criteria"
+                >
+                  <LoaderCircle className="goal-strip-spinner" size={16} aria-hidden="true" />
+                </button>
+              ) : !inline && !canSend && isRunning ? (
+                <button
+                  className="round-button send-button"
+                  type="button"
+                  onClick={() => onStop()}
+                  aria-label="Stop"
+                >
+                  <Square size={15} />
+                </button>
+              ) : canSend || (!inline && canResumeQueue) ? (
+                <button
+                  className="round-button send-button"
+                  type="button"
+                  onClick={(event) => {
+                    if (!canSend) {
+                      const next = steeredMessages[0] ?? queuedMessages[0];
+                      onReorderQueued(
+                        next.status === 'steered' ? 'steer' : 'queue',
+                        (next.status === 'steered' ? steeredMessages : queuedMessages)
+                          .map((message) => message.id),
+                        null,
+                        true,
                       );
-                      intelligencePreviewIndexRef.current = null;
-                      setIntelligencePreviewIndex(null);
-                    }}
-                    onKeyDown={(event) => {
-                      const currentIndex = Math.round(Number(event.currentTarget.value));
-                      const nextIndex = event.key === 'Home'
-                        ? 0
-                        : event.key === 'End'
-                          ? maxIntelligenceIndex
-                          : ['ArrowRight', 'ArrowUp', 'PageUp'].includes(event.key)
-                            ? Math.min(currentIndex + 1, maxIntelligenceIndex)
-                            : ['ArrowLeft', 'ArrowDown', 'PageDown'].includes(event.key)
-                              ? Math.max(currentIndex - 1, 0)
-                              : null;
-                      if (nextIndex === null) return;
-                      event.preventDefault();
-                      updateIntelligenceSliderPosition(event.currentTarget, nextIndex);
-                      commitIntelligencePreview(nextIndex);
-                    }}
-                    onBlur={() => {
-                      intelligencePreviewIndexRef.current = null;
-                      setIntelligencePreviewIndex(null);
-                    }}
-                  />
-                  <div className="intelligence-slider-dots" aria-hidden="true">
-                    {usableIntelligenceLevels.map((level, index) => (
-                      <span
-                        key={level.id}
-                        className={index <= intelligenceLevelIndex ? 'filled' : ''}
-                        style={{ left: `${usableIntelligenceLevels.length > 1
-                          ? (index / (usableIntelligenceLevels.length - 1)) * 100
-                          : 50}%` }}
-                      />
-                    ))}
-                  </div>
-                  <span className="intelligence-slider-thumb" aria-hidden="true" />
-                </div>
-                <DropdownMenuItem
-                  className="model-reasoning-trigger"
-                  onClick={() => {
-                    setAdvancedPickerOpen(true);
-                    setAdvancedModelSubmenuOpen(false);
-                    setAdvancedEffortSubmenuOpen(false);
+                      return;
+                    }
+                    submit({
+                      steer: inline
+                        ? false
+                        : shouldSteerMessage(messageDeliveryMode, isRunning, event.ctrlKey),
+                    });
                   }}
+                  aria-label={canSend ? 'Send' : 'Resume queue'}
                 >
-                  <>
-                    <span>Advanced</span>
-                    <ChevronRight size={13} />
-                  </>
-                </DropdownMenuItem>
-              </DropdownMenu>
-            )}</Presence>
+                  <ArrowUp size={18} />
+                </button>
+              ) : (
+                <button className="round-button" type="button" onClick={startRecording} aria-label="Record">
+                  <Mic size={18} />
+                </button>
+              )}
+            </div>
           </div>
-          {inline && (
-            <button
-              className="round-button composer-cancel-button"
-              type="button"
-              onClick={onCancel}
-              aria-label="Cancel editing"
-              title="Cancel editing"
-            >
-              <X size={16} />
-            </button>
-          )}
-          {goalPreparation ? (
-            <button
-              className="round-button send-button"
-              type="button"
-              disabled
-              aria-label="Defining Goal criteria"
-            >
-              <LoaderCircle className="goal-strip-spinner" size={16} aria-hidden="true" />
-            </button>
-          ) : !inline && !canSend && isRunning ? (
-            <button
-              className="round-button send-button"
-              type="button"
-              onClick={() => onStop()}
-              aria-label="Stop"
-            >
-              <Square size={15} />
-            </button>
-          ) : canSend || (!inline && canResumeQueue) ? (
-            <button
-              className="round-button send-button"
-              type="button"
-              onClick={(event) => {
-                if (!canSend) {
-                  const next = steeredMessages[0] ?? queuedMessages[0];
-                  onReorderQueued(
-                    next.status === 'steered' ? 'steer' : 'queue',
-                    (next.status === 'steered' ? steeredMessages : queuedMessages)
-                      .map((message) => message.id),
-                    null,
-                    true,
-                  );
-                  return;
-                }
-                submit({
-                  steer: inline
-                    ? false
-                    : shouldSteerMessage(messageDeliveryMode, isRunning, event.ctrlKey),
-                });
-              }}
-              aria-label={canSend ? 'Send' : 'Resume queue'}
-            >
-              <ArrowUp size={18} />
-            </button>
-          ) : (
-            <button className="round-button" type="button" onClick={startRecording} aria-label="Record">
-              <Mic size={18} />
-            </button>
-          )}
         </div>
       </div>
       <div className="project-picker-row">
@@ -2819,14 +2833,41 @@ export function Composer({
   );
 }
 
+function ComposerStripSlots({ children }) {
+  const slots = [];
+  Children.forEach(children, (content) => {
+    slots.push(<StripSlot key={slots.length} content={content} />);
+  });
+  return slots;
+}
+
+function StripSlot({ content }) {
+  const [retained, closing] = usePresence(content, 180);
+  return retained ? (
+    <div className="composer-strip-slot" data-closing={closing || undefined} inert={closing || undefined}>
+      {retained}
+    </div>
+  ) : null;
+}
+
 function ComposerStrip({
   as: Root = 'div',
+  motionKey,
   className = '',
   children,
   ...props
 }) {
+  const ref = useRef(null);
+  const previous = useRef(motionKey);
+  useLayoutEffect(() => {
+    if (previous.current === motionKey) return;
+    previous.current = motionKey;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const animation = ref.current.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 180 });
+    return () => animation.cancel();
+  }, [motionKey]);
   return (
-    <Root className={`composer-wrap-strip ${className}`.trim()} {...props}>
+    <Root ref={ref} className={`composer-wrap-strip ${className}`.trim()} {...props}>
       {children}
     </Root>
   );

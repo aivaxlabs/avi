@@ -67,7 +67,6 @@ bots.read
 bots.manage
 bots.run
 bots.readState
-bots.approvals.resolve
 scheduler.read
 scheduler.manage
 tools.register

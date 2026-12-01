@@ -34,7 +34,7 @@ const STEPS = [
     image: botsImageUrl,
     title: 'Bots',
     subtitle: 'Bots are recurring assistants that work passively for you. Each one wakes up on its '
-      + 'own schedule, finds work in its scope, and reports to its Inbox.',
+      + 'own schedule, finds work in its scope, and reports in its chat and Activity.',
   },
   {
     id: 'all-set',

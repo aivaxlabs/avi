@@ -59,6 +59,19 @@ accumulator.apply({
   mcpServerName: 'Foobar',
 });
 assert.equal(accumulator.segments[0].mcpServerName, 'Foobar');
+accumulator.apply({
+  type: 'tool-call',
+  key: 'round:0:send-1',
+  callId: 'send-1',
+  name: 'send_user_message',
+});
+accumulator.apply({
+  type: 'tool-result',
+  callId: 'send-1',
+  output: 'Message delivered to the user.',
+  sentAt: '2026-11-30T08:00:00.000Z',
+});
+assert.equal(accumulator.segments[1].sentAt, '2026-11-30T08:00:00.000Z');
 
 const pending = projectMessageForClient({
   ...message,
@@ -82,6 +95,7 @@ const userMessage = projectMessageForClient({
     status: 'completed',
     argumentsText: '{"content":[{"type":"text","text":"Oi"}]}',
     resultText: 'Message delivered to the user.',
+    sentAt: '2026-11-30T08:00:00.000Z',
   }, {
     id: 'tool-call-4',
     type: 'tool-call',
@@ -93,6 +107,7 @@ const userMessage = projectMessageForClient({
 });
 assert.equal(userMessage.segments[0].argumentsText, '{"content":[{"type":"text","text":"Oi"}]}');
 assert.equal(userMessage.segments[0].resultText, 'Message delivered to the user.');
+assert.equal(userMessage.segments[0].sentAt, '2026-11-30T08:00:00.000Z');
 assert.equal(userMessage.segments[1].argumentsText, '{"emoji":"👍"}');
 assert.equal(userMessage.segments[1].resultText, 'Reaction delivered to the user.');
 

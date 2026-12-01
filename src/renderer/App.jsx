@@ -12,6 +12,7 @@ import { ActivityBar } from './components/ActivityBar.jsx';
 import { ActionPage } from './components/ActionPage.jsx';
 import { MentionContext } from './components/Message.jsx';
 import { ChatView } from './components/ChatView.jsx';
+import { animateConfirmedSend } from './lib/chat-motion.js';
 import { SearchDialog } from './components/SearchDialog.jsx';
 import { SettingsPage } from './components/SettingsPage.jsx';
 import { WelcomeDialog } from './components/WelcomeDialog.jsx';
@@ -43,6 +44,7 @@ const api = window.chatApp;
 const sidebarWidthStorageKey = 'aivax.layout.sidebar-width';
 const auxiliaryPanelWidthStorageKey = 'aivax.layout.auxiliary-panel-width';
 const welcomeCompletedStorageKey = 'aivax.welcome.completed';
+const botChatViewStorageKey = 'aivax.bots.chat-view';
 const savedSidebarWidth = Number(window.localStorage.getItem(sidebarWidthStorageKey));
 const savedAuxiliaryPanelWidth = Number(
   window.localStorage.getItem(auxiliaryPanelWidthStorageKey),
@@ -52,7 +54,6 @@ window.localStorage.removeItem('aivax.composer.ultra-mode');
 const minimumAuxiliaryPanelWidth = 280;
 const auxiliaryPanelCloseDuration = 350;
 const minimumMainContentWidth = 320;
-const overviewInboxListWidth = 500;
 const narrowWindowWidth = 700;
 const MESSAGE_PAGE_SIZE = 100;
 const emptyList = Object.freeze([]);
@@ -209,9 +210,10 @@ export default function App() {
   const [rubberDucks, setRubberDucks] = useState([]);
   const [bots, setBots] = useState([]);
   const [botDataByBot, setBotDataByBot] = useState({});
-  const [botsError, setBotsError] = useState('');
   const [botsLoading, setBotsLoading] = useState(true);
-  const [botChatMode, setBotChatMode] = useState(null);
+  const [botChatView, setBotChatView] = useState(() => (
+    window.localStorage.getItem(botChatViewStorageKey) === 'agentic' ? 'agentic' : 'focused'
+  ));
   const [botSchedulerSnooze, setBotSchedulerSnooze] = useState({
     active: false,
     mode: null,
@@ -220,7 +222,6 @@ export default function App() {
   const [botSettingsTarget, setBotSettingsTarget] = useState(null);
   const [botQueueTabOpen, setBotQueueTabOpen] = useState(false);
   const [selectedBotLogId, setSelectedBotLogId] = useState('');
-  const [overviewInboxNavigation, setOverviewInboxNavigation] = useState(null);
   const [tasksByConversation, setTasksByConversation] = useState({});
   const [providerPanels, setProviderPanels] = useState([]);
   const [openProviderPanelIds, setOpenProviderPanelIds] = useState([]);
@@ -676,7 +677,6 @@ export default function App() {
             state = await api.bots.list();
           } catch (nextError) {
             setError(nextError instanceof Error ? nextError.message : String(nextError));
-            setBotsError('Could not load bot inbox.');
             continue;
           }
           const nextBots = state.bots ?? [];
@@ -701,8 +701,6 @@ export default function App() {
               ? current
               : shared;
           });
-          setBotsError('');
-          setBotChatMode(state.chatMode ?? null);
           setBotSchedulerSnooze(state.schedulerSnooze ?? {
             active: false,
             mode: null,
@@ -720,16 +718,10 @@ export default function App() {
 
   useEffect(() => {
     void refreshBots();
-    return api.onBotsEvent((event) => {
-      if (event?.type === 'bots:chat-mode') {
-        deleteMessageCache(event.conversationIds ?? []);
-        if (event.conversationIds?.includes(selectedConversationIdRef.current)) {
-          void loadMessagePage(selectedConversationIdRef.current);
-        }
-      }
+    return api.onBotsEvent(() => {
       void refreshBots();
     });
-  }, [deleteMessageCache, loadMessagePage, refreshBots]);
+  }, [refreshBots]);
 
   useEffect(() => {
     if (!selectedId || settingsOpen || foldersOpen || orchestrationOpen || activeActionPageId || fullPageActive) return;
@@ -741,6 +733,7 @@ export default function App() {
       return next;
     });
   }, [activeActionPageId, foldersOpen, orchestrationOpen, fullPageActive, selectedId, settingsOpen]);
+
 
   useEffect(() => api.providers.onChanged(async () => {
     applyProviders(await api.providers.list());
@@ -1338,12 +1331,6 @@ export default function App() {
     }
   }
 
-  async function resolveBotApproval(approvalId, decision, always = false) {
-    const result = await api.bots.resolveApproval({ approvalId, decision, always });
-    await refreshBots();
-    return result;
-  }
-
   function openBotQueueTab(botId = null) {
     if (botId) setSelectedBotLogId(botId);
     setBotQueueTabOpen(true);
@@ -1395,6 +1382,7 @@ export default function App() {
   }
 
   async function sendMessage({
+    sendOrigin,
     text,
     attachments,
     steer = false,
@@ -1533,6 +1521,7 @@ export default function App() {
         [result.conversation.id]: applyPendingOrder(messages, result),
       };
     });
+    animateConfirmedSend(result.message, sendOrigin);
     return result.conversation.id;
   }
 
@@ -2255,17 +2244,10 @@ export default function App() {
       || conversation.needsAttention
       || completedUnseen[conversation.id]
     )).length,
-    inbox: botChatMode === 'focused' ? 0 : Object.values(botDataByBot).reduce((count, data) => count + (
-      (data.inbox ?? []).filter((item) => {
-        const latest = item.messages?.at(-1);
-        return item.status === 'open' && latest?.role === 'bot' && !latest.readAt;
-      }).length
-    ), 0),
-  }), [conversations, approvalPending, inputPending, completedUnseen, botDataByBot, botChatMode]);
+  }), [conversations, approvalPending, inputPending, completedUnseen]);
   const sidebarOnSetConversationTags = useStableCallback(setConversationTags);
   const sidebarOnSetFolderColor = useStableCallback(setFolderColor);
   const sidebarOnSaveChatTags = useStableCallback(saveChatTags);
-  const orchestrationOnRefreshBots = useStableCallback(refreshBots);
   const sidebarOnQuickChat = useStableCallback((project) => api.quickChat.open(
     project?.path ? { projectPath: project.path } : {},
   ).catch((nextError) => {
@@ -2385,27 +2367,11 @@ export default function App() {
     setActionPageId(pageSelected ? activity : null);
     setSettingsOpen(activity === 'settings');
     setFoldersOpen(activity === 'folders');
-    setOrchestrationOpen(activity === 'inbox');
+    setOrchestrationOpen(activity === 'overview');
     setScheduledJobsOpen(activity === 'scheduled-jobs');
     setSecretVaultOpen(activity === 'secret-vault');
     setSearchOpen(false);
     setNavigationOpen(false);
-  });
-  const auxiliaryOnResolveBotApproval = useStableCallback(resolveBotApproval);
-  const auxiliaryOnReplyBotPendency = useStableCallback(async (payload) => {
-    const result = await api.bots.replyPendency(payload);
-    await refreshBots();
-    return result;
-  });
-  const auxiliaryOnMarkBotPendencyRead = useStableCallback(async (payload) => {
-    const result = await api.bots.markPendencyRead(payload);
-    await refreshBots();
-    return result;
-  });
-  const auxiliaryOnCompleteBotPendency = useStableCallback(async (payload) => {
-    const result = await api.bots.completePendency(payload);
-    await refreshBots();
-    return result;
   });
   const auxiliaryOnOpenBotQueueTab = useStableCallback(openBotQueueTab);
   const auxiliaryOnCloseBotQueueTab = useStableCallback(closeBotQueueTab);
@@ -2560,19 +2526,12 @@ export default function App() {
     changeGoal(thread.id, action, specification)
   ));
 
-  const overviewInboxVisible = orchestrationOpen && Boolean(overviewInboxNavigation);
-  const [renderedInboxNavigation] = usePresence(
-    overviewInboxVisible ? overviewInboxNavigation : null,
-    auxiliaryPanelCloseDuration,
-  );
   const [auxiliaryPanelRendered] = usePresence(
     auxiliaryPanelVisible,
     auxiliaryPanelCloseDuration,
   );
-  const sidePanelRendered = orchestrationOpen
-    ? Boolean(renderedInboxNavigation)
-    : Boolean(auxiliaryPanelRendered);
-  const sidePanelVisible = orchestrationOpen ? overviewInboxVisible : auxiliaryPanelVisible;
+  const sidePanelRendered = !orchestrationOpen && Boolean(auxiliaryPanelRendered);
+  const sidePanelVisible = !orchestrationOpen && auxiliaryPanelVisible;
   const auxiliaryExpansionActive = auxiliaryExpanded && !orchestrationOpen && Boolean(auxiliaryPanelRendered);
   if (!auxiliaryPanelRendered && auxiliaryExpanded) setAuxiliaryExpanded(false);
   const effectiveSidebarCollapsed = !narrowWindow && (sidebarCollapsed || auxiliaryExpansionActive);
@@ -2594,12 +2553,10 @@ export default function App() {
       - (orchestrationOpen ? 0 : effectiveSidebarCollapsed ? 58 : effectiveSidebarWidth)
       - minimumMainContentWidth,
   );
-  const effectiveAuxiliaryPanelWidth = orchestrationOpen
-    ? Math.max(minimumAuxiliaryPanelWidth, windowWidth - 52 - overviewInboxListWidth)
-    : Math.min(
-        auxiliaryExpansionActive ? windowWidth * .8 : auxiliaryPanelWidth,
-        auxiliaryPanelWidthMax,
-      );
+  const effectiveAuxiliaryPanelWidth = Math.min(
+    auxiliaryExpansionActive ? windowWidth * .8 : auxiliaryPanelWidth,
+    auxiliaryPanelWidthMax,
+  );
   const shellClassName = [
     'app-shell',
     appState?.platform && `platform-${appState.platform}`,
@@ -2607,7 +2564,7 @@ export default function App() {
     narrowWindow && 'narrow-window',
     navigationOpen && 'navigation-open',
     (settingsOpen || foldersOpen) && 'settings-active',
-    orchestrationOpen && 'inbox-active',
+    orchestrationOpen && 'overview-active',
     appState?.tuning?.chatReasoningTraces === 'hidden' && 'reasoning-traces-hidden',
   ]
     .filter(Boolean)
@@ -2627,9 +2584,12 @@ export default function App() {
     return recentModelIds ? recentModelIds.split('\n').map((modelId) => modelsById.get(modelId)) : emptyList;
   }, [models, recentModelIds]);
   const chatOnLoadOlderHistory = useStableCallback(() => loadOlderMessagePage(selectedId));
-  const chatOnOpenInbox = useStableCallback((botId, pendencyId) => {
-    setOrchestrationOpen(true);
-    setOverviewInboxNavigation(botId ? { botId, pendencyId } : null);
+  const chatOnBotChatViewChange = useStableCallback((view) => {
+    const next = view === 'agentic' ? 'agentic' : 'focused';
+    setBotChatView(next);
+    try {
+      window.localStorage.setItem(botChatViewStorageKey, next);
+    } catch {}
   });
   const messagesLoaded = !selectedId || (
     messagePagesByConversation[selectedId]?.loaded
@@ -2686,10 +2646,9 @@ export default function App() {
         active={settingsOpen
           ? 'settings'
           : foldersOpen ? 'folders' : scheduledJobsActive ? 'scheduled-jobs' : secretVaultActive ? 'secret-vault'
-            : activeActionPageId ?? (orchestrationOpen ? 'inbox' : 'home')}
+            : activeActionPageId ?? (orchestrationOpen ? 'overview' : 'home')}
         onSelect={onSelectActivity}
         counts={activityCounts}
-        inboxHidden={botChatMode === 'focused'}
         actionPages={actionPages}
         updateAvailable={updateState?.available === true}
       />
@@ -2889,14 +2848,6 @@ export default function App() {
             {orchestrationOpen && (
               <div className="orchestration-container" inert={narrowWindow && sidePanelVisible}>
                 <OrchestrationPage
-                  inboxHidden={botChatMode === 'focused'}
-                  bots={bots}
-                  botDataByBot={botDataByBot}
-                  botsLoading={botsLoading}
-                  onRefreshBots={orchestrationOnRefreshBots}
-                  onOpenBotPendency={(botId, pendencyId) => {
-                    setOverviewInboxNavigation({ botId, pendencyId });
-                  }}
                   models={models}
                   onOpenThread={(id) => {
                     setOrchestrationOpen(false);
@@ -2911,15 +2862,11 @@ export default function App() {
               inert={narrowWindow && sidePanelVisible}
             >
               <ChatView
+              key={selectedId ?? 'draft'}
               {...shell}
               historyHasMore={messagePagesByConversation[selectedId]?.hasMore ?? false}
               historyLoading={messagePagesByConversation[selectedId]?.loading ?? false}
               onLoadOlderHistory={chatOnLoadOlderHistory}
-              bots={bots}
-              botDataByBot={botDataByBot}
-              botsLoading={botsLoading}
-              botsError={botsError}
-              onOpenInbox={chatOnOpenInbox}
               botMode={Boolean(selectedBot)}
               avatar={selectedBot ? {
                 name: selectedBot.id,
@@ -2928,8 +2875,9 @@ export default function App() {
                 state: running[selectedId] ? 'working' : botAvatarState(selectedBot),
               } : null}
               onShowBotInPanel={selectedBot ? chatOnShowBotInPanel : undefined}
-              focusedChat={selectedBot?.chatMode === 'focused'}
-              inboxHidden={botChatMode === 'focused'}
+              botChatView={selectedBot ? botChatView : null}
+              onBotChatViewChange={selectedBot ? chatOnBotChatViewChange : undefined}
+              lastSeenAt={currentConversation?.lastSeenAt ?? null}
               emptyBackgroundEnabled={getTheme(appearance.themeId).emptyChatBackground !== false}
               emptyBackgroundThemeKey={`${appearance.themeId}:${resolvedScheme(appearance.scheme)}`}
               backgroundUrl={chatBackgroundUrl}
@@ -3013,7 +2961,7 @@ export default function App() {
                 )}
               />
             )}
-            {(auxiliaryExpansionActive || (sidePanelRendered && (orchestrationOpen || !sidePanelVisible))) && !narrowWindow && (
+            {(auxiliaryExpansionActive || (sidePanelRendered && !sidePanelVisible)) && !narrowWindow && (
               <div aria-hidden="true" />
             )}
             {!orchestrationOpen && !auxiliaryPanelVisible && (
@@ -3048,42 +2996,15 @@ export default function App() {
                 <PanelRightOpen size={17} />
               </button>
             )}
-            {orchestrationOpen && renderedInboxNavigation && (
-              <AuxiliaryPanel
-                inboxOnly
-                closing={!overviewInboxVisible}
-                sideChats={emptyList}
-                subagents={emptyList}
-                models={models}
-                bots={bots}
-                botDataByBot={botDataByBot}
-                botsLoading={botsLoading}
-                selectedBotId={renderedInboxNavigation.botId}
-                inboxNavigation={renderedInboxNavigation}
-                activeTab="bot-queue"
-                botQueueTabOpen
-                onResolveBotApproval={auxiliaryOnResolveBotApproval}
-                onReplyBotPendency={auxiliaryOnReplyBotPendency}
-                onCompleteBotPendency={auxiliaryOnCompleteBotPendency}
-                onMarkBotPendencyRead={auxiliaryOnMarkBotPendencyRead}
-                onQuickQuestion={chatOnQuickQuestion}
-                onClosePanel={() => setOverviewInboxNavigation(null)}
-              />
-            )}
             {!orchestrationOpen && auxiliaryPanelRendered && (
               <AuxiliaryPanel
                 closing={!auxiliaryPanelVisible}
-                inboxHidden={botChatMode === 'focused'}
                 expanded={auxiliaryExpanded}
                 onToggleExpanded={narrowWindow ? undefined : auxiliaryOnToggleExpanded}
                 sideChats={sideChats}
                 bots={bots}
                 botDataByBot={botDataByBot}
                 botsLoading={botsLoading}
-                onResolveBotApproval={auxiliaryOnResolveBotApproval}
-                onReplyBotPendency={auxiliaryOnReplyBotPendency}
-                onCompleteBotPendency={auxiliaryOnCompleteBotPendency}
-                onMarkBotPendencyRead={auxiliaryOnMarkBotPendencyRead}
                 botQueueTabOpen={botQueueTabOpen}
                 selectedBotId={selectedBotLogId}
                 onSelectBot={setSelectedBotLogId}
