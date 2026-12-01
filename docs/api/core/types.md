@@ -49,6 +49,7 @@ interface ThreadSnapshot {
   semaphoreHoldings: SemaphoreHoldingSnapshot[];
   workStatus: 'blocked' | null;
   firstPrompt: string;
+  lastSeenAt: string | null; // Last view acknowledgement; used for the New messages divider.
   needsAttention: boolean;
   createdAt: string;
   updatedAt: string;
@@ -230,6 +231,8 @@ interface BotSnapshot {
   idleUntil: string | null;
   activationCount: number;
   activeAssistantMessageId: string | null;
+  /** Unread important bot messages; cleared when the conversation is viewed. */
+  importantUnreadCount: number;
   /** Continue with the next priority queue item after a finished run. */
   priorityAutoContinue: boolean;
   lastActivationKind: 'work' | 'priority' | null;
@@ -240,71 +243,6 @@ interface BotSnapshot {
 ```
 
 `activationWindow.days` uses `0` (Sunday) through `6` (Saturday); minutes are counted from midnight. `workQueue` is processed round-robin in array order. Empty queues activate without a recurring focus task. Updating the queue resets `workQueueIndex` to `0`, while updating `workQueueIndex` selects the item used by the next activation.
-
-### BotApproval
-
-Returned by `bot.approvals.list()` and embedded in its protected Inbox pendency while a bot waits for an explicit human decision.
-
-```ts
-interface BotApproval {
-  id: string;
-  botId: string;
-  pendencyId: string;
-  kind: 'work' | 'tool';
-  context: string;
-  prompt: string;
-  status: 'pending';
-  toolName?: string;
-  workspacePath?: string;
-  input?: JsonValue;
-  createdAt: string;
-  updatedAt: string;
-}
-```
-
-### BotPendencyMessage
-
-```ts
-interface BotPendencyMessage {
-  id: string;
-  role: 'bot' | 'user' | 'agent';
-  sender?: { botId: string; name: string };
-  content: string;
-  attachments: Attachment[];
-  createdAt: string;
-  requiresUserResponse?: boolean;
-  readAt?: string | null;
-  questions?: Question[];
-  questionMessageId?: string;
-  answers?: Array<{ question: string; answer: string | string[] }>;
-}
-```
-
-`questions` appear only on bot messages and use the `ask_question` [Question](../rpc/types.md#question) format (up to 10 `single_choice` and 30 `multiple_choice` options). `questionMessageId` and `answers` appear together only on user messages that answer that questionnaire; each questionnaire accepts one answer message. `role: 'agent'` marks a reply written by another bot; only those messages have `sender`. `createdAt` is an ISO 8601 timestamp including the date and time. Attachments use the existing [Attachment](../rpc/types.md#attachment) descriptor. A message requires non-empty content, an attachment, questions, or answers.
-
-### BotPendency
-
-```ts
-interface BotPendency {
-  id: string;
-  title: string;
-  status: 'open' | 'completed';
-  messages: BotPendencyMessage[];
-  approval: BotApproval | null;
-  createdAt: string;
-  updatedAt: string;
-  completedAt: string | null;
-}
-
-interface BotPendencyReply {
-  item: BotPendency;
-  /** False while the pendency has a pending protected approval. */
-  queued: boolean;
-  queueItemId: string | null;
-}
-```
-
-A new bot message or user reply reopens the pendency; replies from other bots cannot. A user reply leaves it open, waiting for the bot, except that protected approvals still need an explicit decision. Completion sets `completedAt`; it cannot bypass a pending approval.
 
 ### BotActivityEntry
 
@@ -318,7 +256,7 @@ interface BotActivityEntry {
 }
 ```
 
-Activity is an explicitly written, self-contained diary. Creating, replying to, or completing a pendency does not automatically add an activity entry.
+Activity is an explicitly written, self-contained diary persisted in `diary.json`.
 
 ## Providers
 

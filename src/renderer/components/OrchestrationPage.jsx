@@ -9,19 +9,11 @@ import {
   Clock3,
   FolderClock,
   Layers3,
-  Inbox,
-  Paperclip,
   RefreshCw,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { botAvatarState } from '../lib/blob-avatar.js';
 import { formatPrice } from '../lib/format.js';
-import { getBotPendencyStatusLabel, hasOpenBotUserAction } from '../../shared/bot-work-items.js';
-import { BlobAvatar } from './BlobAvatar.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
-
-const emptyBots = [];
-const emptyBotData = {};
 
 const compactNumber = new Intl.NumberFormat('en-US', {
   notation: 'compact',
@@ -75,29 +67,11 @@ const toLocalInput = (date) => {
   return local.toISOString().slice(0, 16);
 };
 
-export function OrchestrationPage({ inboxHidden = false, models, onOpenThread, bots = emptyBots, botDataByBot = emptyBotData, botsLoading = false, onRefreshBots, onOpenBotPendency }) {
+export function OrchestrationPage({ models, onOpenThread }) {
   const initialFrom = new Date();
   initialFrom.setDate(1);
   initialFrom.setHours(0, 0, 0, 0);
-  const [selectedTab, setActiveTab] = useState('inbox');
-  const activeTab = inboxHidden && selectedTab === 'inbox' ? 'tasks' : selectedTab;
-  const [inboxQuery, setInboxQuery] = useState('');
-  const [inboxFilter, setInboxFilter] = useState('all');
-  const [inboxLimit, setInboxLimit] = useState(50);
-  const inboxRows = useMemo(() => bots.flatMap((bot) => (
-    (botDataByBot[bot.id]?.inbox ?? []).map((pendency) => ({ bot, pendency }))
-  )).sort((left, right) => new Date(right.pendency.updatedAt) - new Date(left.pendency.updatedAt)), [bots, botDataByBot]);
-  const query = inboxQuery.trim().toLowerCase();
-  const filteredInbox = useMemo(() => inboxRows.filter(({ bot, pendency }) => (
-    (inboxFilter === 'all' || (inboxFilter === 'needs-user' ? hasOpenBotUserAction(pendency) : pendency.status === inboxFilter))
-    && (!query || `${bot.name} ${pendency.title}`.toLowerCase().includes(query)
-      || pendency.messages.some((message) => message.content?.toLowerCase().includes(query)))
-  )), [inboxRows, inboxFilter, query]);
-  const inboxErrors = bots.flatMap((bot) => {
-    const state = botDataByBot[bot.id];
-    const message = state?.errors ? state.errors.inbox : state?.error;
-    return message ? [{ bot, message }] : [];
-  });
+  const [activeTab, setActiveTab] = useState('tasks');
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -145,10 +119,6 @@ export function OrchestrationPage({ inboxHidden = false, models, onOpenThread, b
     void loadOverview();
     return () => { overviewRequestRef.current += 1; };
   }, [loadOverview]);
-
-  useEffect(() => {
-    void onRefreshBots?.();
-  }, [onRefreshBots]);
 
   useEffect(() => {
     if (!rangeOpen) return undefined;
@@ -406,7 +376,7 @@ export function OrchestrationPage({ inboxHidden = false, models, onOpenThread, b
       <header className="orchestration-header" ref={rangePickerRef}>
         <div>
           <span className="orchestration-eyebrow">Operational overview</span>
-          <h1>{inboxHidden ? 'Tasks overview' : 'Inbox'}</h1>
+          <h1>Tasks overview</h1>
           <p>Track thread activity and consumption over time.</p>
         </div>
         {activeTab === 'models' && (
@@ -488,15 +458,15 @@ export function OrchestrationPage({ inboxHidden = false, models, onOpenThread, b
         <button
           className="button orchestration-refresh"
           type="button"
-          disabled={activeTab === 'inbox' ? botsLoading : loading}
-          onClick={() => activeTab === 'inbox' ? onRefreshBots?.() : loadOverview()}
+          disabled={loading}
+          onClick={() => loadOverview()}
         >
-          <RefreshCw size={15} className={(activeTab === 'inbox' ? botsLoading : loading) ? 'spinning' : undefined} />
+          <RefreshCw size={15} className={loading ? 'spinning' : undefined} />
           Refresh
         </button>
       </header>
 
-      <div className="orchestration-tabs" role="tablist" aria-label={inboxHidden ? 'Overview views' : 'Inbox views'}>
+      <div className="orchestration-tabs" role="tablist" aria-label="Overview views">
         <button
           type="button"
           role="tab"
@@ -516,57 +486,9 @@ export function OrchestrationPage({ inboxHidden = false, models, onOpenThread, b
         >
           Models summary
         </button>
-        {!inboxHidden && (
-          <button type="button" role="tab" aria-selected={activeTab === 'inbox'} onClick={() => { setActiveTab('inbox'); setRangeOpen(false); }}>
-            Inbox · {inboxRows.filter(({ pendency }) => hasOpenBotUserAction(pendency)).length}
-          </button>
-        )}
       </div>
 
-      {activeTab === 'inbox' ? (
-        <section className="orchestration-inbox" aria-label="All bots Inbox">
-          <div className="orchestration-inbox-filters">
-            <label><span>Search Inbox</span><input className="input" type="search" placeholder="Search bots and messages" value={inboxQuery} onChange={(event) => { setInboxQuery(event.target.value); setInboxLimit(50); }} /></label>
-            <label><span>Status</span><select className="select" value={inboxFilter} onChange={(event) => { setInboxFilter(event.target.value); setInboxLimit(50); }}><option value="all">All messages</option><option value="needs-user">Needs you</option><option value="open">Open</option><option value="completed">Completed</option></select></label>
-          </div>
-          {inboxErrors.map(({ bot, message }) => (
-            <div className="orchestration-error" role="alert" key={bot.id}>Couldn't load Inbox for {bot.name}.<details><summary>Technical details</summary>{message}</details></div>
-          ))}
-          {botsLoading && <p role="status">Loading bots...</p>}
-          <div className="orchestration-inbox-list">
-            {filteredInbox.slice(0, inboxLimit).map(({ bot, pendency }, index) => {
-              const updated = new Date(pendency.updatedAt);
-              const day = updated.toLocaleDateString();
-              const previousDay = index ? new Date(filteredInbox[index - 1].pendency.updatedAt).toLocaleDateString() : null;
-              const today = new Date();
-              const yesterday = new Date();
-              yesterday.setDate(yesterday.getDate() - 1);
-              const latest = pendency.messages.at(-1);
-              const needsUser = hasOpenBotUserAction(pendency);
-              const status = getBotPendencyStatusLabel(pendency);
-              return (
-                <div key={`${bot.id}:${pendency.id}`}>
-                  {day !== previousDay && <h2>{day === today.toLocaleDateString() ? 'Today' : day === yesterday.toLocaleDateString() ? 'Yesterday' : updated.toLocaleDateString(undefined, { dateStyle: 'long' })}</h2>}
-                  <button type="button" className={`orchestration-inbox-row${needsUser ? ' needs-user' : ''}`} onClick={() => onOpenBotPendency(bot.id, pendency.id)}>
-                    <span className="orchestration-inbox-dot" aria-label={status} title={status} />
-                    <BlobAvatar name={bot.id} shape={bot.avatarShape} color={bot.avatarColor} state={botAvatarState(bot)} size={30} fps={6} />
-                    <strong className="orchestration-inbox-sender">{bot.name}</strong>
-                    <span className="orchestration-inbox-copy"><strong>{pendency.title}</strong><span>{latest?.role === 'user' ? 'You: ' : latest?.role === 'agent' ? `${latest.sender.name}: ` : ''}{latest?.content ? `${latest.content.slice(0, 240)}${latest.content.length > 240 ? '...' : ''}` : 'Attachment'}</span></span>
-                    {pendency.messages.some((message) => message.attachments?.length) && <Paperclip size={14} aria-label="Has attachments" />}
-                    <time dateTime={pendency.updatedAt} title={`${updated.toLocaleString()} · ${status}`}>{day === today.toLocaleDateString() ? updated.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : dateLabel.format(updated)}</time>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-          {filteredInbox.length > inboxLimit && (
-            <button type="button" className="button orchestration-refresh" onClick={() => setInboxLimit((limit) => limit + 50)}>
-              Show more ({filteredInbox.length - inboxLimit} remaining)
-            </button>
-          )}
-          {!botsLoading && !filteredInbox.length && <EmptyState icon={<Inbox size={20} />} text={inboxRows.length ? 'No messages match your search.' : inboxErrors.length ? 'No messages available from the other bots.' : 'Your Inbox is empty. Messages from all bots will appear here.'} />}
-        </section>
-      ) : error ? (
+      {error ? (
         <section className="orchestration-error" role="alert">
           Couldn't load the dashboard. {error}
         </section>

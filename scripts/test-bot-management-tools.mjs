@@ -12,10 +12,8 @@ process.env.USERPROFILE = resolvedProfile;
 let database;
 try {
   database = await import('../src/main/database.js');
-  database.setBotSettings({ chatMode: 'complete' });
-  const { BotManager, resolveBotDataFolder } = await import('../src/main/bot-manager.js');
+  const { BotManager } = await import('../src/main/bot-manager.js');
   const { CLIENT_TOOLS } = await import('../src/main/client-tools.js');
-  const { appendBotPendencyMessage } = await import('../src/main/bot-work-state.js');
   const {
     getBot,
     getConversation,
@@ -275,30 +273,53 @@ try {
     },
     { action: 'release-all', name: 'release-coordination' },
   ]);
-  const botInstructions = (await Promise.all(['bot-instructions.md', 'bot-chat/complete.md'].map((file) => (
+  const importantNotifications = [];
+  botManager.notifyImportantMessage = (notification) => importantNotifications.push(notification);
+  const focusedSend = botManager.getBotRuntimeContext(created.bot.conversationId).tools
+    .find((item) => item.name === 'send_user_message');
+  assert.equal(focusedSend.inputSchema.properties.important.type, 'boolean');
+  assert.equal(focusedSend.inputSchema.properties.important.default, false);
+  await assert.rejects(
+    () => focusedSend.execute({ content: [{ type: 'text', text: 'Important' }], important: 'yes' }),
+    /important must be a boolean/,
+  );
+  assert.equal(getBot(created.bot.id).importantUnreadCount, 0, 'invalid input does not increment the badge');
+  assert.equal(
+    await focusedSend.execute({ content: [{ type: 'text', text: 'Routine update' }] }),
+    'Message delivered to the user.',
+  );
+  assert.equal(getBot(created.bot.id).importantUnreadCount, 0, 'ordinary messages do not increment the badge');
+  assert.equal(
+    await focusedSend.execute({ content: [{ type: 'text', text: 'Important update' }], important: true }),
+    'Message delivered to the user.',
+  );
+  assert.equal(getBot(created.bot.id).importantUnreadCount, 1);
+  assert.deepEqual(importantNotifications, [{
+    bot: getBot(created.bot.id),
+    content: [{ type: 'text', text: 'Important update' }],
+  }], 'important messages request a desktop notification');
+  assert.equal(botManager.describeBots()[0].importantUnreadCount, 1, 'bot snapshots expose the unread badge');
+  database.clearBotImportantUnread(created.bot.conversationId);
+  assert.equal(getBot(created.bot.id).importantUnreadCount, 0, 'viewing the conversation clears the badge');
+
+  const botInstructions = (await Promise.all(['bot-instructions.md', 'bot-chat/focused.md'].map((file) => (
     readFile(new URL(`../src/prompts/${file}`, import.meta.url), 'utf8')
   )))).join('\n');
   for (const instruction of [
-    'bot_pendencies_list',
-    'bot_pendency_create',
-    'bot_pendency_message',
-    'bot_pendency_complete',
+    'send_user_message',
+    'send_user_reaction',
+    'send_user_prompt',
     'bot_activity_append',
-    'queue_user_approval',
     'Never acquire semaphore permits for this bot',
   ]) assert.ok(botInstructions.includes(instruction), `Missing bot instruction: ${instruction}`);
 
-  const activePendency = await botRuntime.tools
-    .find((item) => item.name === 'bot_pendency_create')
-    .execute({ title: 'Current release & follow-up', content: 'Finish the active release work.' });
-  // An open pendency answered outside the queue no longer overrides the recurring focus.
-  await appendBotPendencyMessage(resolveBotDataFolder(created.bot), {
-    pendencyId: activePendency.id,
-    role: 'user',
-    content: 'Please proceed with the release work.',
-  });
   chatRunner.runs.set(created.bot.conversationId, {});
-  await botManager.replyToPendency(created.bot.id, activePendency.id, { content: 'Ship it.' });
+  botManager.enqueuePriorityWork(getBot(created.bot.id), {
+    sourceKey: 'thread:release-followup',
+    kind: 'thread',
+    title: 'Current release & follow-up',
+    text: 'Ship it.',
+  });
   chatRunner.runs.delete(created.bot.conversationId);
   const flowchartBot = { ...getBot(created.bot.id), enabled: true };
   assert.equal(botManager.selectActivation({ ...flowchartBot, lastActivationKind: 'work' }).kind, 'priority');
@@ -318,15 +339,12 @@ try {
     'an unfocused explicit activation selects work like a scheduled activation',
   );
   assert.doesNotMatch(priorityActivation.text, /<focus-task>/);
-  assert.match(priorityActivation.text, /<title>Current release &amp; follow-up<\/title>/);
+  assert.match(priorityActivation.text, /title="Current release &amp; follow-up"/);
   assert.match(priorityActivation.text, /Ship it\./);
   assert.equal(database.listBotPriorityItems(created.bot.id).length, 0, 'delivered items leave the queue');
   assert.equal(getBot(created.bot.id).lastActivationKind, 'priority');
   assert.equal(getBot(created.bot.id).workQueueIndex, 0, 'priority activations do not advance the Work queue');
   activationRequests.splice(4);
-  await botRuntime.tools
-    .find((item) => item.name === 'bot_pendency_complete')
-    .execute({ id: activePendency.id });
 
   await tool('bots_update').execute({
     id: created.bot.id,
@@ -361,242 +379,29 @@ try {
   assert.match(activationRequests.at(-1).text, /<focus-task>Resume protected work<\/focus-task>/);
   chatRunner.runs.clear();
   activationRequests.splice(5);
-  const protectedPendency = await botRuntime.tools
-    .find((item) => item.name === 'bot_pendency_create')
-    .execute({ title: 'Protected work', content: 'Verify approval ownership.' });
-  const approvalQueueMessage = await botManager.queueUserApproval(created.bot.conversationId, {
-    title: 'Confirm the protected action',
-    context: 'Confirm the protected action.',
-    prompt: 'Continue the protected action.',
-  });
-  assert.match(approvalQueueMessage, /approval id: /);
-  assert.match(approvalQueueMessage, /pendency id: /);
-  const dataFolder = resolveBotDataFolder(created.bot);
-  const inboxPath = join(dataFolder, 'inbox.json');
-  const persistedItems = JSON.parse(await readFile(inboxPath, 'utf8'));
-  const queuedApprovalPendency = persistedItems.find((item) => item.approval);
-  assert.ok(queuedApprovalPendency, 'queue_user_approval must persist a protected pendency');
-  assert.equal(queuedApprovalPendency.approval.kind, 'work');
-  assert.equal(queuedApprovalPendency.approval.pendencyId, queuedApprovalPendency.id);
-  assert.equal(queuedApprovalPendency.approval.status, 'pending');
-  assert.notEqual(queuedApprovalPendency.id, protectedPendency.id);
-  assert.equal(queuedApprovalPendency.messages[0].content, 'Confirm the protected action.');
-  queuedApprovalPendency.approval.botId = 'different-bot';
-  await writeFile(inboxPath, `${JSON.stringify(persistedItems, null, 2)}\n`, 'utf8');
-  const reloadedManager = new BotManager();
-  await reloadedManager.loadPersistedApprovals();
-  assert.equal(
-    reloadedManager.approvals.size,
-    0,
-    'persisted approvals must belong to the bot that owns the data folder',
-  );
 
-  // --- Pendency reply, delivery, completion, and approval resolution ---
-  const requestsBeforeReply = activationRequests.length;
-  chatRunner.runs.set(created.bot.conversationId, {});
-  const replyResult = await botManager.replyToPendency(created.bot.id, protectedPendency.id, {
-    content: 'Please proceed carefully.  ',
-  });
-  assert.equal(replyResult.queued, true);
-  assert.ok(replyResult.queueItemId);
-  assert.equal(activationRequests.length, requestsBeforeReply, 'Inbox replies to a working bot wait in the queue');
-  chatRunner.runs.delete(created.bot.conversationId);
-  assert.equal(replyResult.item.messages.at(-1).role, 'user');
-  assert.equal(replyResult.item.messages.at(-1).content, 'Please proceed carefully.');
-  assert.deepEqual(replyResult.item.messages.at(-1).attachments, []);
-
-  failNextReplySends = 1;
-  await assert.rejects(() => botManager.activateBot(created.bot.id, { chained: true, admitted: true, force: true }).then((result) => {
-    if (result !== true) throw new Error('Delivery failed');
-  }), /Delivery failed/);
-  assert.equal(
-    database.listBotPriorityItems(created.bot.id).filter((item) => !item.claimed).length,
-    1,
-    'a failed delivery returns its item to the queue',
-  );
-  let persistedInbox = JSON.parse(await readFile(inboxPath, 'utf8'));
-  let persistedPendency = persistedInbox.find((item) => item.id === protectedPendency.id);
-  assert.equal(persistedPendency.messages.at(-1).content, 'Please proceed carefully.');
-
-  chatRunner.runs.set(created.bot.conversationId, {});
-  const concurrentReplies = await Promise.all(['a', 'b', 'c'].map((suffix) => (
-    botManager.replyToPendency(created.bot.id, protectedPendency.id, { content: `Concurrent ${suffix}.` })
-  )));
-  chatRunner.runs.delete(created.bot.conversationId);
-  for (const result of concurrentReplies) {
-    assert.equal(result.queueItemId, replyResult.queueItemId, 'replies to one pendency merge into one item');
-  }
-  const replyRequest = await deliverPriority(created.bot.id);
-  assert.equal(replyRequest.permissionMode, 'full_access');
-  assert.equal(replyRequest.fromAgent, true);
-  assert.match(replyRequest.text, new RegExp(`<bot-pendency-update id="${protectedPendency.id}"`));
-  assert.match(replyRequest.text, /<title>Protected work<\/title>/);
-  assert.match(replyRequest.text, /Please proceed carefully\.[\s\S]*Concurrent/);
-  assert.equal(replyRequest.text.match(/<bot-pendency-update /g).length, 4);
-  persistedInbox = JSON.parse(await readFile(inboxPath, 'utf8'));
-  persistedPendency = persistedInbox.find((item) => item.id === protectedPendency.id);
-  assert.deepEqual(
-    persistedPendency.messages.slice(-3).map((message) => message.content).sort(),
-    ['Concurrent a.', 'Concurrent b.', 'Concurrent c.'],
-    'concurrent replies must all be persisted exactly once',
-  );
-  assert.equal(
-    new Set(persistedPendency.messages.map((message) => message.id)).size,
-    persistedPendency.messages.length,
-    'concurrent replies must not collide on message ids',
-  );
-
-  // Fresh approval: the earlier one was corrupted on purpose for the ownership check.
-  await botManager.queueUserApproval(created.bot.conversationId, {
-    title: 'Second protected action',
-    context: 'Confirm the second protected action.',
-    prompt: 'Continue the second protected action.',
-  });
-  persistedInbox = JSON.parse(await readFile(inboxPath, 'utf8'));
-  const approvalPendency = persistedInbox.filter((item) => item.approval).at(-1);
-  assert.ok(approvalPendency?.approval?.id);
-  const approvalId = approvalPendency.approval.id;
-
-  await assert.rejects(
-    () => botManager.completePendency(created.bot.id, approvalPendency.id),
-    /Resolve the pending approval/,
-  );
-  await assert.rejects(() => botManager.resolveApproval(approvalId, 'yes'), /explicit boolean/);
-  await assert.rejects(() => botManager.resolveApproval(approvalId, 1), /explicit boolean/);
-  await assert.rejects(() => botManager.resolveApproval(approvalId, null), /explicit boolean/);
-
-  const resolved = await botManager.resolveApproval(approvalId, true);
-  assert.equal(resolved.resolved, true);
-  assert.equal(resolved.queued, true);
-  assert.equal(resolved.pendencyId, approvalPendency.id);
-  assert.equal(botManager.approvals.has(approvalId), false);
-  const resolveRequest = await deliverPriority(created.bot.id);
-  assert.equal(resolveRequest.permissionMode, 'full_access');
-  assert.match(
-    resolveRequest.text,
-    new RegExp(`<bot-approval-resolved pendency-id="${approvalPendency.id}" decision="approved">`),
-  );
-  assert.match(resolveRequest.text, /Continue the second protected action\./);
-  persistedInbox = JSON.parse(await readFile(inboxPath, 'utf8'));
-  persistedPendency = persistedInbox.find((item) => item.id === approvalPendency.id);
-  assert.equal(persistedPendency.approval, null);
-  assert.equal(persistedPendency.messages.at(-1).role, 'user');
-  assert.match(persistedPendency.messages.at(-1).content, /approved this request/);
-
-  const completedPendency = await botManager.completePendency(created.bot.id, approvalPendency.id);
-  assert.equal(completedPendency.status, 'completed');
-  assert.ok(completedPendency.completedAt);
-
-  await botManager.queueUserApproval(created.bot.conversationId, {
-    title: 'Denied action',
-    context: 'Confirm the denied action.',
-    prompt: 'Continue the denied action.',
-  });
-  persistedInbox = JSON.parse(await readFile(inboxPath, 'utf8'));
-  const deniedPendency = persistedInbox.filter((item) => item.approval).at(-1);
-  const denied = await botManager.resolveApproval(deniedPendency.approval.id, false);
-  assert.equal(denied.queued, true);
-  assert.match((await deliverPriority(created.bot.id)).text, /decision="denied"/);
-  persistedInbox = JSON.parse(await readFile(inboxPath, 'utf8'));
-  const deniedAfter = persistedInbox.find((item) => item.id === deniedPendency.id);
-  assert.match(deniedAfter.messages.at(-1).content, /denied this request/);
-  assert.equal(deniedAfter.status, 'open');
-
-  await assert.rejects(
-    () => botManager.completePendency(created.bot.id, 'missing-pendency'),
-    /Pendency not found/,
-  );
-
-  // Attachment descriptors: bot tools persist full attachment objects.
-  await writeFile(join(workspace, 'sample-attachment.txt'), 'attachment body\n', 'utf8');
-  const contentOnlyPendency = await botRuntime.tools
-    .find((item) => item.name === 'bot_pendency_create')
-    .execute({ title: 'Content only', content: 'No attachments here.' });
-  assert.deepEqual(contentOnlyPendency.messages[0].attachments, []);
-  const attachmentPendency = await botRuntime.tools
-    .find((item) => item.name === 'bot_pendency_create')
-    .execute({
-      title: 'With file',
-      content: 'See attached.',
-      attachmentPaths: [join(workspace, 'sample-attachment.txt')],
-    });
-  const storedAttachments = attachmentPendency.messages[0].attachments;
-  assert.equal(storedAttachments.length, 1);
-  assert.equal(storedAttachments[0].kind, 'text_inline');
-  assert.equal(storedAttachments[0].name, 'sample-attachment.txt');
-  assert.match(storedAttachments[0].text, /attachment body/);
-
-  const workLog = await tool('bots_read_work_log').execute({ id: created.bot.id, workLogId: contentOnlyPendency.id }, context);
-  assert.equal(workLog.inbox.length, 1);
-  assert.ok(Array.isArray(workLog.activity));
-  const requestsBeforeWorkLog = activationRequests.length;
-  const sentWorkLog = await tool('bots_send_work_log_message').execute({ id: created.bot.id, workLogId: contentOnlyPendency.id, message: 'Continue this task.' }, context);
-  assert.equal(sentWorkLog.queued, true);
-  assert.equal(sentWorkLog.item.messages.at(-1).content, 'Continue this task.');
-  await assert.rejects(() => tool('bots_read_work_log').execute({ id: 'missing' }, context), /Bot not found/);
-  await assert.rejects(() => tool('bots_read_work_log').execute({ id: created.bot.id, workLogId: 'missing' }, context), /Work log not found/);
-  assert.equal(activationRequests.length, requestsBeforeWorkLog + 1, 'a user reply activates a free bot');
-  assert.match(activationRequests.at(-1).text, /<bot-pendency-update [^>]*from="user">/);
-  assert.equal(sentWorkLog.item.messages.at(-1).role, 'user');
-
-  const peer = await tool('bots_create').execute({
-    name: 'Peer "auditor"',
-    model: model.id,
-    workingFolder: workspace,
-    enabled: false,
-  }, context);
-  const peerContext = { ...context, botRuntime: botManager.getBotRuntimeContext(peer.bot.conversationId) };
-  assert.equal(database.getBotSettings().crossBotInbox, false);
-  for (const name of ['bots_list', 'bots_read_work_log', 'bots_send_work_log_message']) {
-    await assert.rejects(
-      () => tool(name).execute({ id: created.bot.id, workLogId: contentOnlyPendency.id, message: 'x' }, peerContext),
-      /Cross-bot Inbox access is disabled/,
-    );
-  }
-  database.setBotSettings({ crossBotInbox: true });
-  assert.throws(() => database.setBotSettings({ crossBotInbox: 'yes' }), /boolean/);
-  assert.equal((await tool('bots_read_work_log').execute({ id: created.bot.id }, peerContext)).id, created.bot.id);
-  const crossReply = await tool('bots_send_work_log_message').execute({
-    id: created.bot.id,
-    workLogId: contentOnlyPendency.id,
-    message: 'I can take the audit part.',
-  }, peerContext);
-  assert.equal(crossReply.queued, true);
-  assert.deepEqual(crossReply.item.messages.at(-1).sender, { botId: peer.bot.id, name: 'Peer "auditor"' });
-  assert.equal(crossReply.item.messages.at(-1).role, 'agent');
-  const crossEnvelope = await deliverPriority(created.bot.id);
-  assert.equal(crossEnvelope.conversationId, created.bot.conversationId);
-  assert.match(crossEnvelope.text, new RegExp(`from="bot" from-bot-id="${peer.bot.id}" from-bot-name="Peer &quot;auditor&quot;"`));
-  assert.match(crossEnvelope.text, /written by another bot, not by the user/);
-  await assert.rejects(
-    () => tool('bots_send_work_log_message').execute({ id: peer.bot.id, workLogId: 'any', message: 'Self.' }, peerContext),
-    /own Inbox/,
-  );
-  await botManager.completePendency(created.bot.id, contentOnlyPendency.id);
-  await assert.rejects(
-    () => tool('bots_send_work_log_message').execute({ id: created.bot.id, workLogId: contentOnlyPendency.id, message: 'Late.' }, peerContext),
-    /Pendency is completed/,
-  );
-  database.setBotSettings({ crossBotInbox: false });
-
-  assert.throws(() => database.setBotSettings({ chatMode: 'quiet' }), /complete or focused/);
-  database.setBotSettings({ chatMode: 'focused', crossBotInbox: true });
-  const focusedToolNames = botManager.getBotRuntimeContext(created.bot.conversationId).tools.map((item) => item.name);
+  const botToolNames = botManager.getBotRuntimeContext(created.bot.conversationId).tools.map((item) => item.name);
   for (const inboxTool of ['bot_pendencies_list', 'bot_pendency_create', 'bot_pendency_message', 'bot_pendency_complete', 'queue_user_approval']) {
-    assert.ok(!focusedToolNames.includes(inboxTool), `Focused bots must not receive ${inboxTool}`);
+    assert.ok(!botToolNames.includes(inboxTool), `Bots must not receive ${inboxTool}`);
   }
-  assert.ok(focusedToolNames.includes('bot_activity_append'), 'Focused bots keep the Activity diary');
-  await assert.rejects(
-    () => tool('bots_read_work_log').execute({ id: created.bot.id }, { ...context, botRuntime: botManager.getBotRuntimeContext(peer.bot.conversationId) }),
-    /Cross-bot Inbox access is disabled/,
-  );
-  database.setBotSettings({ crossBotInbox: false });
+  assert.ok(botToolNames.includes('bot_activity_append'), 'Bots keep the Activity diary');
+
+  await botRuntime.tools.find((item) => item.name === 'bot_activity_append').execute({
+    title: 'Checked release',
+    description: 'Verified the release artifacts and logs.',
+    category: 'completed',
+  });
+  const activityResult = await tool('bots_read_activity').execute({ id: created.bot.id }, context);
+  assert.equal(activityResult.id, created.bot.id);
+  assert.equal(activityResult.activity.length, 1);
+  assert.equal(activityResult.activity[0].title, 'Checked release');
+  await assert.rejects(() => tool('bots_read_activity').execute({ id: 'missing' }, context), /Bot not found/);
+
   const focusedTools = botManager.getBotRuntimeContext(created.bot.conversationId).tools;
   const sendUserMessage = focusedTools.find((item) => item.name === 'send_user_message');
   const sendUserPrompt = focusedTools.find((item) => item.name === 'send_user_prompt');
-  assert.ok(sendUserMessage && sendUserPrompt, 'Focused bots receive the user chat tools');
+  assert.ok(sendUserMessage && sendUserPrompt, 'Bots receive the user chat tools');
   assert.deepEqual(sendUserPrompt.inputSchema, CLIENT_TOOLS.find((item) => item.name === 'ask_question').inputSchema);
-  assert.equal(botManager.describeInvocationBot(created.bot.conversationId).chatMode, 'focused');
   const attachmentPath = join(workspace, 'focused-report.txt');
   await writeFile(attachmentPath, 'report');
   assert.equal(await sendUserMessage.execute({
@@ -625,15 +430,7 @@ try {
   assert.equal(await sendUserReaction.execute({ emoji: '👍', quote: 'deploy on friday' }), 'Reaction delivered to the user.');
   await assert.rejects(() => sendUserReaction.execute({ emoji: '👍', quote: 'missing' }), /No user message contains/);
   await assert.rejects(() => sendUserReaction.execute({ emoji: '🦄' }), /emoji must be one of/);
-  database.setBotSettings({ chatMode: 'complete' });
-  assert.ok(!botManager.getBotRuntimeContext(created.bot.conversationId).tools
-    .some((item) => ['send_user_message', 'send_user_prompt', 'send_user_reaction'].includes(item.name)));
-  database.setBotSettings({ chatMode: 'focused' });
-  for (const [file, text] of [['complete.md', 'Everything you write in this thread is shown'], ['focused.md', 'send_user_message']]) {
-    assert.ok((await readFile(new URL(`../src/prompts/bot-chat/${file}`, import.meta.url), 'utf8')).includes(text));
-  }
 
-  await tool('bots_delete').execute({ id: peer.bot.id }, context);
   await tool('bots_update').execute({ id: created.bot.id, changes: { workQueue: ['Explicit queue item', 'Other item'] } }, context);
   const cursorBefore = getBot(created.bot.id).workQueueIndex;
   await tool('bots_activate').execute({ id: created.bot.id, workQueueId: 1 }, context);
@@ -644,7 +441,7 @@ try {
   database.insertMessage({ conversationId: workThreadId, role: 'assistant', status: 'completed', content: 'Done.' });
   const overview = await tool('chat_overview').execute({}, context);
   assert.ok(overview.running.some((thread) => thread.id === externalHolder.id));
-  assert.ok(overview.botInbox.find((bot) => bot.id === created.bot.id).inbox.every((item) => item.status === 'open'));
+  assert.equal(overview.botInbox, undefined);
   assert.equal(overview.recentlyFinished[0].id, workThreadId);
   assert.equal(overview.recentlyFinished[0].status, 'completed');
   database.insertMessage({ conversationId: workThreadId, role: 'user', status: 'queued', content: 'More work.' });

@@ -1,6 +1,6 @@
 # Action pages
 
-Action pages are full-size pages contributed by plugins. Each page gets its own entry in the Activity Bar, below Home, Inbox, and Folders and after a separator, so plugin pages stay visually apart from Avi's own destinations. Selecting it replaces the page composer, the same way Inbox and Folders do. A page stays mounted after its first visit, so switching away and back preserves its state.
+Action pages are full-size pages contributed by plugins. Each page gets its own entry in the Activity Bar, below Home, Tasks overview, Folders, Scheduled jobs, and Secret Vault after a separator, so plugin pages stay visually apart from Avi's own destinations. Selecting it replaces the page composer, the same way Tasks overview and Folders do. A page stays mounted after its first visit, so switching away and back preserves its state.
 
 ## API
 

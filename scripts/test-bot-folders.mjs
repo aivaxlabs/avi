@@ -81,7 +81,7 @@ try {
   for (const dataFolder of [firstDataFolder, secondDataFolder]) {
     assert.equal(await readFile(join(dataFolder, '.gitignore'), 'utf8'), '*\n');
     assert.equal(await readFile(join(dataFolder, 'MEMORY.md'), 'utf8'), '# Existing memory\n');
-    assert.deepEqual(JSON.parse(await readFile(join(dataFolder, 'inbox.json'), 'utf8')), []);
+    assert.equal(existsSync(join(dataFolder, 'inbox.json')), false);
     assert.deepEqual(JSON.parse(await readFile(join(dataFolder, 'diary.json'), 'utf8')), []);
     assert.equal(existsSync(join(dataFolder, 'backlog.json')), false);
   }
@@ -99,32 +99,20 @@ try {
   const firstRuntime = manager.getBotRuntimeContext(firstConversation.id);
   assert.equal(firstRuntime.workingFolder, workingFolder);
   assert.equal(firstRuntime.dataFolder, firstDataFolder);
-  const createPendency = firstRuntime.tools.find((tool) => tool.name === 'bot_pendency_create');
-  assert.ok(createPendency);
-  assert.equal(createPendency.inputSchema.properties.requiresUserResponse.type, 'boolean');
-  const informational = await createPendency.execute({
+  const appendActivity = firstRuntime.tools.find((tool) => tool.name === 'bot_activity_append');
+  assert.ok(appendActivity);
+  await appendActivity.execute({
     title: 'Stored in the isolated folder',
-    content: 'Prove work state remains isolated per bot.',
-    requiresUserResponse: false,
+    description: 'Prove Activity remains isolated per bot.',
+    category: 'progress',
   });
-  assert.equal(informational.messages[0].requiresUserResponse, false);
-  const marked = await manager.markPendencyRead(firstBot.id, informational.id, [informational.messages[0].id]);
-  assert.ok(marked.messages[0].readAt);
-  assert.equal(marked.status, 'open');
-  const messageTool = firstRuntime.tools.find((tool) => tool.name === 'bot_pendency_message');
-  assert.equal(messageTool.inputSchema.properties.requiresUserResponse.type, 'boolean');
-  const updatedInfo = await messageTool.execute({ id: informational.id, content: 'New information', requiresUserResponse: false });
-  assert.equal(updatedInfo.messages.at(-1).requiresUserResponse, false);
-  assert.equal(updatedInfo.messages.at(-1).readAt, null);
-  const question = await messageTool.execute({ id: informational.id, content: 'Please review.' });
-  assert.equal(question.messages.at(-1).requiresUserResponse, true);
-  assert.equal(existsSync(join(workingFolder, 'inbox.json')), false);
+  assert.equal(existsSync(join(workingFolder, 'diary.json')), false);
   assert.equal(
-    JSON.parse(await readFile(join(firstDataFolder, 'inbox.json'), 'utf8'))[0].title,
+    JSON.parse(await readFile(join(firstDataFolder, 'diary.json'), 'utf8'))[0].title,
     'Stored in the isolated folder',
   );
   assert.equal(
-    JSON.parse(await readFile(join(secondDataFolder, 'inbox.json'), 'utf8')).length,
+    JSON.parse(await readFile(join(secondDataFolder, 'diary.json'), 'utf8')).length,
     0,
   );
 
@@ -210,7 +198,6 @@ try {
     parentConversationId: firstConversation.id,
   });
   insertMessage({ conversationId: workerConversation.id, role: 'user', content: 'Worker history.' });
-  manager.approvals.set('approval-to-reset', { botId: firstBot.id });
   await writeFile(join(firstDataFolder, 'extra-tracking.json'), '{}\n', 'utf8');
   await writeFile(join(secondDataFolder, 'MEMORY.md'), '# Keep this memory\n', 'utf8');
 
@@ -240,7 +227,6 @@ try {
   assert.equal(getGoalForConversation(firstConversation.id), null);
   assert.equal(getComposerState(firstConversation.id), null);
   assert.equal(getConversation(workerConversation.id), null);
-  assert.equal(manager.approvals.has('approval-to-reset'), false);
   assert.equal(existsSync(firstDataFolder), false);
   assert.equal(await readFile(join(secondDataFolder, 'MEMORY.md'), 'utf8'), '# Keep this memory\n');
   assert.ok(stoppedConversationIds.includes(firstConversation.id));

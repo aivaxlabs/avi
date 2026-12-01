@@ -55,8 +55,6 @@ function timeStringToMinute(value) {
 const PERIOD_UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 };
 const PRIORITY_KIND_LABELS = {
   activation: 'Explicit activation',
-  approval: 'Approval decision',
-  inbox: 'Inbox reply',
   mention: 'Mention',
   subagent: 'Sub-agent report',
   thread: 'Thread prompt',
@@ -244,7 +242,7 @@ export function BotSettingsDialog({
   }
 
   function clearThread() {
-    if (!window.confirm('Clear this bot conversation? Main-thread messages are removed. Memory, Inbox, Activity, and approvals are kept.')) return;
+    if (!window.confirm('Clear this bot conversation? Main-thread messages are removed. Memory and Activity are kept.')) return;
     onClearThread?.(bot?.id);
   }
 
@@ -252,7 +250,7 @@ export function BotSettingsDialog({
     const fileScope = bot?.workingFolder
       ? 'Only its isolated .avi-bots data folder will be deleted; project files stay untouched.'
       : 'Its dedicated working folder and all files inside it will be deleted.';
-    if (!window.confirm(`Full reset "${bot?.name ?? 'this bot'}"? Conversation history, work threads, tasks, goals, memory, Activity, Inbox, approvals, and bot-owned files are permanently deleted. ${fileScope} All bot and MCP settings are kept.`)) return;
+    if (!window.confirm(`Full reset "${bot?.name ?? 'this bot'}"? Conversation history, work threads, tasks, goals, memory, Activity, and bot-owned files are permanently deleted. ${fileScope} All bot and MCP settings are kept.`)) return;
     onFullReset?.(bot?.id);
   }
 
@@ -549,7 +547,7 @@ export function BotSettingsDialog({
                 <section className="bot-settings-section">
                   <header>
                     <h3>Priority queue</h3>
-                    <p>Filled automatically by Inbox replies, approval decisions, mentions, prompts from other threads, and explicit activations. Scheduled activations alternate between this queue and the Work queue.</p>
+                    <p>Filled automatically by mentions, sub-agent reports, prompts from other threads, and explicit activations. Scheduled activations alternate between this queue and the Work queue.</p>
                   </header>
                   {priorityQueue.length > 0 ? (
                     <ol className="bot-settings-work-queue">
@@ -636,7 +634,7 @@ export function BotSettingsDialog({
                     <p className="bot-settings-work-queue-empty">No pending priority items.</p>
                   )}
                   {priorityError && <p className="bot-settings-error" role="alert">{priorityError}</p>}
-                  <small className="bot-settings-hint">Removing or reordering applies immediately. Removed messages stay in the Inbox but are not delivered to the bot.</small>
+                  <small className="bot-settings-hint">Removing or reordering applies immediately. Removed items will not be delivered to the bot.</small>
                   <label className="bot-settings-toggle">
                     <span>
                       <strong>Continue with priority items</strong>
@@ -1024,7 +1022,7 @@ export function BotSettingsDialog({
                 <section className="bot-settings-section bot-settings-danger-zone">
                   <header>
                     <h3>What can be reset?</h3>
-                    <p>Clear main-thread history without deleting memory, Inbox, Activity, or approvals.</p>
+                    <p>Clear main-thread history without deleting memory or Activity.</p>
                   </header>
                   <div className="bot-settings-danger-action">
                     <span>
@@ -1039,7 +1037,7 @@ export function BotSettingsDialog({
                   <div className="bot-settings-danger-action">
                     <span>
                       <strong>Full reset</strong>
-                      <small>Deletes all bot-owned history, tracking, memory, approvals, and files while keeping its settings.</small>
+                      <small>Deletes all bot-owned history, tracking, memory, Activity, and files while keeping its settings.</small>
                     </span>
                     <button className="button danger" type="button" onClick={fullReset}>
                       <RotateCcw size={14} aria-hidden="true" />

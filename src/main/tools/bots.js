@@ -1,11 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { getBotSettings, listAllConversations } from '../database.js';
-
-function assertCrossBotInboxAllowed(botRuntime) {
-  if (botRuntime && (botRuntime.chatMode === 'focused' || !getBotSettings().crossBotInbox)) {
-    throw new Error('Cross-bot Inbox access is disabled in Settings → Bots.');
-  }
-}
+import { listAllConversations } from '../database.js';
 
 const BOT_CONFIG_PROPERTIES = Object.freeze({
   name: { type: 'string', minLength: 1, description: 'Bot display name and thread title.' },
@@ -77,9 +71,8 @@ export const botTools = [
       properties: {},
       additionalProperties: false,
     },
-    execute: async (_input, { botManager, chatRunner, botRuntime }) => {
+    execute: async (_input, { botManager, chatRunner }) => {
       if (!botManager) throw new Error('Bot management is not available.');
-      assertCrossBotInboxAllowed(botRuntime);
       return {
         bots: botManager.describeBots().map((bot) => ({
           id: bot.id,
@@ -111,7 +104,6 @@ export const botTools = [
           activationWindow: bot.activationWindow,
           activationWindowDescription: bot.activationWindowDescription,
           nextActivationAt: bot.nextActivationAt,
-          pendingApprovals: bot.pendingApprovals,
           thread: bot.conversation,
           workThreads: listAllConversations()
             .filter((thread) => thread.parentConversationId === bot.conversationId)
@@ -182,7 +174,7 @@ export const botTools = [
   },
   {
     name: 'bots_delete',
-    description: 'Delete a bot, its main conversation, and pending approvals. Bot data files and work threads remain available.',
+    description: 'Delete a bot and its main conversation. Bot data files and work threads remain available.',
     forceApproval: true,
     canEditFile: false,
     canPerformDestructiveActions: true,
@@ -201,8 +193,8 @@ export const botTools = [
     },
   },
   {
-    name: 'bots_read_work_log',
-    description: 'Read a bot’s inbox work logs, messages, and activity diary. Optionally select one work log and filter its status.',
+    name: 'bots_read_activity',
+    description: 'Read a bot’s activity diary entries.',
     approval: 'never',
     canEditFile: false,
     canPerformDestructiveActions: false,
@@ -210,49 +202,14 @@ export const botTools = [
       type: 'object',
       properties: {
         id: { type: 'string', minLength: 1, description: 'Bot ID.' },
-        workLogId: { type: 'string', minLength: 1, description: 'Optional inbox pendency ID.' },
-        status: { type: 'string', enum: ['all', 'open', 'completed'], default: 'all' },
       },
       required: ['id'],
       additionalProperties: false,
     },
-    execute: async ({ id, workLogId, status = 'all' }, { botManager, botRuntime }) => {
+    execute: async ({ id }, { botManager }) => {
       if (!botManager) throw new Error('Bot management is not available.');
-      assertCrossBotInboxAllowed(botRuntime);
-      if (!['all', 'open', 'completed'].includes(status)) throw new Error('Invalid status.');
       const data = (await botManager.listBotDataByBot(id))[id];
-      if (workLogId && !data.error && !data.inbox.some((item) => item.id === workLogId)) {
-        throw new Error('Work log not found.');
-      }
-      return {
-        id,
-        ...data,
-        inbox: data.inbox.filter((item) => (!workLogId || item.id === workLogId) && (status === 'all' || item.status === status)),
-      };
-    },
-  },
-  {
-    name: 'bots_send_work_log_message',
-    description: 'Append a message to an existing bot inbox work log and add it to that bot’s priority queue, delivered in a later activation. Returns the persisted item and the queue item ID; does not resolve pending approvals. When a bot calls this tool, the message is recorded and delivered as written by that bot, not by the user.',
-    canEditFile: false,
-    canPerformDestructiveActions: false,
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', minLength: 1, description: 'Bot ID.' },
-        workLogId: { type: 'string', minLength: 1, description: 'Inbox pendency ID from bots_read_work_log.' },
-        message: { type: 'string', minLength: 1, description: 'Markdown structured like a short work email: lead sentence, short paragraphs separated by blank lines, and lists for parallel items.' },
-      },
-      required: ['id', 'workLogId', 'message'],
-      additionalProperties: false,
-    },
-    execute: async ({ id, workLogId, message }, { botManager, botRuntime }) => {
-      if (!botManager) throw new Error('Bot management is not available.');
-      assertCrossBotInboxAllowed(botRuntime);
-      return botManager.replyToPendency(id, workLogId, {
-        content: message,
-        senderBotId: botRuntime?.bot.id ?? null,
-      });
+      return { id, ...data };
     },
   },
   {

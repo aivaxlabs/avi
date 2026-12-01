@@ -386,28 +386,6 @@ function createBotHandle({ runtime, record, botId, storage }) {
       runtime.require(record, 'bots.manage');
       return runtime.services.botManager.deleteBotById(botId);
     },
-    inbox: Object.freeze({
-      async list() {
-        runtime.require(record, 'bots.readState');
-        read();
-        const states = await runtime.services.botManager.listBotDataByBot();
-        if (states[botId]?.error) throw new AviError('CONFLICT', states[botId].error);
-        return clonePluginValue(states[botId]?.inbox ?? []);
-      },
-      async reply(pendencyId, message) {
-        runtime.require(record, 'bots.manage');
-        read();
-        const { content, attachments, questionMessageId, answers } = clonePluginValue(message) ?? {};
-        return clonePluginValue(await runtime.services.botManager.replyToPendency(
-          botId, pendencyId, { content, attachments, questionMessageId, answers },
-        ));
-      },
-      async complete(pendencyId) {
-        runtime.require(record, 'bots.manage');
-        read();
-        return clonePluginValue(await runtime.services.botManager.completePendency(botId, pendencyId));
-      },
-    }),
     activity: Object.freeze({
       async list() {
         runtime.require(record, 'bots.readState');
@@ -415,19 +393,6 @@ function createBotHandle({ runtime, record, botId, storage }) {
         const states = await runtime.services.botManager.listBotDataByBot();
         if (states[botId]?.error) throw new AviError('CONFLICT', states[botId].error);
         return clonePluginValue(states[botId]?.activity ?? []);
-      },
-    }),
-    approvals: Object.freeze({
-      list() {
-        runtime.require(record, 'bots.readState');
-        return clonePluginValue([...runtime.services.botManager.approvals.values()]
-          .filter((entry) => entry.botId === botId));
-      },
-      async resolve(approvalId, decision) {
-        runtime.require(record, 'bots.approvals.resolve');
-        const approval = runtime.services.botManager.approvals.get(approvalId);
-        if (approval?.botId !== botId) throw new AviError('NOT_FOUND', 'Bot approval not found.');
-        return clonePluginValue(await runtime.services.botManager.resolveApproval(approvalId, decision));
       },
     }),
     tools: Object.freeze({

@@ -203,18 +203,7 @@ try {
   database.closeDatabase();
   database = await import('../src/main/database.js?permission-reopen');
   assert.equal(database.getBot(bot.id).permissionMode, 'full_access', 'reopening preserves an explicit permission choice');
-
-  assert.equal(database.getBotSettings().chatMode, 'focused', 'bots created after the migration ran keep the Focused default');
-  database.closeDatabase();
-  const legacyChatMode = new DatabaseSync(join(resolvedProfile, '.aivax', 'aivax.sqlite'));
-  legacyChatMode.prepare("DELETE FROM session_values WHERE key IN ('botChatModeMigrated', 'botSettings')").run();
-  legacyChatMode.close();
-  database = await import('../src/main/database.js?chat-mode-migration');
-  assert.equal(database.getBotSettings().chatMode, 'complete', 'installations with bots migrate to Complete');
-  database.setBotSettings({ chatMode: 'focused' });
-  database.closeDatabase();
-  database = await import('../src/main/database.js?chat-mode-reopen');
-  assert.equal(database.getBotSettings().chatMode, 'focused', 'the migration runs once and keeps the chosen mode');
+  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'executionMode', 'maxConcurrentBots']);
 
   console.log('Bot enabled, Snooze, and permission migration database tests passed.');
 } finally {

@@ -41,10 +41,10 @@ try {
   });
   const avi = await runtime.activate({
     id: 'bot-core-test',
-    capabilities: ['bots.read', 'bots.manage', 'bots.readState', 'bots.approvals.resolve'],
+    capabilities: ['bots.read', 'bots.manage', 'bots.readState'],
   });
   const handle = await avi.bots.create({
-    name: 'Inbox test',
+    name: 'Activity test',
     model: 'test:model',
     permissionMode: 'full_access',
     workingFolder: join(profile, 'workspace'),
@@ -56,49 +56,22 @@ try {
   assert.equal((await handle.update({ permissionMode: 'full_access' })).permissionMode, 'full_access');
   assert.equal((await handle.getSnapshot()).permissionMode, 'full_access');
   assert.equal(handle.workState, undefined);
-  assert.deepEqual(await handle.inbox.list(), []);
+  assert.equal(handle.inbox, undefined);
+  assert.equal(handle.approvals, undefined);
   assert.deepEqual(await handle.activity.list(), []);
+
   const tools = manager.getBotRuntimeContext(bot.conversationId).tools;
-  const pending = await tools.find((tool) => tool.name === 'bot_pendency_create').execute({
-    title: 'Choose export format',
-    content: 'Should I export Acme invoices as CSV or JSON?',
-  });
   const dataFolder = join(bot.workingFolder, '.avi-bots', bot.id);
   writeFileSync(join(dataFolder, 'activity.json'), '[{"legacy":true}]');
-  assert.deepEqual((await manager.listBotDataByBot())[bot.id].errors, { inbox: null, activity: null });
+  assert.deepEqual((await manager.listBotDataByBot())[bot.id].errors, { activity: null });
   assert.equal(readFileSync(join(dataFolder, 'activity.json'), 'utf8'), '[{"legacy":true}]');
   writeFileSync(join(dataFolder, 'diary.json'), '{}');
   const partial = (await manager.listBotDataByBot())[bot.id];
-  assert.equal(partial.inbox[0].id, pending.id);
   assert.deepEqual(partial.activity, []);
-  assert.equal(partial.errors.inbox, null);
   assert.match(partial.errors.activity, /Invalid diary.json/);
   assert.match(partial.error, /^Activity: /);
-  await assert.rejects(handle.inbox.list(), (error) => error.code === 'CONFLICT');
+  await assert.rejects(handle.activity.list(), (error) => error.code === 'CONFLICT');
   writeFileSync(join(dataFolder, 'diary.json'), '[]');
-  const savedInbox = readFileSync(join(dataFolder, 'inbox.json'), 'utf8');
-  writeFileSync(join(dataFolder, 'inbox.json'), '{}');
-  const invalidInbox = (await manager.listBotDataByBot())[bot.id];
-  assert.match(invalidInbox.errors.inbox, /Invalid inbox.json/);
-  assert.equal(invalidInbox.errors.activity, null);
-  writeFileSync(join(dataFolder, 'inbox.json'), savedInbox);
-  const listed = await handle.inbox.list();
-  assert.equal(listed[0].id, pending.id);
-  listed[0].messages[0].content = 'Changed snapshot';
-  assert.equal((await handle.inbox.list())[0].messages[0].content, 'Should I export Acme invoices as CSV or JSON?');
-  const attachments = [{ id: 'inline-note', kind: 'text_inline', name: 'notes.txt', text: 'Keep accents: ação.', size: 25, mime: 'text/plain' }];
-  const replied = await handle.inbox.reply(pending.id, { content: 'Use CSV.', attachments });
-  assert.equal(replied.queued, true);
-  assert.equal(replied.item.messages.at(-1).role, 'user');
-  assert.equal(requests.length, 1, 'Inbox replies activate a free bot');
-  assert.equal(manager.describePriorityQueue(bot.id).length, 0);
-  assert.equal(requests[0].conversationId, bot.conversationId);
-  assert.equal(requests[0].permissionMode, 'full_access');
-  assert.deepEqual(requests[0].attachments, attachments);
-  assert.deepEqual(replied.item.messages.at(-1).attachments, attachments);
-  assert.match(requests[0].text, /<bot-pendency-update /);
-  assert.match(requests[0].text, /Use CSV/);
-  assert.equal((await handle.inbox.complete(pending.id)).status, 'completed');
 
   await tools.find((tool) => tool.name === 'bot_activity_append').execute({
     title: 'I exported Acme invoices',
@@ -108,56 +81,31 @@ try {
   const activity = await handle.activity.list();
   assert.equal(activity.length, 1);
   assert.equal(activity[0].category, 'completed');
+  activity[0].title = 'Mutated snapshot';
+  assert.equal((await handle.activity.list())[0].title, 'I exported Acme invoices');
 
   const restrictedApi = await runtime.activate({
     id: 'bot-core-readonly',
     capabilities: ['bots.read', 'bots.readState'],
   });
   const restricted = await restrictedApi.bots.get(bot.id);
-  assert.equal((await restricted.inbox.list()).length, 1);
-  await assert.rejects(restricted.inbox.reply(pending.id, { content: 'No.' }), { code: 'CAPABILITY_REQUIRED' });
-  await assert.rejects(restricted.inbox.complete(pending.id), { code: 'CAPABILITY_REQUIRED' });
+  assert.equal((await restricted.activity.list()).length, 1);
   const metadataApi = await runtime.activate({ id: 'bot-core-metadata', capabilities: ['bots.read'] });
   const metadata = await metadataApi.bots.get(bot.id);
-  await assert.rejects(metadata.inbox.list(), { code: 'CAPABILITY_REQUIRED' });
   await assert.rejects(metadata.activity.list(), { code: 'CAPABILITY_REQUIRED' });
-
-  const approval = await manager.queueToolApproval({
-    conversationId: bot.conversationId,
-    toolName: 'publish_report',
-    invocationSummary: 'Publish the Acme report',
-    workspacePath: bot.workingFolder,
-    input: { report: 'Acme' },
-  });
-  const approvalPendency = (await handle.inbox.list()).find((item) => item.approval?.id === approval.id);
-  assert.ok(approvalPendency);
-  await assert.rejects(handle.inbox.complete(approvalPendency.id), /approval/i);
-  await assert.rejects(restricted.approvals.resolve(approval.id, true), { code: 'CAPABILITY_REQUIRED' });
-  await assert.rejects(handle.approvals.resolve(approval.id, undefined), /decision|boolean/i);
-  assert.equal(handle.approvals.list().length, 1);
-  const another = await avi.bots.create({ name: 'Other bot', model: 'test:model', workingFolder: join(profile, 'other'), enabled: false });
-  await assert.rejects(another.approvals.resolve(approval.id, true), { code: 'NOT_FOUND' });
-  const resolved = await handle.approvals.resolve(approval.id, false);
-  assert.equal(resolved.resolved, true);
-  assert.equal(resolved.queued, true);
-  assert.equal(handle.approvals.list().length, 0);
-  assert.equal(await manager.activateBot(bot.id, { trigger: 'test', chained: true, admitted: true, force: true }), true);
-  assert.match(requests.at(-1).text, /decision="denied"/);
 
   const { RemoteMcpServer } = await import('../src/main/remote-mcp-server.js');
   server = new RemoteMcpServer({
     subscribeChatEvents: () => () => {},
-    getApiKeys: () => [{ value: 'bot-inbox-test-key', expiresAt: null }],
+    getApiKeys: () => [{ value: 'bot-activity-test-key', expiresAt: null }],
     invokeApplicationRequest: async (channel, payload) => {
-      if (channel === 'bots:reply-pendency') return manager.replyToPendency(payload.botId, payload.pendencyId, payload);
-      if (channel === 'bots:complete-pendency') return manager.completePendency(payload.botId, payload.pendencyId);
       if (channel === 'bots:remove-priority-item') return manager.removePriorityItem(payload.botId, payload.itemId);
       if (channel === 'bots:reorder-priority-queue') return manager.reorderPriorityQueue(payload.botId, payload.itemIds);
       throw new Error(`Unexpected test channel: ${channel}`);
     },
   });
   await server.start(0);
-  socket = new WebSocket(`ws://127.0.0.1:${server.port}/rpc`, ORPC_PROTOCOL, { headers: { Authorization: 'Bearer bot-inbox-test-key' } });
+  socket = new WebSocket(`ws://127.0.0.1:${server.port}/rpc`, ORPC_PROTOCOL, { headers: { Authorization: 'Bearer bot-activity-test-key' } });
   await once(socket, 'open');
   const peer = new OrpcPeer({
     integrity: true,
@@ -178,32 +126,38 @@ try {
     })),
   )));
   const discovery = await rpc('rpc:discover');
-  assert.ok(discovery.result.methods.includes('bots:reply-pendency'));
-  assert.ok(discovery.result.methods.includes('bots:complete-pendency'));
+  assert.ok(!discovery.result.methods.includes('bots:reply-pendency'));
+  assert.ok(!discovery.result.methods.includes('bots:complete-pendency'));
+  assert.ok(!discovery.result.methods.includes('bots:resolve-approval'));
   assert.ok(!discovery.result.methods.includes('bots:update-work-item'));
-  const rpcPending = await tools.find((tool) => tool.name === 'bot_pendency_create').execute({ title: 'Confirm export', content: 'Is the CSV format correct?' });
+  assert.ok(discovery.result.methods.includes('bots:remove-priority-item'));
+  assert.ok(discovery.result.methods.includes('bots:reorder-priority-queue'));
+
   manager.chatRunner.runs.set(bot.conversationId, {});
-  const rpcReply = await rpc('bots:reply-pendency', { botId: bot.id, pendencyId: rpcPending.id, content: 'Correct.', attachments });
-  assert.equal(rpcReply.error, undefined);
-  assert.equal(rpcReply.result.queued, true);
-  assert.deepEqual(rpcReply.result.item.messages.at(-1).attachments, attachments);
-  const secondPending = await tools.find((tool) => tool.name === 'bot_pendency_create').execute({ title: 'Second', content: 'Second?' });
-  const secondReply = await rpc('bots:reply-pendency', { botId: bot.id, pendencyId: secondPending.id, content: 'Yes.' });
+  const firstQueue = manager.enqueuePriorityWork(bot, {
+    sourceKey: 'thread:first',
+    kind: 'thread',
+    title: 'First thread prompt',
+    text: 'First message.',
+  });
+  const secondQueue = manager.enqueuePriorityWork(bot, {
+    sourceKey: 'thread:second',
+    kind: 'thread',
+    title: 'Second thread prompt',
+    text: 'Second message.',
+  });
   const reordered = await rpc('bots:reorder-priority-queue', {
     botId: bot.id,
-    itemIds: [secondReply.result.queueItemId, rpcReply.result.queueItemId],
+    itemIds: [secondQueue.id, firstQueue.id],
   });
-  assert.deepEqual(reordered.result.map((item) => item.id), [secondReply.result.queueItemId, rpcReply.result.queueItemId]);
-  assert.ok((await rpc('bots:reorder-priority-queue', { botId: bot.id, itemIds: [secondReply.result.queueItemId] })).error);
-  const removed = await rpc('bots:remove-priority-item', { botId: bot.id, itemId: secondReply.result.queueItemId });
-  assert.deepEqual(removed.result.map((item) => item.id), [rpcReply.result.queueItemId]);
-  assert.ok((await rpc('bots:remove-priority-item', { botId: bot.id, itemId: secondReply.result.queueItemId })).error);
-  const rpcComplete = await rpc('bots:complete-pendency', { botId: bot.id, pendencyId: rpcPending.id });
-  assert.equal(rpcComplete.result.status, 'completed');
-  assert.equal((await rpc('bots:update-work-item', { botId: bot.id })).error.code, -32601);
+  assert.deepEqual(reordered.result.map((item) => item.id), [secondQueue.id, firstQueue.id]);
+  assert.ok((await rpc('bots:reorder-priority-queue', { botId: bot.id, itemIds: [secondQueue.id] })).error);
+  const removed = await rpc('bots:remove-priority-item', { botId: bot.id, itemId: secondQueue.id });
+  assert.deepEqual(removed.result.map((item) => item.id), [firstQueue.id]);
+  assert.ok((await rpc('bots:remove-priority-item', { botId: bot.id, itemId: secondQueue.id })).error);
+  assert.equal((await rpc('bots:reply-pendency', { botId: bot.id })).error.code, -32601);
 
   await handle.delete();
-  await assert.rejects(handle.inbox.list(), { code: 'NOT_FOUND' });
   await assert.rejects(handle.activity.list(), { code: 'NOT_FOUND' });
   console.log('Bot Core API tests passed.');
 } finally {

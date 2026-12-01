@@ -701,6 +701,9 @@ if (!botColumns.some((column) => column.name === 'avatar_shape')) {
 if (!botColumns.some((column) => column.name === 'avatar_color')) {
   db.exec('ALTER TABLE bots ADD COLUMN avatar_color TEXT');
 }
+if (!botColumns.some((column) => column.name === 'important_unread_count')) {
+  db.exec('ALTER TABLE bots ADD COLUMN important_unread_count INTEGER NOT NULL DEFAULT 0');
+}
 const conversationColumns = db.prepare("PRAGMA table_info('conversations')").all();
 
 if (!conversationColumns.some((column) => column.name === 'project_path')) {
@@ -741,24 +744,6 @@ if (!db.prepare("SELECT 1 FROM session_values WHERE key = 'conversationModesMigr
 
     INSERT INTO session_values (key, value, updated_at)
     VALUES ('conversationModesMigrated', 'true', CURRENT_TIMESTAMP);
-  `);
-}
-// Focused is the default for new installations; existing bot chats keep their full history in Complete.
-if (!db.prepare("SELECT 1 FROM session_values WHERE key = 'botChatModeMigrated'").get()) {
-  const storedBotSettings = parse(
-    db.prepare("SELECT value FROM session_values WHERE key = 'botSettings'").get()?.value,
-    null,
-  ) ?? {};
-  if (!storedBotSettings.chatMode && db.prepare('SELECT 1 FROM bots LIMIT 1').get()) {
-    db.prepare(`
-      INSERT INTO session_values (key, value, updated_at)
-      VALUES ('botSettings', ?, CURRENT_TIMESTAMP)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-    `).run(stringify({ ...storedBotSettings, chatMode: 'complete' }));
-  }
-  db.exec(`
-    INSERT INTO session_values (key, value, updated_at)
-    VALUES ('botChatModeMigrated', 'true', CURRENT_TIMESTAMP);
   `);
 }
 if (!conversationColumns.some((column) => column.name === 'auto_forward_to_parent')) {
@@ -1006,6 +991,12 @@ const statements = {
   `),
   markConversationAttentionSeen: db.prepare(`
     UPDATE conversations SET attention_seen_at = ? WHERE id = ?
+  `),
+  incrementBotImportantUnread: db.prepare(`
+    UPDATE bots SET important_unread_count = important_unread_count + 1 WHERE conversation_id = ?
+  `),
+  clearBotImportantUnread: db.prepare(`
+    UPDATE bots SET important_unread_count = 0 WHERE conversation_id = ?
   `),
   listConversations: db.prepare(`
     SELECT c.*,
@@ -1941,20 +1932,12 @@ function normalizeBotSettings(value) {
     maxConcurrentBots = 2,
     executionMode = 'orchestrator',
     activationWindow = null,
-    crossBotInbox = false,
-    chatMode = 'focused',
   } = value ?? {};
   if (!Number.isInteger(maxConcurrentBots) || maxConcurrentBots < 1 || maxConcurrentBots > 128) {
     throw new Error('Simultaneous activations must be an integer from 1 to 128.');
   }
   if (!['direct', 'orchestrator'].includes(executionMode)) {
     throw new Error('Bot execution mode must be direct or orchestrator.');
-  }
-  if (typeof crossBotInbox !== 'boolean') {
-    throw new Error('Cross-bot Inbox access must be a boolean.');
-  }
-  if (!['complete', 'focused'].includes(chatMode)) {
-    throw new Error('Bot chat mode must be complete or focused.');
   }
   if (activationWindow !== null) {
     if (typeof activationWindow !== 'object' || Array.isArray(activationWindow)
@@ -1972,8 +1955,6 @@ function normalizeBotSettings(value) {
     maxConcurrentBots,
     executionMode,
     activationWindow: activationWindow === null ? null : normalizeActivationWindow(activationWindow),
-    crossBotInbox,
-    chatMode,
   };
 }
 
@@ -2000,19 +1981,12 @@ export function setTuningSettings(value) {
 }
 
 export function getRemoteSettings() {
-  const stored = readJson('remoteSettings');
-  const settings = normalizeRemoteSettings(stored);
-  if (!settings.relayDeviceId || !settings.instanceId) {
-    settings.relayDeviceId ||= crypto.randomUUID();
-    settings.instanceId ||= Array.from({ length: 10 }, () => 'abcdefghijklmnopqrstuvwxyz0123456789'[randomInt(36)]).join('');
-    writeJson('remoteSettings', settings);
-  }
-  return settings;
+  return normalizeRemoteSettings(readJson('remoteSettings'));
 }
 
 export function setRemoteSettings(value) {
   const current = getRemoteSettings();
-  const settings = normalizeRemoteSettings({ ...current, ...value, relayDeviceId: current.relayDeviceId, instanceId: current.instanceId }, true);
+  const settings = normalizeRemoteSettings({ ...current, ...value }, true);
   writeJson('remoteSettings', settings);
   return settings;
 }
@@ -2548,6 +2522,14 @@ export function markConversationAttentionSeen(id) {
   statements.markConversationAttentionSeen.run(timestamp(), id);
 }
 
+export function incrementBotImportantUnread(conversationId) {
+  statements.incrementBotImportantUnread.run(conversationId);
+}
+
+export function clearBotImportantUnread(conversationId) {
+  statements.clearBotImportantUnread.run(conversationId);
+}
+
 export function listAllConversations({ includeLatestReasoningEffort = false } = {}) {
   const statement = includeLatestReasoningEffort
     ? statements.listAllConversationsWithLatestReasoning
@@ -2682,6 +2664,7 @@ function mapBot(row) {
     idleUntil: row.idle_until || null,
     activationCount: Math.max(0, Number(row.activation_count) || 0),
     activeAssistantMessageId: row.active_assistant_message_id || null,
+    importantUnreadCount: Math.max(0, Number(row.important_unread_count) || 0),
     snoozeUntil: row.snooze_until || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -4383,18 +4366,12 @@ function normalizeRemoteSettings(value, strict = false) {
   const port = Number(settings.port ?? defaultRemoteSettings.port);
   const normalized = {
     enabled: settings.enabled === undefined ? defaultRemoteSettings.enabled : settings.enabled === true,
-    relayEnabled: settings.relayEnabled === true,
-    instanceId: typeof settings.instanceId === 'string' && /^[a-z0-9]{10}$/.test(settings.instanceId) ? settings.instanceId : null,
-    relayDeviceId: typeof settings.relayDeviceId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(settings.relayDeviceId)
-      ? settings.relayDeviceId
-      : null,
     port: Number.isInteger(port) && port >= 1 && port <= 65_535
       ? port
       : defaultRemoteSettings.port,
   };
   if (strict && (
     typeof settings.enabled !== 'boolean'
-    || typeof settings.relayEnabled !== 'boolean'
     || !Number.isInteger(port)
     || port < 1
     || port > 65_535
@@ -4672,6 +4649,7 @@ function mapConversation(row) {
     lastMessageRole: row.last_message_role ?? null,
     lastMessageStatus: row.last_message_status ?? null,
     lastMessageUpdatedAt: row.last_message_updated_at ?? null,
+    lastSeenAt: row.attention_seen_at || null,
     needsAttention: !row.last_message_stopped_by_user
       && !(row.attention_seen_at && row.attention_seen_at >= row.last_message_updated_at)
       && (
