@@ -221,10 +221,6 @@ contextBridge.exposeInMainWorld('chatApp', {
       'bots:activate',
       workQueueId === undefined ? botId : { botId, workQueueId },
     ),
-    resolveApproval: (payload) => invoke('bots:resolve-approval', payload),
-    replyPendency: (payload) => invoke('bots:reply-pendency', payload),
-    completePendency: (payload) => invoke('bots:complete-pendency', payload),
-    markPendencyRead: (payload) => invoke('bots:mark-pendency-read', payload),
     chooseFolder: () => invoke('bots:choose-folder'),
   },
   providers: {
@@ -295,10 +291,9 @@ contextBridge.exposeInMainWorld('chatApp', {
     save: (settings) => invoke('remote:save', settings),
     createKey: (payload) => invoke('remote:create-key', payload),
     copyKey: (id) => invoke('remote:copy-key', id),
-    copyInstanceKey: (id) => invoke('remote:copy-instance-key', id),
-    revealInstanceKey: (id) => invoke('remote:reveal-instance-key', id),
     rotateKey: (id) => invoke('remote:rotate-key', id),
     removeKey: (id) => invoke('remote:remove-key', id),
+    createOpenCodePairing: (options) => invoke('remote:opencode-pair', options),
   },
   chat: {
     state: () => invoke('chat:state'),

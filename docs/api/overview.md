@@ -23,6 +23,10 @@ The [Remote RPC API](rpc/overview.md) exposes selected Electron-equivalent appli
 
 Use RPC when an external application needs structured request/response access, live conversation events, or complete control of a specific thread. Call `rpc:discover` after connecting to verify the exact RPC v1 methods, capabilities, Avi version, and Core/MCP protocol versions advertised by that socket.
 
+## OpenCode transport
+
+The [OpenCode transport](opencode/overview.md) exposes an OpenCode V2-compatible HTTP + SSE surface at the origin root and under `/opencode` (both locally / over direct tunnels) so OpenCode clients can connect to Avi.
+
 ## Related guide
 
 See [Remote Control](../Remote%20control.md) for server setup, API key management, endpoints, and the local security boundary shared by MCP and RPC.

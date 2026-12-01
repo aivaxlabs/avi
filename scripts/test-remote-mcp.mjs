@@ -291,8 +291,7 @@ try {
       'bots_create',
       'bots_delete',
       'bots_list',
-      'bots_read_work_log',
-      'bots_send_work_log_message',
+      'bots_read_activity',
       'bots_update',
       'chat_create_thread',
       'chat_export_thread',
@@ -552,8 +551,8 @@ try {
   ]);
   assert.deepEqual(globalDiscovery.methods, [
     'app:check-for-updates', 'app:install-update', 'app:update-state',
-    'bots:activate', 'bots:clear-thread', 'bots:complete-pendency', 'bots:create', 'bots:delete', 'bots:full-reset',
-    'bots:list', 'bots:remove-priority-item', 'bots:reorder-priority-queue', 'bots:reply-pendency', 'bots:resolve-approval', 'bots:save-settings', 'bots:settings',
+    'bots:activate', 'bots:clear-thread', 'bots:create', 'bots:delete', 'bots:full-reset',
+    'bots:list', 'bots:remove-priority-item', 'bots:reorder-priority-queue', 'bots:save-settings', 'bots:settings',
     'bots:snooze', 'bots:snooze-one', 'bots:statistics', 'bots:update',
     'composer-draft:get', 'composer-draft:save',
     'conversations:archive', 'conversations:create', 'conversations:delete',
@@ -596,9 +595,22 @@ try {
     completedUnseenConversationIds: [],
   });
   assert.deepEqual(seenConversations, ['rpc-thread']);
+  const importantBotConversation = database.createConversation({ conversationType: 'bot' });
+  const importantBot = database.createBot({
+    name: 'Important test bot',
+    iconSeed: 'important-test-bot',
+    model: 'test:model',
+    activationWindow: {},
+    conversationId: importantBotConversation.id,
+  });
+  database.incrementBotImportantUnread(importantBot.conversationId);
+  assert.equal(database.getBot(importantBot.id).importantUnreadCount, 1);
+  server.markSeen(importantBot.conversationId);
+  assert.equal(database.getBot(importantBot.id).importantUnreadCount, 0, 'viewing the chat clears important unread messages');
   server.markSeen('rpc-thread');
-  assert.deepEqual(server.sidebarStatus().completedUnseenConversationIds, []);
   assert.deepEqual(seenConversations, ['rpc-thread'], 'desktop acknowledgements must not echo to the renderer');
+  assert.deepEqual(server.sidebarStatus().completedUnseenConversationIds, []);
+  assert.equal(typeof database.getConversation(importantBot.conversationId).lastSeenAt, 'string', 'view acknowledgements expose the unread-divider cursor');
 
   const failedThread = database.createConversation({ title: 'Failed thread' });
   const failedMessage = database.insertMessage({

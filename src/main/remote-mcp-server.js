@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { OrpcPeer, utf8Text, ORPC_PROTOCOL, ORPC_LIMITS } from '../shared/orpc.js';
-import { markConversationAttentionSeen, remoteOperationStatements } from './database.js';
+import { clearBotImportantUnread, markConversationAttentionSeen, remoteOperationStatements } from './database.js';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -19,12 +19,12 @@ import { answerTextFromTextualBlocks } from '../shared/textual-blocks.js';
 import { CLIENT_TOOLS } from './client-tools.js';
 import { applySubagentModelSchema } from './default-models.js';
 import { activeProfile } from './profiles.js';
+import { isOpenCodePath, OpenCodeTransport } from './remote-opencode.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
 const REMOTE_TOOL_NAMES = new Set([
   'bots_list',
-  'bots_read_work_log',
-  'bots_send_work_log_message',
+  'bots_read_activity',
   'chat_overview',
   'bots_create',
   'bots_update',
@@ -69,9 +69,6 @@ const GLOBAL_RPC_METHODS = new Set([
   'bots:clear-thread',
   'bots:full-reset',
   'bots:activate',
-  'bots:resolve-approval',
-  'bots:reply-pendency',
-  'bots:complete-pendency',
   'conversations:list',
   'conversations:create',
   'conversations:update',
@@ -213,7 +210,9 @@ function assertRemoteUploadSizes(attachments) {
 }
 const REMOTE_MCP_INSTRUCTIONS = readFileSync(new URL('../prompts/mgmt-instructions.md', import.meta.url), 'utf8');
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+const MAX_OPENCODE_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_WEBSOCKET_PAYLOAD_BYTES = 1024 * 1024;
+const SAFE_TUNNEL_HOST_PATTERN = /^[A-Za-z0-9._:\[\]-]{1,255}$/;
 const RPC_PROTOCOL = ORPC_PROTOCOL;
 const RPC_API_KEY_PROTOCOL_PREFIX = 'avi-api-key.';
 const RPC_API_VERSION = 1;
@@ -244,7 +243,6 @@ export class RemoteMcpServer {
     providerRegistry,
     getPreferences,
     getApiKeys,
-    getInstanceId = () => null,
     invokeApplicationRequest,
     subscribeChatEvents,
     onSeen = () => {},
@@ -256,7 +254,6 @@ export class RemoteMcpServer {
     this.providerRegistry = providerRegistry;
     this.getPreferences = getPreferences;
     this.getApiKeys = getApiKeys;
-    this.getInstanceId = getInstanceId;
     this.invokeApplicationRequest = invokeApplicationRequest;
     this.subscribeChatEvents = subscribeChatEvents;
     this.onSeen = onSeen;
@@ -266,6 +263,22 @@ export class RemoteMcpServer {
     this.port = null;
     this.completedUnseenConversationIds = new Set();
     this.rpcOperations = new Map();
+    this.openCode = new OpenCodeTransport({
+      chatRunner,
+      providerRegistry,
+      getPreferences,
+      getApiKeys,
+      isAuthorized: (authorization, pathApiKey) => this.isAuthorized(authorization, pathApiKey),
+      invokeApplicationRequest,
+      subscribeChatEvents,
+      onSeen: (conversationId) => {
+        this.markSeen(conversationId);
+        this.onSeen(conversationId);
+      },
+      resolveConversationProjectPath,
+      getPort: () => this.port,
+      appVersion: packageMetadata.version,
+    });
     this.subscribeChatEvents((event) => {
       if (event?.type !== 'run-state' || !event.conversationId) return;
       if (event.running || event.stoppedByUser) {
@@ -296,12 +309,16 @@ export class RemoteMcpServer {
     const server = createServer(async (request, response) => {
       try {
         const requestUrl = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`);
-        if (!this.isAllowedHost(request.headers.host)) {
+        const pathParts = requestUrl.pathname.split('/').filter(Boolean);
+        const isOpenCode = isOpenCodePath(requestUrl.pathname);
+        const hostAllowed = isOpenCode
+          ? (this.isAllowedHost(request.headers.host) || SAFE_TUNNEL_HOST_PATTERN.test(String(request.headers.host ?? '')))
+          : this.isAllowedHost(request.headers.host);
+        if (!hostAllowed) {
           response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
           response.end('Invalid Host header.');
           return;
         }
-        const pathParts = requestUrl.pathname.split('/').filter(Boolean);
         if (pathParts[0] === 'mcp' && pathParts.length <= 2 && !this.isAuthorized(request.headers.authorization, pathParts[1])) {
           response.writeHead(401, {
             'content-type': 'text/plain; charset=utf-8',
@@ -310,34 +327,73 @@ export class RemoteMcpServer {
           response.end('Unauthorized');
           return;
         }
+        const maxBodyBytes = isOpenCode ? MAX_OPENCODE_REQUEST_BODY_BYTES : MAX_REQUEST_BODY_BYTES;
         const chunks = [];
         let size = 0;
         for await (const chunk of request) {
           size += chunk.length;
-          if (size > MAX_REQUEST_BODY_BYTES) {
-            const error = new Error('Request body exceeds 1 MiB.');
+          if (size > maxBodyBytes) {
+            const error = new Error(`Request body exceeds ${Math.round(maxBodyBytes / (1024 * 1024))} MiB.`);
             error.status = 413;
             throw error;
           }
           chunks.push(chunk);
         }
         const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+        const abortController = new AbortController();
+        const abortRequest = () => abortController.abort();
+        response.once('close', abortRequest);
         const webRequest = new Request(requestUrl, {
           method: request.method,
           headers: request.headers,
           body,
           duplex: body ? 'half' : undefined,
+          signal: abortController.signal,
         });
         const webResponse = await this.handleRequest(webRequest);
+        if (response.destroyed || response.writableEnded) return;
         response.writeHead(webResponse.status, Object.fromEntries(webResponse.headers));
         if (!webResponse.body) {
+          response.off('close', abortRequest);
           response.end();
           return;
         }
-        await new Promise((resolve, reject) => {
-          Readable.fromWeb(webResponse.body).once('error', reject).pipe(response).once('finish', resolve);
+        response.flushHeaders?.();
+        const readable = Readable.fromWeb(webResponse.body);
+        await new Promise((resolveStream, rejectStream) => {
+          const cleanup = () => {
+            response.off('close', abortRequest);
+            readable.off('error', onError);
+            response.off('finish', onDone);
+            response.off('close', onClose);
+          };
+          const onDone = () => {
+            cleanup();
+            resolveStream();
+          };
+          const onClose = () => {
+            cleanup();
+            readable.destroy();
+            resolveStream();
+          };
+          const onError = (streamError) => {
+            cleanup();
+            if (abortController.signal.aborted || response.destroyed) {
+              resolveStream();
+              return;
+            }
+            rejectStream(streamError);
+          };
+          readable.once('error', onError);
+          response.once('finish', onDone);
+          response.once('close', onClose);
+          readable.pipe(response);
         });
       } catch (error) {
+        if (response.headersSent) {
+          response.destroy();
+          return;
+        }
         response.writeHead(error?.status ?? 500, { 'content-type': 'text/plain; charset=utf-8' });
         response.end(error instanceof Error ? error.message : String(error));
       }
@@ -387,6 +443,7 @@ export class RemoteMcpServer {
   }
 
   async close() {
+    this.openCode?.closeStreams();
     const server = this.server;
     const webSocketServer = this.webSocketServer;
     this.server = null;
@@ -407,6 +464,9 @@ export class RemoteMcpServer {
     if (pathParts[0] === 'mcp' && pathParts.length <= 2) {
       if (!this.isAuthorized(request.headers.get('authorization'), pathParts[1])) return this.unauthorized();
       return this.handleMcpRequest(request);
+    }
+    if (isOpenCodePath(url.pathname)) {
+      return this.handleOpenCodeRequest(request);
     }
     if (pathParts[0] === 'commands' && pathParts.length === 2) {
       if (!this.isAuthorized(request.headers.get('authorization'))) return this.unauthorized();
@@ -485,44 +545,6 @@ export class RemoteMcpServer {
     if (pathname === '/rpc') return { type: 'global' };
     const match = /^\/rpc\/conversations\/streams\/([^/]+)$/.exec(pathname);
     return match ? { type: 'conversation', conversationId: decodeURIComponent(match[1]) } : null;
-  }
-
-  createRelaySocket(path, identity = 'relay') {
-    const route = this.resolveWebSocketRoute(path);
-    if (!route) throw new Error('Invalid relay RPC route.');
-    const client = new EventEmitter();
-    const server = new EventEmitter();
-    server.rpcIdentity = identity;
-    for (const [source, target] of [[client, server], [server, client]]) {
-      source.readyState = WebSocket.CONNECTING;
-      Object.defineProperty(source, 'bufferedAmount', { configurable: true, get: () => source === server ? client.bufferedAmount : 0 });
-      source.send = (data) => {
-        if (source.readyState !== WebSocket.OPEN || target.readyState !== WebSocket.OPEN) return;
-        if (Buffer.byteLength(data) > MAX_WEBSOCKET_PAYLOAD_BYTES) {
-          source.terminate();
-          return;
-        }
-        target.emit('message', data, typeof data !== 'string');
-      };
-      source.close = (code = 1000, reason = '') => source.terminate(code, reason);
-      source.terminate = (code = 1006, reason = '') => {
-        if (source.readyState === WebSocket.CLOSED) return;
-        source.readyState = WebSocket.CLOSED;
-        target.readyState = WebSocket.CLOSED;
-        source.emit('close', code, reason);
-        target.emit('close', code, reason);
-      };
-    }
-    queueMicrotask(() => {
-      if (client.readyState === WebSocket.CLOSED) return;
-      client.readyState = WebSocket.OPEN;
-      server.readyState = WebSocket.OPEN;
-      client.emit('open');
-      if (client.readyState !== WebSocket.OPEN) return;
-      if (route.type === 'global') this.attachGlobalSocket(server);
-      else this.attachConversationSocket(server, route.conversationId);
-    });
-    return client;
   }
 
   attachGlobalSocket(socket) {
@@ -698,6 +720,7 @@ export class RemoteMcpServer {
   markSeen(conversationId) {
     this.completedUnseenConversationIds.delete(conversationId);
     markConversationAttentionSeen(conversationId);
+    clearBotImportantUnread(conversationId);
   }
 
   sidebarStatus() {
@@ -809,13 +832,15 @@ export class RemoteMcpServer {
     return { ...next, conversationId };
   }
 
-  async handleMcpRequest(request, instanceKey) {
-    if (instanceKey !== undefined) {
-      const instanceId = this.getInstanceId();
-      const prefix = `${instanceId}@`;
-      if (!instanceId || typeof instanceKey !== 'string' || !instanceKey.startsWith(prefix)
-        || !this.isAuthorized(`Bearer ${instanceKey.slice(prefix.length)}`)) return this.unauthorized();
-    }
+  handleOpenCodeRequest(request, options = {}) {
+    return this.openCode.handleRequest(request, options);
+  }
+
+  createOpenCodePairingCode(options) {
+    return this.openCode.createPairingCode(options);
+  }
+
+  async handleMcpRequest(request) {
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,

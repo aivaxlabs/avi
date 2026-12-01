@@ -1,4 +1,3 @@
-import { hasOpenBotUserAction } from '../shared/bot-work-items.js';
 import { answerTextFromTextualBlocks } from '../shared/textual-blocks.js';
 import {
   app,
@@ -210,7 +209,6 @@ import { PluginManager } from './plugin-manager.js';
 import { createPluginDomainApi, registerPluginTool } from './plugin-domain-api.js';
 import { RemoteMcpServer } from './remote-mcp-server.js';
 import { TaskScheduler } from './task-scheduler.js';
-import { RemoteRelay } from './remote-relay.js';
 import {
   listInstalledTerminalShells,
   resolveTerminalShell,
@@ -287,14 +285,6 @@ let taskScheduler;
 let mcpManager;
 let remoteMcpServer;
 let remoteStartError = '';
-const remoteRelay = new RemoteRelay({
-  deviceId: getRemoteSettings().relayDeviceId,
-  instanceId: getRemoteSettings().instanceId,
-  name: hostname().slice(0, 128),
-  createLocalSocket: (path, identity) => remoteMcpServer.createRelaySocket(path, identity),
-  handleMcpRequest: (request, instanceKey) => remoteMcpServer.handleMcpRequest(request, instanceKey),
-  trace: traceInfo,
-});
 
 async function synchronizeAivaxProvider() {
   try {
@@ -337,11 +327,6 @@ async function synchronizeAivaxSubscriptionModels() {
   }
 }
 
-function synchronizeRemoteRelay() {
-  return remoteRelay.update({
-    accessToken: remoteMcpServer && getRemoteSettings().relayEnabled && !isQuitting ? getAivaxAccessToken() : null,
-  });
-}
 let reloadSnapshot = null;
 let forcedCleanupRunning = false;
 const quickChatWindows = new Map();
@@ -452,7 +437,7 @@ app.on('before-quit', (event) => {
   for (const sessionId of [...quickChatWindows.keys(), ...quickQuestionSessions]) {
     quickChatRunner?.close(sessionId);
   }
-  remoteRelay.update()
+  Promise.resolve()
     .then(() => pluginManager.deactivateAll('shutdown'))
     .then(() => chatRunner?.shutdown())
     .then(() => mcpManager?.closeAll())
@@ -477,7 +462,7 @@ app.on('window-all-closed', () => {
 });
 await app.whenReady();
 recordProfileInstance();
-for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, () => remoteRelay.resume());
+for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, () => {});
 if (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin) startHidden = true;
 await initializeSecureStorage();
 runArchiveMaintenance();
@@ -1105,7 +1090,6 @@ function initializeServices() {
       getBotRuntimeContext: (conversationId) => botManager?.getBotRuntimeContext(conversationId),
       getBotManager: () => botManager,
       describeInvocationBot: (conversationId) => botManager?.describeInvocationBot(conversationId),
-      queueBotToolApproval: (request) => botManager?.queueToolApproval(request),
       noteBotUserInteraction: (conversationId) => botManager?.noteUserInteraction(conversationId),
       noteBotRunStarted: (conversationId, assistantMessageId) => (
         botManager?.noteRunStarted(conversationId, assistantMessageId)
@@ -1188,6 +1172,25 @@ function initializeServices() {
   }
   if (!botManager) {
     botManager = new BotManager({
+      notifyImportantMessage: ({ bot, content }) => {
+        if (!Notification.isSupported()) return;
+        try {
+          const body = (Array.isArray(content) ? content : []).flatMap((item) => (
+            item?.type === 'text' && String(item.text ?? '').trim()
+              ? [String(item.text).replace(/\s+/g, ' ').trim()]
+              : item?.type === 'file' ? [`File: ${basename(String(item.file ?? ''))}`] : []
+          )).join(' ');
+          new Notification({
+            title: bot.name || 'Avi',
+            body: body || 'Important message received.',
+          }).show();
+        } catch (error) {
+          traceError('desktop.important-message-notification-error', {
+            conversation_id: bot.conversationId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
       sendEvent: (channel, payload) => {
         if (channel === 'bots:event') {
           pluginManager.runtime.emit(`bot.${String(payload.type ?? 'updated').replace(/^bots:/, '').replaceAll(':', '.')}`, {
@@ -1277,7 +1280,6 @@ function initializeServices() {
   });
   if (!remoteMcpServer) {
     remoteMcpServer = new RemoteMcpServer({
-      getInstanceId: () => getRemoteSettings().instanceId,
       chatRunner,
       botManager,
       quickChatRunner,
@@ -1285,7 +1287,10 @@ function initializeServices() {
       getPreferences,
       getApiKeys: getRemoteApiKeys,
       invokeApplicationRequest: invokeRemoteApplicationRequest,
-      onSeen: (conversationId) => sendRendererEvent('sidebar:seen', { conversationId }),
+      onSeen: (conversationId) => {
+        sendRendererEvent('sidebar:seen', { conversationId });
+        botManager?.broadcast('bots:updated');
+      },
       resolveConversationProjectPath: (conversationId) => (
         getConversation(conversationId)?.projectPath ?? null
       ),
@@ -1304,7 +1309,6 @@ function initializeServices() {
       }
       traceError('remote.start-error', { error: error instanceof Error ? error.message : String(error) });
     });
-    void synchronizeRemoteRelay();
   }
 }
 
@@ -1646,9 +1650,10 @@ function registerIpc() {
   });
 
 
-  applicationIpc.handle('sidebar:mark-seen', (_event, conversationId) => (
-    remoteMcpServer?.markSeen(conversationId)
-  ));
+  applicationIpc.handle('sidebar:mark-seen', (_event, conversationId) => {
+    remoteMcpServer?.markSeen(conversationId);
+    botManager?.broadcast('bots:updated');
+  });
   applicationIpc.handle('shortcuts:list', () => keyboardShortcuts.shortcuts);
   applicationIpc.handle('shortcuts:save', (_event, payload) => keyboardShortcuts.save(payload));
   applicationIpc.handle('shortcuts:execute', (event, id) => {
@@ -1809,7 +1814,6 @@ function registerIpc() {
     } catch (error) {
       if (error?.status !== 401) throw error;
       deleteAivaxAccessToken();
-      await synchronizeRemoteRelay();
       const settings = setAivaxSettings({
         ...getAivaxSettings(),
         memoryEnabled: false,
@@ -1847,7 +1851,6 @@ function registerIpc() {
     setAivaxAccessToken(accessToken);
     await synchronizeAivaxProvider();
     await synchronizeAivaxSubscriptionModels();
-    await synchronizeRemoteRelay();
     void synchronizeThreadSearchIndex();
     void synchronizeSemanticGrep();
     return { connected: true, account, settings: getAivaxSettings(), semanticGrep: getSemanticGrepStatus() };
@@ -1859,7 +1862,6 @@ function registerIpc() {
     deleteAivaxAccessToken();
     setAivaxSubscriptionModels([]);
     sendRendererEvent('providers:changed');
-    await synchronizeRemoteRelay();
     const settings = setAivaxSettings({
       ...getAivaxSettings(),
       memoryEnabled: false,
@@ -1940,7 +1942,6 @@ function registerIpc() {
     })),
     running: Boolean(remoteMcpServer?.running),
     startError: remoteStartError,
-    relay: remoteRelay.snapshot(),
   });
   applicationIpc.handle('remote:state', remoteState);
   applicationIpc.handle('remote:save', async (_event, value) => {
@@ -1949,14 +1950,12 @@ function registerIpc() {
     const validated = setRemoteSettings({ ...next, enabled: false });
     if (next.enabled && current.enabled && remoteMcpServer?.running && validated.port === remoteMcpServer.port) {
       setRemoteSettings({ ...validated, enabled: true });
-      await synchronizeRemoteRelay();
       return remoteState();
     }
     if (!next.enabled) {
       await remoteMcpServer?.close();
       remoteStartError = '';
       setRemoteSettings(validated);
-      await synchronizeRemoteRelay();
       return remoteState();
     }
     if (getRemoteApiKeys().length === 0) createRemoteApiKey({ label: 'Default' });
@@ -1964,17 +1963,14 @@ function registerIpc() {
       await remoteMcpServer.start(validated.port);
       remoteStartError = '';
       setRemoteSettings({ ...validated, enabled: true });
-      await synchronizeRemoteRelay();
       return remoteState();
     } catch (error) {
       if (error?.code === 'EADDRINUSE' && !remoteMcpServer.running) {
         remoteStartError = `Remote control could not start in this Avi instance because port ${validated.port} is already in use.`;
         setRemoteSettings({ ...validated, enabled: true });
-        await synchronizeRemoteRelay();
-        return remoteState();
+          return remoteState();
       }
       setRemoteSettings(current);
-      await synchronizeRemoteRelay();
       throw error;
     }
   });
@@ -1988,20 +1984,15 @@ function registerIpc() {
     clipboard.writeText(apiKey.value);
     return { copied: true };
   });
-  applicationIpc.handle('remote:reveal-instance-key', (_event, id) => {
-    const apiKey = getRemoteApiKeys().find((key) => key.id === id);
-    if (!apiKey) throw new Error('Remote API key not found.');
-    return { value: `${getRemoteSettings().instanceId}@${apiKey.value}` };
-  });
   applicationIpc.handle('remote:rotate-key', (_event, id) => {
     rotateRemoteApiKey(id);
     return remoteState();
   });
-  applicationIpc.handle('remote:copy-instance-key', (_event, id) => {
-    const apiKey = getRemoteApiKeys().find((key) => key.id === id);
-    if (!apiKey) throw new Error('Remote API key not found.');
-    clipboard.writeText(`${getRemoteSettings().instanceId}@${apiKey.value}`);
-    return { copied: true };
+  applicationIpc.handle('remote:opencode-pair', () => {
+    if (!remoteMcpServer?.running) throw new Error('Turn on Local Remote Control first.');
+    const pairing = remoteMcpServer.createOpenCodePairingCode();
+    if (!pairing) throw new Error('An active Remote API key and a running server are required to generate a QR code.');
+    return pairing;
   });
   applicationIpc.handle('remote:remove-key', async (_event, id) => {
     if (!deleteRemoteApiKey(id)) throw new Error('Remote API key not found.');
@@ -2326,17 +2317,11 @@ function registerIpc() {
   applicationIpc.handle('secret-vault:save', (_event, payload = {}) => saveSecretVaultEntry(payload ?? {}));
   applicationIpc.handle('secret-vault:delete', (_event, name) => deleteSecretVaultEntry(name));
   applicationIpc.handle('bots:list', async (_event, payload) => {
-    const botDataByBot = await botManager.listBotDataByBot();
+    const botDataByBot = payload?.includeData === false ? undefined : await botManager.listBotDataByBot();
     return {
-      bots: botManager.describeBots().map((bot) => ({
-        ...bot,
-        attentionCount: bot.chatMode === 'focused'
-          ? 0
-          : (botDataByBot[bot.id]?.inbox ?? []).filter(hasOpenBotUserAction).length,
-      })),
+      bots: botManager.describeBots(),
       ...(payload?.includeData === false ? {} : { botDataByBot }),
       schedulerSnooze: botManager.getSchedulerSnooze(),
-      chatMode: getBotSettings().chatMode,
     };
   });
   applicationIpc.handle('bots:statistics', async (_event, { days = 7 } = {}) => {
@@ -2351,16 +2336,7 @@ function registerIpc() {
   });
   applicationIpc.handle('bots:settings', () => getBotSettings());
   applicationIpc.handle('bots:save-settings', async (_event, value) => {
-    const previousChatMode = getBotSettings().chatMode;
     const settings = setBotSettings(value);
-    if (settings.chatMode !== previousChatMode) {
-      const bots = listBots();
-      const results = await Promise.allSettled(bots.map((bot) => botManager.clearBotThread(bot.id)));
-      for (const result of results) {
-        if (result.status === 'rejected') traceError('bots.chat_mode_clear_failed', { error: result.reason?.message });
-      }
-      botManager.broadcast('bots:chat-mode', { conversationIds: bots.map((bot) => bot.conversationId) });
-    }
     await botManager.drainActivationQueue();
     return settings;
   });
@@ -2395,23 +2371,6 @@ function registerIpc() {
         force: true,
         workQueueId: payload?.workQueueId ?? undefined,
       })
-  ));
-  applicationIpc.handle('bots:resolve-approval', (_event, payload = {}) => (
-    botManager.resolveApproval(payload.approvalId, payload.decision, { always: payload.always === true })
-  ));
-  applicationIpc.handle('bots:reply-pendency', (_event, payload = {}) => (
-    botManager.replyToPendency(String(payload.botId ?? ''), String(payload.pendencyId ?? ''), {
-      content: payload.content,
-      attachments: payload.attachments,
-      questionMessageId: payload.questionMessageId,
-      answers: payload.answers,
-    })
-  ));
-  applicationIpc.handle('bots:mark-pendency-read', (_event, payload = {}) => (
-    botManager.markPendencyRead(String(payload.botId ?? ''), String(payload.pendencyId ?? ''), payload.messageIds)
-  ));
-  applicationIpc.handle('bots:complete-pendency', (_event, payload = {}) => (
-    botManager.completePendency(String(payload.botId ?? ''), String(payload.pendencyId ?? ''), payload.reason)
   ));
   applicationIpc.handle('bots:choose-folder', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {

@@ -135,11 +135,11 @@ The client must answer with a final `RES`; Avi treats the literal bytes `OK` as 
 
 `defaultModels.rules` is additive to the existing `defaultModels` object and has the shape `[{ modelId, role, instructions }]`. `role` is one of `main`, `bot`, `subagent`, or `all`; an empty configuration is `[]`. `modelId` may identify a concrete model or a virtual router. Existing Desktop model-settings status/save operations are unchanged; there is no new RPC endpoint for rules. Save validation rejects malformed entries, blank model IDs or instructions, unsupported roles, and duplicate `(modelId, role)` pairs. Unavailable model IDs are retained and reported as warnings.
 
-## Remote server and relay status
+## Remote server status
 
-Desktop-only key management uses `window.chatApp.remote.createKey(payload)`, `copyKey(id)`, `copyInstanceKey(id)`, and `removeKey(id)` (logical IPC `remote:create-key`, `remote:copy-key`, `remote:copy-instance-key`, `remote:remove-key`). Copy actions write the secret in the main process and return only `{ copied: true }`; they are not exposed on global RPC. `copyInstanceKey` formats `<instanceId>@<api-key>` for [public MCP](../mcp/overview.md).
+Desktop-only key management uses `window.chatApp.remote.createKey(payload)`, `copyKey(id)`, and `removeKey(id)` (logical IPC `remote:create-key`, `remote:copy-key`, `remote:remove-key`). Copy actions write the secret in the main process and return only `{ copied: true }`; they are not exposed on global RPC.
 
-Desktop-only `window.chatApp.remote.revealInstanceKey(id)` (`remote:reveal-instance-key`) returns `{ value: "<instanceId>@<api-key>" }` only for an explicit reveal. `rotateKey(id)` (`remote:rotate-key`) replaces the secret atomically and returns metadata-only remote state, preserving ID, label, creation time, and expiration. Both reject missing key IDs and remain unavailable on RPC. Rotation invalidates the old local and public MCP credentials for subsequent authentication, not existing connections or running actions. The reserved credentials section starts collapsed and values start masked.
+Desktop-only `rotateKey(id)` (`remote:rotate-key`) replaces the secret atomically and returns metadata-only remote state, preserving ID, label, creation time, and expiration. It rejects missing key IDs and remains unavailable on RPC. Rotation invalidates the old key for subsequent authentication, not existing connections or running actions. The reserved credentials section starts collapsed and values start masked.
 
 Authenticated global `/rpc` clients can invoke `remote:state` with no payload. It is also advertised by `rpc:discover`; it is not a conversation-stream method. The existing Desktop `window.chatApp.remote.state()` returns the same contract:
 
@@ -147,31 +147,21 @@ Authenticated global `/rpc` clients can invoke `remote:state` with no payload. I
 | --- | --- | --- |
 | `enabled` | boolean | Saved Remote preference |
 | `port` | number | Configured local MCP/RPC port |
-| `relayEnabled` | boolean | Saved AIVAX Remote MCP/RPC preference, default `false`; independent of `enabled` |
-| `relayDeviceId` | string | Stable per-install relay device id |
-| `instanceId` | string | Persistent public MCP instance ID, 10 lowercase alphanumeric characters |
 | `running` | boolean | Local server is listening |
 | `startError` | string | Local startup error, or empty |
 | `apiKeys` | array | Key metadata (`id`, `label`, `createdAt`, `expiresAt`, `expired`), never key values |
-| `relay.status` | string | `stopped`, `connecting`, `connected`, `reconnecting`, `unauthorized`, or `error` |
-| `relay.serverUrl` | string | `https://avi-relay.aivax.net` |
-| `relay.deviceId` | string | Device id presented to the relay (same value as `relayDeviceId`) |
-| `relay.mcpUrl` | string or null | Device-specific MCP URL using the configured Relay base and AIVAX bearer authentication |
-| `relay.localPort` | number or null | Legacy field; always null — the bridge no longer targets a local listener port |
-| `relay.error` | string | Credential-free diagnostic, or empty |
 
-`running` describes local availability, not bridge reachability. `connected` means Avi holds an authenticated publisher connection to the relay; it does not certify that any consumer is connected or that the deployed relay matches this contract. `unauthorized` means the last relay ticket request failed authorization, such as HTTP 401/403; the bridge keeps retrying with a longer backoff. `error` is reserved for local configuration problems (a non-HTTPS relay endpoint or an invalid deviceId); relay failures report `connecting` or `reconnecting` with a diagnostic `relay.error`. The state never contains API key values or relay ticket secrets. Remote/bridge mutations remain Desktop-only; this method is read-only. See [relay setup and security](../../Remote%20control.md#aivax-remote--mcp-and-rpc) and the [public relay protocol](relay-protocol.md).
+`running` describes local availability. The state never contains API key values. Remote mutations remain Desktop-only; this method is read-only.
 
 ## Overview dashboard
 
-`orchestration:overview` retains its method name despite the UI rename to **Inbox**. Database reads and aggregation run in a background worker; concurrent requests for the same range share the in-flight calculation. The response shape is unchanged. Its `ongoing`, `requiresAttention`, and `recentlyCompleted` arrays contain only conversations with `conversationType: "thread"` and `createdBy: "user"`. Agent-created threads are excluded before task-history classification. The `metrics` aggregation continues to include all conversation types; the task filter does not change model usage totals.
+`orchestration:overview` loads database reads and aggregation in a background worker; concurrent requests for the same range share the in-flight calculation. The response shape is unchanged. Its `ongoing`, `requiresAttention`, and `recentlyCompleted` arrays contain only conversations with `conversationType: "thread"` and `createdBy: "user"`. Agent-created threads are excluded before task-history classification. The `metrics` aggregation continues to include all conversation types; the task filter does not change model usage totals.
 
 ## Reference
 
 - [ORPC Draft 2 specification](orpc-spec.md)
 - [Shared types](types.md)
 - [Authentication and API keys](authentication.md)
-- [Public relay protocol](relay-protocol.md)
 - [Working folders](folders.md)
 - [Sidebar status and tags](sidebar.md)
 - [Application updates](updates.md)

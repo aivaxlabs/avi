@@ -23,7 +23,7 @@ curl -H "Authorization: Bearer $AVI_KEY" "http://127.0.0.1:18992/commands/bots_a
 
 Commands run with the identity of an external agent: there is no source thread, `chat_create_thread` defaults to the user home folder, and prompts are delivered as `<cross-message from_thread_id="external" from_role="external_agent">`. Commands run immediately, without Avi tool approvals; treat every API key as full control of Avi.
 
-The endpoint is local only. AIVAX Remote does not publish `/commands`; remote clients use the relay MCP endpoints instead.
+The endpoint is local only and is not published over the network; remote clients must reach Avi through its loopback server or a user-managed HTTPS tunnel.
 
 ## Command index
 
@@ -34,9 +34,8 @@ The endpoint is local only. AIVAX Remote does not publish `/commands`; remote cl
 | [`bots_update`](#bots_update) | JSON | Change selected bot fields. |
 | [`bots_delete`](#bots_delete) | JSON | Delete a bot and its main thread. |
 | [`bots_activate`](#bots_activate) | JSON | Activate a bot now, ignoring scheduling rules. |
-| [`bots_read_work_log`](#bots_read_work_log) | JSON | Read a bot's Inbox work logs and activity diary. |
-| [`bots_send_work_log_message`](#bots_send_work_log_message) | JSON | Reply to a bot's Inbox work log. |
-| [`chat_overview`](#chat_overview) | JSON | Running threads, recently finished turns, and open bot work logs. |
+| [`bots_read_activity`](#bots_read_activity) | JSON | Read a bot's Activity diary. |
+| [`chat_overview`](#chat_overview) | JSON | Running threads and recently finished turns. |
 | [`chat_list_folders`](#chat_list_folders) | Text | Folders that contain threads. |
 | [`chat_list_threads`](#chat_list_threads) | Text | Threads filtered by folder, creator, and parent. |
 | [`chat_create_thread`](#chat_create_thread) | Text | Create a thread and optionally start it. |
@@ -49,7 +48,7 @@ The endpoint is local only. AIVAX Remote does not publish `/commands`; remote cl
 
 ## Bots
 
-Bot result types are documented in [RPC bots](api/rpc/bots.md): [`BotRecord`](api/rpc/bots.md#botrecord), [`BotSnapshot`](api/rpc/bots.md#botsnapshot), [`PriorityQueueItem`](api/rpc/bots.md#priorityqueueitem), [`Pendency`](api/rpc/bots.md#pendency), [`PendencyMessage`](api/rpc/bots.md#pendencymessage), and [`ActivityEntry`](api/rpc/bots.md#activityentry).
+Bot result types are documented in [RPC bots](api/rpc/bots.md): [`BotRecord`](api/rpc/bots.md#botrecord), [`BotSnapshot`](api/rpc/bots.md#botsnapshot), [`PriorityQueueItem`](api/rpc/bots.md#priorityqueueitem), and [`ActivityEntry`](api/rpc/bots.md#activityentry).
 
 ### Bot configuration fields
 
@@ -118,7 +117,6 @@ List every bot with its configuration, runtime and schedule state, and direct wo
       "activationWindow": { "days": [], "startMinute": null, "endMinute": null },
       "activationWindowDescription": "Any time",
       "nextActivationAt": "2026-10-22T17:00:00.000Z",
-      "pendingApprovals": 0,
       "thread": { "id": "c91a...", "title": "Release watcher" },
       "workThreads": [{ "id": "d22e...", "title": "...", "running": false }]
     }
@@ -134,11 +132,8 @@ List every bot with its configuration, runtime and schedule state, and direct wo
 | `scheduleState` | `"working"`, `"queued"`, `"outside-window"`, `"disabled"`, `"sleep"`, or `"active"`. |
 | `queued` | Whether an activation is waiting for admission. |
 | `executionMode` / `effectiveExecutionMode` | Configured mode (`null` inherits) and the resolved mode. |
-| `pendingApprovals` | Count of protected pending Inbox approvals. |
 | `thread` | The bot's main [`Conversation`](api/rpc/types.md#conversation), or `null`. |
 | `workThreads` | Child conversations of the main thread, each with `running`. |
-
-Fails when cross-bot Inbox access is disabled and the caller is a bot; external callers are not affected.
 
 ### `bots_create`
 
@@ -175,7 +170,7 @@ With `GET`, pass `changes` as JSON: `?id=b0f3...&changes={"enabled":true}` (URL-
 
 ### `bots_delete`
 
-Delete a bot, its main conversation, and pending approvals. Bot data files and work threads remain on disk and in the thread list. Irreversible.
+Delete a bot and its main conversation. Bot data files and work threads remain on disk and in the thread list. Irreversible.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -204,55 +199,34 @@ Activate a bot explicitly. The activation becomes the bot's next item: it starts
 | `queued_next` | `false` | The bot is working; the activation runs right after the current run. |
 | `start_failed` | `false` | The activation could not start and was discarded. |
 
-### `bots_read_work_log`
+### `bots_read_activity`
 
-Read a bot's Inbox work logs, their messages, and its activity diary.
+Read a bot's Activity diary.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | Yes | Bot ID. |
-| `workLogId` | string | No | Return only this work log. |
-| `status` | `"all"` \| `"open"` \| `"completed"` | No | Filter work logs by status. Defaults to `all`. |
 
 **Result:**
 
 ```json
 {
   "id": "b0f3...",
-  "inbox": [{ "id": "p1...", "title": "...", "status": "open", "messages": [], "approval": null, "createdAt": "...", "updatedAt": "...", "completedAt": null }],
   "activity": [{ "id": "a1...", "title": "...", "description": "...", "category": "completed", "createdAt": "..." }],
-  "errors": { "inbox": null, "activity": null },
+  "errors": { "activity": null },
   "error": null
 }
 ```
 
-`inbox` contains [`Pendency`](api/rpc/bots.md#pendency) items and `activity` contains [`ActivityEntry`](api/rpc/bots.md#activityentry) items. Unreadable data files are reported in `errors` and `error` instead of failing the command.
+`activity` contains [`ActivityEntry`](api/rpc/bots.md#activityentry) items. Unreadable data files are reported in `errors` and `error` instead of failing the command.
 
-**Errors:** unknown bot, invalid `status`, or `workLogId` not found.
-
-### `bots_send_work_log_message`
-
-Append a message to an existing Inbox work log and add it to the bot's priority queue. The bot receives it in a later activation; the message does not interrupt a running bot or resolve pending approvals.
-
-| Argument | Type | Required | Description |
-| --- | --- | --- | --- |
-| `id` | string | Yes | Bot ID. |
-| `workLogId` | string | Yes | Work log ID from `bots_read_work_log`. |
-| `message` | string, min 1 | Yes | Markdown message. |
-
-**Result:**
-
-```json
-{ "item": { "id": "m1...", "role": "user", "content": "...", "createdAt": "..." }, "queued": true, "queueItemId": "q1..." }
-```
-
-`item` is the persisted [`PendencyMessage`](api/rpc/bots.md#pendencymessage). `queued` is `false` and `queueItemId` is `null` when the work log is waiting for an approval: the reply is saved but not queued.
+**Errors:** unknown bot.
 
 ## Threads
 
 ### `chat_overview`
 
-Summarize running or waiting threads, turns that finished recently, and open bot work logs. Hidden side chats are excluded.
+Summarize running or waiting threads and turns that finished recently. Hidden side chats are excluded.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -264,8 +238,7 @@ Summarize running or waiting threads, turns that finished recently, and open bot
 ```json
 {
   "running": [{ "id": "...", "title": "...", "folderPath": "...", "type": "user", "threadType": "thread", "parentThreadId": null, "status": "running" }],
-  "recentlyFinished": [{ "id": "...", "title": "...", "folderPath": "...", "type": "agent", "threadType": "thread", "parentThreadId": null, "status": "completed", "finishedAt": "2026-10-22T16:00:00.000Z" }],
-  "botInbox": [{ "id": "b0f3...", "name": "Release watcher", "inbox": [], "error": null }]
+  "recentlyFinished": [{ "id": "...", "title": "...", "folderPath": "...", "type": "agent", "threadType": "thread", "parentThreadId": null, "status": "completed", "finishedAt": "2026-10-22T16:00:00.000Z" }]
 }
 ```
 
@@ -274,7 +247,6 @@ Summarize running or waiting threads, turns that finished recently, and open bot
 | `running[].status` | `running`, `waiting_for_input` (question or approval), or `sleeping` (waiting for a semaphore). |
 | `recentlyFinished[].status` | `completed`, `error`, or `aborted`. Ordered newest first. Completion means the latest turn ended, not that a Goal is finished. |
 | `type` / `threadType` | Persisted creator (`user` or `agent`) and the conversation type: `thread`, `bot`, `subagent`, `side`, `rubber_duck`, or `rubber_duck_subject`. |
-| `botInbox` | Bots with open work logs ([`Pendency[]`](api/rpc/bots.md#pendency)) or data read errors. |
 
 ### `chat_list_folders`
 

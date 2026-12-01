@@ -26,18 +26,12 @@ window.chatApp = { remote: {
     enabled: true,
     port: 18992,
     running: true,
-    relayEnabled: true,
-    relayDeviceId: 'device-uuid-1',
-    instanceId: 'ab12cd34ef',
-    relay: { status: 'connected', mcpUrl: 'wss://relay/mcp/device-uuid-1' },
     apiKeys: keys.map(({ value, ...metadata }) => metadata),
   }),
   save: async (value) => { window.__calls.push(['save', value]); return value; },
   createKey: async (payload) => { window.__calls.push(['createKey', payload]); return null; },
-  revealInstanceKey: async (id) => { window.__calls.push(['revealInstanceKey', id]); return { value: 'ab12cd34ef@' + keys.find(key => key.id === id).value }; },
   rotateKey: async (id) => { window.__calls.push(['rotateKey', id]); keys.find(key => key.id === id).value = 'new123'; },
   copyKey: async (id) => { window.__calls.push(['copyKey', id]); return { copied: true }; },
-  copyInstanceKey: async (id) => { window.__calls.push(['copyInstanceKey', id]); return { copied: true }; },
   removeKey: async (id) => {
     window.__calls.push(['removeKey', id]);
     const index = keys.findIndex((key) => key.id === id);
@@ -84,51 +78,10 @@ try {
     const tablist = document.querySelector('[role=tablist][aria-label="Remote control"]');
     if (tablist.querySelector('[aria-selected=true]').textContent.trim() !== 'Local') throw new Error('Local tab must start selected');
     if (document.querySelector('.remote-port-input').closest('[hidden]')) throw new Error('Local controls must be visible');
-    if (!document.querySelector('#remote-panel-workspace').hidden) throw new Error('Workspace tab must start hidden');
-    button('AIVAX Workspace').click();
-    await wait(() => text().includes('Instance ID: ab12cd34ef'), 'instance id rendered');
-    if (!text().includes('Device ID: device-uuid-1')) throw new Error('Device ID missing');
-    if (!text().includes('Public MCP URL: https://avi-relay.projpw.workers.dev/mcp')) throw new Error('Public MCP URL missing');
-    const details = document.querySelector('[aria-labelledby="remote-connect-heading"]');
-    if (!details || document.querySelector('.remote-settings details')) throw new Error('Connection guide must be permanently visible');
-    if (details.querySelector('strong').textContent !== 'How to connect') throw new Error('Guide label missing');
-    const remoteSection = document.querySelector('section[aria-labelledby="aivax-remote-heading"]');
-    if (!remoteSection || !remoteSection.contains(details)) throw new Error('Remote must have its own section and connection guide');
-    if (remoteSection.contains(document.querySelector('.remote-port-input'))) throw new Error('Local server controls must remain separate');
-    if (details.closest('.settings-card-row').querySelector('input')) throw new Error('Connection guide must be separate from controls');
-    if (!details.textContent.includes('Pass instanceKey with every tool call')) throw new Error('Per-call instanceKey explanation missing');
-    if (!details.textContent.includes('Authenticate with your AIVAX bearer token')) throw new Error('Device URL auth explanation missing');
-    if (!details.getBoundingClientRect().height) throw new Error('Connection guide is hidden');
     button('Manage Keys').click();
     await wait(() => text().includes('New keys are 6 characters'), 'keys tab');
-    if (document.querySelector('#remote-panel-workspace').hidden === false) throw new Error('Workspace tab must hide when another tab is selected');
-    if (document.querySelector('#remote-instance-credentials') || text().includes('ws9k2m')) throw new Error('Credentials must start hidden');
-    if (window.__calls.some(([name]) => name === 'revealInstanceKey')) throw new Error('Secret fetched before explicit reveal');
-    button('Manage credentials').click();
-    await wait(() => document.querySelector('#remote-instance-credentials'), 'credentials expanded');
-    if (text().includes('ws9k2m')) throw new Error('Expanded credentials must remain masked');
-    document.querySelector('[aria-label="Show instance key for Workspace"]').click();
-    await wait(() => text().includes('ab12cd34ef@ws9k2m'), 'explicit reveal');
-    document.querySelector('[aria-label="Hide instance key for Workspace"]').click();
-    await wait(() => !text().includes('ws9k2m'), 'hide secret');
-    window.confirm = () => false;
-    document.querySelector('[aria-label="Rotate instance key for Workspace"]').click();
-    if (window.__calls.some(([name]) => name === 'rotateKey')) throw new Error('Cancelled rotation executed');
-    window.confirm = () => true;
-    document.querySelector('[aria-label="Rotate instance key for Workspace"]').click();
-    await wait(() => window.__calls.some(([name]) => name === 'rotateKey'), 'rotation');
-    await wait(() => !document.querySelector('[aria-label="Show instance key for Workspace"]').disabled, 'rotation complete');
-    document.querySelector('[aria-label="Show instance key for Workspace"]').click();
-    await wait(() => text().includes('ab12cd34ef@new123'), 'rotated reveal');
-    button('Hide credentials').click();
-    await wait(() => !text().includes('new123'), 'collapse clears secret');
-    button('Manage credentials').click();
-    await wait(() => document.querySelector('#remote-instance-credentials'), 'reopen credentials');
-    if (text().includes('new123')) throw new Error('Reopening must not reveal secret');
-
     const first = await openMenu('API key actions for Workspace');
     if (!menuItem(first, 'Copy API key')) throw new Error('Copy API key item missing');
-    if (!menuItem(first, 'Copy MCP instance key')) throw new Error('Copy MCP instance key item missing');
     if (first.querySelectorAll('.dropdown-menu-divider').length !== 1) throw new Error('Menu separator missing');
     if (!menuItem(first, 'Delete')) throw new Error('Delete item missing');
     if (trigger('API key actions for Workspace').getAttribute('aria-expanded') !== 'true') throw new Error('aria-expanded not set');
@@ -137,11 +90,6 @@ try {
     await wait(() => window.__calls.some(([name, id]) => name === 'copyKey' && id === 'k1'), 'copyKey k1');
     await wait(() => !document.querySelector('[role=menu]'), 'menu closed after copy');
     await wait(() => [...document.querySelectorAll('[role=status]')].some((el) => el.textContent === 'Copied API key'), 'copied api status');
-
-    const menu2 = await openMenu('API key actions for Workspace');
-    menuItem(menu2, 'Copy MCP instance key').click();
-    await wait(() => window.__calls.some(([name, id]) => name === 'copyInstanceKey' && id === 'k1'), 'copyInstanceKey k1');
-    await wait(() => [...document.querySelectorAll('[role=status]')].some((el) => el.textContent === 'Copied MCP instance key'), 'copied instance status');
 
     const menu3 = await openMenu('API key actions for Legacy key');
     menuItem(menu3, 'Copy API key').click();

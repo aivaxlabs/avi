@@ -4,18 +4,41 @@ import {
   KeyRound,
   MoreVertical,
   Plus,
+  QrCode,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { encodeQrSvg } from '../lib/qr-code.js';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { Presence } from './Overlay.jsx';
 
-const REMOTE_MCP_PUBLIC_URL = 'https://avi-relay.projpw.workers.dev/mcp';
+const OPENCODE_CUSTOM_URL_KEY = 'avi.remote.opencodeCustomUrl';
 const REMOTE_TABS = [
   ['local', 'Local'],
   ['keys', 'Manage Keys'],
-  ['workspace', 'AIVAX Workspace'],
+  ['opencode', 'OpenCode'],
 ];
+
+function normalizeOpenCodeUrl(value) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+    return parsed.href.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
+function formatCountdown(seconds) {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
 
 export function RemoteSettings() {
   const [state, setState] = useState(null);
@@ -23,13 +46,94 @@ export function RemoteSettings() {
   const [tab, setTab] = useState('local');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(null);
-  const [credentialsOpen, setCredentialsOpen] = useState(false);
-  const [revealedKey, setRevealedKey] = useState(null);
   const [openMenuId, setOpenMenuId] = useState(null);
   const keyMenuRef = useRef(null);
   const [newKeyLabel, setNewKeyLabel] = useState('');
   const [newKeyExpires, setNewKeyExpires] = useState('');
   const [error, setError] = useState('');
+  const [openCodeCustomUrl, setOpenCodeCustomUrl] = useState(() => {
+    try {
+      return window.localStorage.getItem(OPENCODE_CUSTOM_URL_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const [openCodeTarget, setOpenCodeTarget] = useState(() => {
+    try {
+      return window.localStorage.getItem(OPENCODE_CUSTOM_URL_KEY) ? 'tunnel' : 'local';
+    } catch {
+      return 'local';
+    }
+  });
+  const [pairing, setPairing] = useState(null);
+  const [pairingNow, setPairingNow] = useState(() => Date.now());
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingError, setPairingError] = useState('');
+  const [pairingCopied, setPairingCopied] = useState('');
+
+  const pairingExpiresAt = pairing?.expiresAt ?? 0;
+  useEffect(() => {
+    if (!pairingExpiresAt) return undefined;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setPairingNow(now);
+      if (now >= pairingExpiresAt) clearInterval(timer);
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [pairingExpiresAt]);
+
+  const openCodeLocalUrl = state ? `http://127.0.0.1:${state.port}` : '';
+  const normalizedCustomUrl = normalizeOpenCodeUrl(openCodeCustomUrl);
+  const tunnelUrl = normalizedCustomUrl ? new URL(normalizedCustomUrl) : null;
+  const tunnelOrigin = tunnelUrl?.pathname === '/' ? tunnelUrl.origin : null;
+  const activeOpenCodeUrl = openCodeTarget === 'local'
+    ? openCodeLocalUrl
+    : tunnelOrigin ?? normalizedCustomUrl;
+  const pairingOrigin = openCodeTarget === 'tunnel' && tunnelUrl?.protocol === 'https:' ? tunnelOrigin : null;
+  const pairingRemainingSeconds = pairing
+    ? Math.max(0, Math.ceil((pairing.expiresAt - pairingNow) / 1000))
+    : 0;
+  const pairingExpired = Boolean(pairing && pairingRemainingSeconds <= 0);
+  const openCodeQrPayload = pairing && !pairingExpired && pairingOrigin
+    ? JSON.stringify({ code: pairing.code, urls: [pairingOrigin], name: 'Avi' })
+    : '';
+  const openCodePairingLink = pairing && !pairingExpired && pairingOrigin
+    ? `${pairingOrigin}/auth/connect/${pairing.code}`
+    : '';
+  const openCodeQrSvg = useMemo(() => {
+    if (!openCodeQrPayload) return null;
+    try {
+      return encodeQrSvg(openCodeQrPayload, 4);
+    } catch {
+      return null;
+    }
+  }, [openCodeQrPayload]);
+
+  async function generateOpenCodePairing() {
+    setPairingBusy(true);
+    setPairingError('');
+    setPairingCopied('');
+    try {
+      const result = await window.chatApp.remote.createOpenCodePairing();
+      setPairing(result);
+      setPairingNow(Date.now());
+    } catch (nextError) {
+      setPairingError(nextError instanceof Error ? nextError.message : String(nextError));
+    } finally {
+      setPairingBusy(false);
+    }
+  }
+
+  async function copyOpenCodeText(kind, value) {
+    if (!value) return;
+    setPairingError('');
+    try {
+      await navigator.clipboard.writeText(value);
+      setPairingCopied(kind);
+    } catch {
+      setPairingError('Could not copy to clipboard.');
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -84,7 +188,6 @@ export function RemoteSettings() {
   async function mutate(action) {
     setBusy(true);
     setCopied(null);
-    setRevealedKey(null);
     setOpenMenuId(null);
     setError('');
     try {
@@ -209,67 +312,6 @@ export function RemoteSettings() {
 
       <section
         role="tabpanel"
-        id="remote-panel-workspace"
-        aria-labelledby="remote-tab-workspace"
-        hidden={tab !== 'workspace'}
-      >
-      <section className="settings-section-card settings-row-card" aria-labelledby="aivax-remote-heading">
-        <div className="settings-card-row remote-header">
-          <div className="remote-heading">
-            <h3 id="aivax-remote-heading">AIVAX Remote</h3>
-            <p>Access this device through your AIVAX account.</p>
-          </div>
-          <label className="remote-switch">
-            <input
-              className="toggle"
-              type="checkbox"
-              aria-label="AIVAX Remote MCP and RPC bridge"
-              checked={state.relayEnabled}
-              disabled={busy}
-              onChange={(event) => mutate(() => window.chatApp.remote.save({
-                relayEnabled: event.target.checked,
-              }))}
-            />
-            <strong>{state.relayEnabled ? 'On' : 'Off'}</strong>
-          </label>
-        </div>
-        <div className="settings-card-row">
-          <div className="remote-row-copy">
-            <span role="status">
-              {{
-                stopped: 'Inactive',
-                unauthorized: 'Unavailable',
-                connecting: 'Connecting...',
-                connected: 'Connected',
-                reconnecting: 'Connecting...',
-                error: 'Unavailable',
-              }[state.relay?.status ?? 'stopped']}
-            </span>
-            <span>Device ID: {state.relayDeviceId}</span>
-          </div>
-        </div>
-        <div className="settings-card-row">
-            <div className="remote-row-copy" aria-labelledby="remote-connect-heading">
-              <strong id="remote-connect-heading">How to connect</strong>
-              <div className="remote-row-copy">
-                <strong>With an AIVAX API key</strong>
-                {state.relay?.mcpUrl && <span>MCP URL: {state.relay.mcpUrl}</span>}
-                <span>Authenticate with your AIVAX bearer token.</span>
-                <strong>With an MCP instance key</strong>
-                <span>Public MCP URL: {REMOTE_MCP_PUBLIC_URL}</span>
-                <span>Manage MCP instance keys in Manage Keys.</span>
-                <span>Pass instanceKey with every tool call: instanceId@key.</span>
-                <span>Instance ID: {state.instanceId}</span>
-                {state.relay?.status === 'unauthorized' && <span>Reconnect your AIVAX account.</span>}
-                {state.relay?.error && <span>Diagnostic: {state.relay.error}</span>}
-              </div>
-            </div>
-        </div>
-      </section>
-      </section>
-
-      <section
-        role="tabpanel"
         id="remote-panel-keys"
         aria-labelledby="remote-tab-keys"
         hidden={tab !== 'keys'}
@@ -278,7 +320,7 @@ export function RemoteSettings() {
         <div className="settings-card-row">
           <div className="remote-row-copy">
             <strong>API keys</strong>
-            <span>Keys authenticate local MCP and RPC clients; the public MCP URL uses their MCP instance keys.</span>
+            <span>Keys authenticate local MCP and RPC clients.</span>
           </div>
         </div>
 
@@ -295,7 +337,7 @@ export function RemoteSettings() {
                 {key.expiresAt ? `Expires ${new Date(key.expiresAt).toLocaleString()}` : 'No expiration'}
               </span>
               {copied?.id === key.id && (
-                <span role="status">Copied {copied.kind === 'instance' ? 'MCP instance key' : 'API key'}</span>
+                <span role="status">Copied API key</span>
               )}
             </div>
             <div
@@ -329,11 +371,11 @@ export function RemoteSettings() {
                     icon={<KeyRound size={14} />}
                     role="menuitem"
                     onClick={async () => {
-                      const result = await mutate(() => window.chatApp.remote.copyInstanceKey(key.id));
-                      if (result?.copied) setCopied({ id: key.id, kind: 'instance' });
+                      const result = await mutate(() => window.chatApp.remote.rotateKey(key.id));
+                      if (result) setCopied(null);
                     }}
                   >
-                    Copy MCP instance key
+                    Rotate API key
                   </DropdownMenuItem>
                   <hr className="dropdown-menu-divider" />
                   <DropdownMenuItem
@@ -401,74 +443,197 @@ export function RemoteSettings() {
         </form>
       </div>
 
-      <div className="settings-section-card settings-row-card">
-        <div className="settings-card-row">
-          <div className="remote-row-copy">
-            <strong>Instance keys · Reserved credentials</strong>
-            <span>These secrets allow remote control of Avi. Share only with trusted clients.</span>
+      <p className="remote-footnote">
+        API keys are shown only when copied. Rotation preserves the key name and expiration.
+      </p>
+      </section>
+      <section
+        role="tabpanel"
+        id="remote-panel-opencode"
+        aria-labelledby="remote-tab-opencode"
+        hidden={tab !== 'opencode'}
+      >
+        <div className="settings-section-card settings-row-card">
+          <div className="settings-card-row remote-header">
+            <div className="remote-heading">
+              <h3>OpenCode V2 transport</h3>
+              <p>Pair OpenCode V2 clients via QR code or connect manually using Basic Auth.</p>
+            </div>
           </div>
-          <button
-            className="button"
-            type="button"
-            aria-expanded={credentialsOpen}
-            aria-controls="remote-instance-credentials"
-            disabled={busy}
-            onClick={() => {
-              setCredentialsOpen(!credentialsOpen);
-              setRevealedKey(null);
-            }}
-          >
-            {credentialsOpen ? 'Hide credentials' : 'Manage credentials'}
-          </button>
-        </div>
-        {credentialsOpen && (
-          <div id="remote-instance-credentials">
-            {state.apiKeys.map((key) => (
-              <div className="settings-card-row" key={key.id}>
-                <div className="remote-row-copy">
-                  <strong>{key.label || 'API key'}</strong>
-                  <span>{revealedKey?.id === key.id ? revealedKey.value : '••••••••••••••••'}</span>
+
+          <div className="settings-card-row">
+            <div className="remote-row-copy">
+              <strong>Connection address</strong>
+              <span>Choose the URL that your phone or OpenCode client can reach.</span>
+            </div>
+            <select
+              className="select"
+              aria-label="OpenCode connection address type"
+              value={openCodeTarget}
+              disabled={pairingBusy}
+              onChange={(event) => {
+                setOpenCodeTarget(event.target.value);
+                setPairing(null);
+                setPairingError('');
+                setPairingCopied('');
+              }}
+            >
+              <option value="tunnel">Custom URL / Tunnel</option>
+              <option value="local">Local loopback</option>
+            </select>
+          </div>
+
+          {openCodeTarget === 'tunnel' && (
+            <div className="settings-card-row">
+              <div className="remote-row-copy">
+                <strong>Tunnel or proxy URL</strong>
+                <span>For phone pairing, enter only the HTTPS origin with no path; the tunnel must forward root /api and /auth routes to Avi.</span>
+              </div>
+              <input
+                className="input remote-opencode-url-input"
+                type="url"
+                placeholder="https://your-tunnel.example"
+                aria-label="OpenCode tunnel or proxy URL"
+                aria-invalid={Boolean(openCodeCustomUrl.trim() && !normalizedCustomUrl)}
+                value={openCodeCustomUrl}
+                disabled={pairingBusy}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setOpenCodeCustomUrl(next);
+                  setPairing(null);
+                  setPairingError('');
+                  setPairingCopied('');
+                  try {
+                    window.localStorage.setItem(OPENCODE_CUSTOM_URL_KEY, next);
+                  } catch {}
+                }}
+              />
+            </div>
+          )}
+
+          {!state.running && (
+            <div className="remote-start-warning" role="alert">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>Local Remote Control is not listening. Turn it on under Local before connecting.</span>
+            </div>
+          )}
+
+          <div className="settings-card-row remote-opencode-pair-row">
+            <div className="remote-row-copy">
+              <strong>QR code pairing</strong>
+              <span>{pairingOrigin ? 'Single use · Expires after 5 minutes'
+                : 'Phone pairing requires an HTTPS tunnel at the origin.'}</span>
+              {pairingOrigin && <span className="remote-opencode-code">{pairingOrigin}</span>}
+            </div>
+            <button
+              className="button primary"
+              type="button"
+              disabled={pairingBusy || !pairingOrigin || !pairingReady || !state.apiKeys.some((key) => !key.expired)}
+              onClick={generateOpenCodePairing}
+            >
+              {pairing ? <RefreshCw size={14} aria-hidden="true" /> : <QrCode size={14} aria-hidden="true" />}
+              {pairingBusy ? 'Generating...' : pairing ? 'Refresh pairing code' : 'Generate pairing code'}
+            </button>
+          </div>
+
+          {!state.apiKeys.some((key) => !key.expired) && (
+            <div className="remote-keys-empty">No active Remote API key.</div>
+          )}
+
+          {pairingError && (
+            <div className="remote-start-warning" role="alert">
+              <AlertTriangle size={16} aria-hidden="true" />
+              <span>{pairingError}</span>
+            </div>
+          )}
+
+          {pairing && pairingOrigin && (
+            <div className="settings-card-row remote-opencode-qr-row">
+              {openCodeQrSvg ? (
+                <div className="remote-opencode-qr-box">
+                  <svg
+                    className="remote-opencode-qr-svg"
+                    viewBox={`0 0 ${openCodeQrSvg.size} ${openCodeQrSvg.size}`}
+                    role="img"
+                    aria-label="OpenCode V2 pairing QR code"
+                    shapeRendering="crispEdges"
+                  >
+                    <rect width={openCodeQrSvg.size} height={openCodeQrSvg.size} fill="#ffffff" />
+                    <path d={openCodeQrSvg.path} fill="#000000" />
+                  </svg>
                 </div>
+              ) : (
+                <div className="remote-opencode-qr-expired">
+                  <span>Pairing code expired. Generate a new QR code to pair another device.</span>
+                </div>
+              )}
+
+              <div className="remote-opencode-qr-details">
+                <strong role="timer" aria-live="off">
+                  {pairingExpired
+                    ? 'Code expired'
+                    : `Expires in ${formatCountdown(pairingRemainingSeconds)}`}
+                </strong>
+                <span>Single-use code · Direct tunnels return a 30-day session token.</span>
                 <div className="remote-create-inputs">
                   <button
                     className="button"
                     type="button"
-                    disabled={busy}
-                    aria-label={`${revealedKey?.id === key.id ? 'Hide' : 'Show'} instance key for ${key.label || 'API key'}`}
-                    onClick={async () => {
-                      if (revealedKey?.id === key.id) {
-                        setRevealedKey(null);
-                        return;
-                      }
-                      const result = await mutate(() => window.chatApp.remote.revealInstanceKey(key.id));
-                      if (result) setRevealedKey({ id: key.id, value: result.value });
-                    }}
+                    disabled={!openCodeQrPayload}
+                    onClick={() => copyOpenCodeText('payload', openCodeQrPayload)}
                   >
-                    {revealedKey?.id === key.id ? 'Hide' : 'Show'}
+                    <Copy size={14} aria-hidden="true" />
+                    Copy QR JSON
                   </button>
                   <button
                     className="button"
                     type="button"
-                    disabled={busy}
-                    aria-label={`Rotate instance key for ${key.label || 'API key'}`}
-                    onClick={() => {
-                      if (!window.confirm('Rotate this instance key? The old instance key and its local API key will stop authenticating new requests. Update every client using them. Existing connections and running actions are not cancelled.')) return;
-                      mutate(() => window.chatApp.remote.rotateKey(key.id));
-                    }}
+                    disabled={!openCodePairingLink}
+                    onClick={() => copyOpenCodeText('link', openCodePairingLink)}
                   >
-                    Rotate
+                    <Copy size={14} aria-hidden="true" />
+                    Copy pairing link
                   </button>
                 </div>
+                {pairingCopied && (
+                  <span role="status">
+                    {pairingCopied === 'payload'
+                      ? 'Copied OpenCode QR payload'
+                      : pairingCopied === 'link'
+                        ? 'Copied one-time pairing link'
+                        : 'Copied server URL'}
+                  </span>
+                )}
               </div>
-            ))}
-            {state.apiKeys.length === 0 && <div className="remote-keys-empty">Create an API key above to obtain an instance key.</div>}
-          </div>
-        )}
-      </div>
+            </div>
+          )}
+        </div>
 
-      <p className="remote-footnote">
-        Instance keys stay hidden until explicitly revealed. Rotation preserves the key name and expiration.
-      </p>
+        <div className="settings-section-card settings-row-card">
+          <div className="settings-card-row">
+            <div className="remote-row-copy">
+              <strong>Manual connection (Basic Auth)</strong>
+              <span>Server URL: {activeOpenCodeUrl || 'Enter a valid http(s) URL above'}</span>
+              <span>Username: opencode</span>
+              <span>
+                Password: Remote API key from Manage Keys
+              </span>
+            </div>
+            <button
+              className="button"
+              type="button"
+              disabled={!activeOpenCodeUrl}
+              onClick={() => copyOpenCodeText('url', activeOpenCodeUrl)}
+            >
+              <Copy size={14} aria-hidden="true" />
+              Copy URL
+            </button>
+          </div>
+        </div>
+
+        <p className="remote-footnote">
+          Compatible with OpenCode V2 clients (official OpenCode app and V2 clients with QR pairing or Basic Auth). Unofficial V1-only clients without authentication will not prompt for credentials.
+        </p>
       </section>
       {error && <div className="settings-context-error" role="alert">{error}</div>}
     </section>

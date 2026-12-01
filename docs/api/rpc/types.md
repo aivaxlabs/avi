@@ -51,6 +51,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `firstPrompt` | string | First visible user prompt, or an empty string. |
 | `lastMessageRole` | string or `null` | Role of the latest visible message. |
 | `lastMessageStatus` | string or `null` | Status of the latest visible message. |
+| `lastSeenAt` | string or `null` | Last view acknowledgement. Used to place the **New messages** divider when entering a conversation. |
 | `needsAttention` | boolean | Whether the latest message indicates an error, interruption, streaming residue, or unanswered user input. Runs stopped by the user never need attention. After `sidebar:mark-seen` or viewing the conversation in the Desktop window, it reports `false` until the latest message changes again; the acknowledgement is persisted and survives restarts. |
 | `createdAt` | string | Creation time. |
 | `updatedAt` | string | Last update time. |
@@ -77,7 +78,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `stoppedByUser` | boolean | Whether an aborted message resulted from an explicit user Stop action. |
 | `status` | string | Lifecycle state, including `queued`, `steered`, `sent`, `waiting_mcp`, `streaming`, `completed`, `aborted`, or `error`. |
 | `content` | string | Textual content and serialized textual blocks. |
-| `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments include `isMcp` and the optional real `mcpServerName`; RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. |
+| `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments include `isMcp` and the optional real `mcpServerName`; successful `send_user_message` calls may include `sentAt`, the delivery timestamp. RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. |
 | `edits` | object[] | Persisted edit history. |
 | `attachments` | `Attachment[]` | Attached media/files/context markers. |
 | `continuations` | object[] | Provider continuation metadata. |
@@ -128,7 +129,7 @@ Variant fields:
 
 Avi can normalize or materialize attachments before persistence. Clients must use the returned attachment object as authoritative.
 
-Historical message attachments returned by `conversations:messages`, `conversations:context` (including its queue), and `conversation:event` message events omit `dataUrl`, `base64`, and `text`. Their metadata and IDs remain available; retrieve content using `attachments:read` with the owning message and attachment IDs. This keeps embedded media out of relay history frames. Composer draft attachments and attachment-read chunks retain their content.
+Historical message attachments returned by `conversations:messages`, `conversations:context` (including its queue), and `conversation:event` message events omit `dataUrl`, `base64`, and `text`. Their metadata and IDs remain available; retrieve content using `attachments:read` with the owning message and attachment IDs. This keeps embedded media out of RPC history frames. Composer draft attachments and attachment-read chunks retain their content.
 
 ## `Goal`
 
