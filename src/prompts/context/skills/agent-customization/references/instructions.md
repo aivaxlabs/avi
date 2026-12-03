@@ -31,9 +31,10 @@ These compatibility names do not gain VS Code or other editor semantics. In part
 ## How scope works
 
 - An instruction file at the root of a context source is injected in full by default.
-- For a workspace source, instruction files directly under `$PWD/.agents` follow the same embedding rule.
+- For a workspace source, instruction files directly under its `.agents` or `.agents/.user-private` follow the same embedding rule.
+- Directly linked directories in the workspace, including Windows junctions, also act as workspace instruction roots: files immediately within each directory, its `.agents`, or its `.agents/.user-private` follow the same embedding rule.
 - A root instruction file with `embeddable: false` in its front matter is cataloged with its path and description instead of having its body injected.
-- Other nested instruction files are cataloged with their paths and descriptions.
+- Ordinary child directories and deeper links do not become instruction roots. Their nested instruction files are cataloged with paths relative to the active workspace and descriptions. Skill and workflow availability and selection, and global and plugin scope, are unchanged.
 - The agent must read applicable nested instructions before modifying files in their scope.
 - Directory hierarchy communicates intended scope to the agent: a deeper instruction file should refine or override broader guidance for its descendants. The context loader catalogs nested files but does not itself evaluate directory applicability or merge their bodies.
 - Ordinary Markdown files are not instructions merely because they contain imperative text.

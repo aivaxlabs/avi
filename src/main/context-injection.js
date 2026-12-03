@@ -34,6 +34,8 @@ const CONTEXT_SCAN_CONCURRENCY = Math.max(1, availableParallelism());
 const CONTEXT_ITEM_CACHE_MS = 1_000;
 const CONTEXT_SCAN_CACHE_MS = 60_000;
 const CONTEXT_DIRECTORY_NAME = '.agents';
+const CODE_MAP_FILENAME = 'AGENTS.CodeMap.md';
+const CONTEXT_FRONTMATTER_PATTERN = /^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const PRIVATE_CONTEXT_DIRECTORY_NAME = '.user-private';
 const contextItemCache = new Map();
 const contextScanCache = new Map();
@@ -217,14 +219,14 @@ export const dynamicContextInjectors = new Map([
     const projectRoot = path.resolve(workspacePath || process.cwd());
     return [
       '## Memory',
-      'Persistent memory lives in MEMORY.md files that Avi injects automatically into your context at the start of every request, with the other instruction files. Do not read them before using or editing them: the injected content is their current state. Read one again only when an edit fails because the file changed.',
+      'Persistent memory lives in MEMORY.md files and follows the same embedding rules as other instruction files. Use the injected copy when available. If a memory file is listed on demand, read it only when you need to use or update it.',
       `- Global memory: \`${path.join(homedir(), CONTEXT_DIRECTORY_NAME, 'MEMORY.md')}\`. Knowledge that applies across projects: user preferences, working style, environment and tooling facts, and lessons not tied to one codebase.`,
       ...(isHomeDirectory(projectRoot)
         ? []
         : [`- Project memory: \`${path.join(projectRoot, 'MEMORY.md')}\`. Knowledge specific to this project: decisions and their reasons, architecture, conventions, commands, validation results, known issues, and pending work.`]),
       'Choose the file by scope; never record the same fact in both. Create the file when it does not exist.',
       'Write or update memory only when the work produces reusable knowledge. Do not record routine progress, conversation summaries, information already in the code, docs, or other instruction files, or secrets and credentials.',
-      'Both files are injected into every request, so keep them small. On each write, update the entries it affects instead of appending: merge duplicates, rewrite outdated facts, remove entries that are obsolete or no longer useful, and condense verbose text. Keep each file under about 100 lines, organized with level-3 headings (###) and short bullet points.',
+      'Keep memory files small. On each write, update the entries it affects instead of appending: merge duplicates, rewrite outdated facts, remove entries that are obsolete or no longer useful, and condense verbose text. Keep each file under about 100 lines, organized with level-3 headings (###) and short bullet points.',
     ].join('\n');
   }],
   ['secret-vault', ({ workMode } = {}) => (
@@ -528,8 +530,10 @@ export const dynamicContextInjectors = new Map([
 
     for (const root of roots) {
       const rootStartedAt = Date.now();
+      const workspaceInstructions = root.id === 'workspace';
       const scan = await scanContextFiles(root.path, {
         includeRootCatalog: root.includeRootCatalog,
+        workspaceInstructions,
       });
       const {
         instructionFiles,
@@ -541,22 +545,9 @@ export const dynamicContextInjectors = new Map([
       const applicableInstructionFiles = bot
         ? [...instructionFiles, ...botInstructionFiles]
         : instructionFiles;
-      const contextDirectory = path.basename(root.path).toLowerCase() === CONTEXT_DIRECTORY_NAME
-        ? root.path
-        : path.join(root.path, CONTEXT_DIRECTORY_NAME);
-      const rootInstructionDirectories = new Set([
-        root.path.toLowerCase(),
-        ...(root.id === 'workspace'
-          ? [path.join(root.path, CONTEXT_DIRECTORY_NAME).toLowerCase()]
-          : []),
-        path.join(contextDirectory, PRIVATE_CONTEXT_DIRECTORY_NAME).toLowerCase(),
-      ]);
-      const rootContextFiles = applicableInstructionFiles.filter((filePath) => (
-        rootInstructionDirectories.has(path.dirname(filePath).toLowerCase())
-      ));
-      const nestedContextFiles = applicableInstructionFiles.filter((filePath) => (
-        !rootInstructionDirectories.has(path.dirname(filePath).toLowerCase())
-      ));
+      const isRootInstruction = (filePath) => scan.rootInstructionDirectories.has(normalizePathKey(path.dirname(filePath)));
+      const rootContextFiles = applicableInstructionFiles.filter(isRootInstruction);
+      const nestedContextFiles = applicableInstructionFiles.filter((filePath) => !isRootInstruction(filePath));
       const rootFiles = (await Promise.all(rootContextFiles.map(async (filePath) => {
         try {
           return {
@@ -614,6 +605,28 @@ export const dynamicContextInjectors = new Map([
         ));
 
       const instructionSections = [];
+      if (workspaceInstructions) {
+        const codeMapPaths = new Set([root.path, ...scan.linkedInstructionRoots]
+          .map((directory) => path.relative(root.path, path.join(directory, CODE_MAP_FILENAME)).replaceAll('\\', '/').toLowerCase()));
+        const today = new Date(startedAt).toISOString().slice(0, 10);
+        const outdatedCodeMaps = [];
+        for (const { name, content } of rootFiles) {
+          if (!codeMapPaths.has(name.toLowerCase())) continue;
+          const frontmatter = content.match(CONTEXT_FRONTMATTER_PATTERN)?.[1];
+          const validUntil = frontmatter?.match(/^valid-until:[ \t]*(["']?)(\d{4}-\d{2}-\d{2})\1[ \t]*\r?$/m)?.[2];
+          if (!validUntil || validUntil >= today) continue;
+          const expiration = new Date(`${validUntil}T00:00:00.000Z`);
+          if (Number.isFinite(expiration.getTime()) && expiration.toISOString().startsWith(`${validUntil}T`)) {
+            outdatedCodeMaps.push(`Workspace Code Map ${escapeXml(name)} is outdated (valid through ${validUntil} UTC).`);
+          }
+        }
+        if (outdatedCodeMaps.length) {
+          instructionSections.push(
+            ...outdatedCodeMaps,
+            'When replying directly to the user, briefly suggest refreshing it with /init or manually in the corresponding project. Mention each outdated map only once per conversation for its validity date, and skip the warning if the map was refreshed during the task. Continue the requested work; verify current code and instructions rather than relying on outdated maps.',
+          );
+        }
+      }
       for (const file of rootFiles.filter((item) => item.metadata.embeddable)) {
         instructionSections.push(
           `--- BEGIN ${file.name} ---`,
@@ -871,6 +884,9 @@ export async function listContextItems(
 
   try {
     const root = path.resolve(rootPath);
+    const workspaceInstructions = !includeRootCatalog && (scope === 'workspace' || (
+      scope === 'folder' && normalizePathKey(root) !== normalizePathKey(path.join(homedir(), CONTEXT_DIRECTORY_NAME))
+    ));
     const scan = !includeRootCatalog && isHomeDirectory(root)
       ? {
         instructionFiles: [],
@@ -878,10 +894,11 @@ export async function listContextItems(
         skillFiles: [],
         workflowFiles: [],
         agentFiles: [],
+        rootInstructionDirectories: new Set(),
         directoryCount: 0,
         timedOut: false,
       }
-      : await scanContextFiles(root, { includeRootCatalog });
+      : await scanContextFiles(root, { includeRootCatalog, workspaceInstructions });
     const {
       instructionFiles,
       botInstructionFiles,
@@ -890,10 +907,6 @@ export async function listContextItems(
       agentFiles,
     } = scan;
     const skillsByDirectory = new Map(skillFiles.map((file) => [normalizePathKey(path.dirname(file)), file]));
-    const privateDirectory = path.join(
-      path.basename(root).toLowerCase() === CONTEXT_DIRECTORY_NAME ? root : path.join(root, CONTEXT_DIRECTORY_NAME),
-      PRIVATE_CONTEXT_DIRECTORY_NAME,
-    );
     const groups = await mapContextConcurrent([
       {
         id: 'instruction',
@@ -933,9 +946,7 @@ export async function listContextItems(
             ancestor = path.dirname(ancestor);
           }
         }
-        const rootInstruction = normalizePathKey(directory) === normalizePathKey(root)
-          || (!includeRootCatalog && normalizePathKey(directory) === normalizePathKey(path.join(root, '.agents')))
-          || normalizePathKey(directory) === normalizePathKey(privateDirectory);
+        const rootInstruction = scan.rootInstructionDirectories.has(normalizePathKey(directory));
         return {
           ...item,
           relativePath: path.relative(root, filePath).replaceAll('\\', '/'),
@@ -1135,17 +1146,39 @@ function escapeXml(value) {
     .replaceAll('>', '&gt;');
 }
 
+function instructionRootDirectories(root, workspaceInstructions, linkedInstructionRoots) {
+  const directories = new Set();
+  for (const directory of [root, ...linkedInstructionRoots]) {
+    const agentsDirectory = path.join(directory, CONTEXT_DIRECTORY_NAME);
+    const contextDirectory = path.basename(directory).toLowerCase() === CONTEXT_DIRECTORY_NAME
+      ? directory
+      : agentsDirectory;
+
+    directories.add(normalizePathKey(directory));
+    if (workspaceInstructions) {
+      directories.add(normalizePathKey(agentsDirectory));
+    }
+    directories.add(normalizePathKey(path.join(contextDirectory, PRIVATE_CONTEXT_DIRECTORY_NAME)));
+  }
+
+  return directories;
+}
+
 async function scanContextFiles(
   rootPath,
-  { includeRootCatalog = false, skipCache = false } = {},
+  { includeRootCatalog = false, workspaceInstructions = false, skipCache = false } = {},
 ) {
   const root = path.resolve(rootPath);
   if (!skipCache) {
-    const cacheKey = `${normalizePathKey(root)}|${includeRootCatalog}`;
+    const cacheKey = `${normalizePathKey(root)}|${includeRootCatalog}|${workspaceInstructions}`;
     const cached = contextScanCache.get(cacheKey);
     if (cached) return cached;
 
-    const request = scanContextFiles(root, { includeRootCatalog, skipCache: true });
+    const request = scanContextFiles(root, {
+      includeRootCatalog,
+      workspaceInstructions,
+      skipCache: true,
+    });
     contextScanCache.set(cacheKey, request);
     const expire = () => {
       setTimeout(() => {
@@ -1162,8 +1195,9 @@ async function scanContextFiles(
   const agentFiles = [];
   const linkedWorktrees = [];
   const linkedDirectories = [];
+  const linkedRootEntries = [];
   const seenDirectories = new Set();
-  const pendingDirectories = [{ path: root, contextRoot: includeRootCatalog ? root : null, depth: 0 }];
+  const pendingDirectories = [];
   const deadline = Date.now() + CONTEXT_SCAN_TIMEOUT_MS;
   let timedOut = false;
   let directoryCount = 0;
@@ -1216,7 +1250,8 @@ async function scanContextFiles(
         const entryPath = path.join(directoryPath, entry.name);
         let isDirectory = entry.isDirectory();
         let isFile = entry.isFile();
-        if (entry.isSymbolicLink()) {
+        const isLink = entry.isSymbolicLink();
+        if (isLink) {
           try {
             const target = await stat(entryPath);
             isDirectory = target.isDirectory();
@@ -1229,6 +1264,7 @@ async function scanContextFiles(
         if (isDirectory) {
           childDirectories.push({
             path: entryPath,
+            linkedInstructionRoot: workspaceInstructions && directoryPath === root && isLink,
             contextRoot: effectiveContextRoot
               ?? (normalizedName === CONTEXT_DIRECTORY_NAME ? entryPath : null),
             depthIncrement: normalizedName === PRIVATE_CONTEXT_DIRECTORY_NAME
@@ -1261,11 +1297,15 @@ async function scanContextFiles(
     }
 
     if (depth >= MAX_CONTEXT_RECURSION_DEPTH) return;
-    for (const { depthIncrement, ...child } of childDirectories) {
-      pendingDirectories.push({ ...child, depth: depth + depthIncrement });
+    for (const { depthIncrement, linkedInstructionRoot, ...child } of childDirectories) {
+      const queue = linkedInstructionRoot ? linkedRootEntries : pendingDirectories;
+      queue.push({ ...child, depth: depth + depthIncrement });
     }
   };
 
+  await visit({ path: root, contextRoot: includeRootCatalog ? root : null, depth: 0 });
+  // Visit direct links first so real-path deduplication retains their root aliases.
+  await mapContextConcurrent(linkedRootEntries, visit);
   while (pendingDirectories.length > 0) {
     if (Date.now() >= deadline) {
       timedOut = true;
@@ -1286,15 +1326,31 @@ async function scanContextFiles(
       ? null
       : `${normalizePathKey(worktree.path)}${path.sep}`
   )))).filter(Boolean);
-  const sortPaths = (paths) => uniqueFiles(paths)
-    .filter((file) => !skippedWorktrees.some((worktree) => normalizePathKey(file).startsWith(worktree)))
+  const linkedInstructionRoots = linkedRootEntries.map((entry) => entry.path);
+  const rootInstructionDirectories = instructionRootDirectories(
+    root,
+    workspaceInstructions,
+    linkedInstructionRoots,
+  );
+
+  const sortPaths = (paths, preserveRootInstructions = false) => uniqueFiles(paths)
+    .filter((file) => {
+      if (preserveRootInstructions && rootInstructionDirectories.has(normalizePathKey(path.dirname(file)))) {
+        return true;
+      }
+
+      const fileKey = normalizePathKey(file);
+      return !skippedWorktrees.some((worktree) => fileKey.startsWith(worktree));
+    })
     .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
   return {
-    instructionFiles: sortPaths(instructionFiles),
-    botInstructionFiles: sortPaths(botInstructionFiles),
+    instructionFiles: sortPaths(instructionFiles, workspaceInstructions),
+    botInstructionFiles: sortPaths(botInstructionFiles, workspaceInstructions),
     skillFiles: sortPaths(skillFiles),
     workflowFiles: sortPaths(workflowFiles),
     agentFiles: sortPaths(agentFiles),
+    linkedInstructionRoots,
+    rootInstructionDirectories,
     directoryCount,
     timedOut,
   };
@@ -1449,7 +1505,7 @@ async function readContextItem(filePath, { skipCache = false } = {}) {
     };
   }
 
-  const frontmatter = content.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const frontmatter = content.match(CONTEXT_FRONTMATTER_PATTERN);
   const frontmatterLines = frontmatter?.[1].split(/\r?\n/) ?? [];
   const scalar = (pattern) => frontmatterLines
     .find((line) => new RegExp(`^(?:${pattern})\\s*:`, 'i').test(line))

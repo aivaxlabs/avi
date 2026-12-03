@@ -5,7 +5,7 @@ embeddable: false
 # Main-process guide
 
 ## Scope and architecture
-- `main.js` only enforces the single-instance lifecycle, rotates tracing, and imports `runtime.js` after Electron is ready. Keep feature initialization in `runtime.js` or the responsible module.
+- `src/main/main.js` loads `src/main/bootstrap.js`, which handles the single-instance lifecycle, rotates tracing, and imports `src/main/runtime.js` after Electron is ready. Keep feature initialization in `runtime.js` or the responsible module.
 - `runtime.js` is the composition root for windows, database-backed services, `ChatRunner`, `QuickChatRunner`, providers, MCP, plugins, tray/shutdown, and logical IPC handlers.
 - `chat-runner.js` owns conversation execution and tool orchestration. `model-provider.js` owns provider selection, globally qualified `<providerId>:<modelId>` identities, connection retries, abort propagation, and stream aggregation.
 - `database.js` owns persisted application state and Electron secure storage. Tests importing it may need Electron rather than plain Bun.

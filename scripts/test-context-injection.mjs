@@ -397,6 +397,123 @@ try {
   assert.ok(homeInjected.includes('# Global test instructions'));
   assert.ok(!homeInjected.includes('# Ignored home root instructions'));
   assert.ok(!homeInjected.includes('<workspace_instructions>'));
+
+  const codeMapRoot = path.join(root, 'code-map-project');
+  const codeMapFilename = 'AGENTS.CodeMap.md';
+  const codeMapFile = path.join(codeMapRoot, codeMapFilename);
+  const today = new Date().toISOString().slice(0, 10);
+  const codeMapContent = (validUntil) => [
+    '---',
+    'description: Code Map fixture',
+    'embeddable: false',
+    'issued-at: 2020-01-01',
+    `valid-until: ${validUntil}`,
+    '---',
+    '# On-demand Code Map body',
+  ].join('\r\n');
+  const codeMapWarning = /Workspace Code Map AGENTS\.CodeMap\.md is outdated/;
+  const codeMapContext = () => resolveDynamicContext({
+    workspacePath: codeMapRoot,
+    installationContextPath: installationContextDirectory,
+  });
+  await mkdir(path.join(codeMapRoot, 'nested'), { recursive: true });
+  await writeFile(path.join(codeMapRoot, 'AGENTS.md'), '# Code Map project instructions');
+  await writeFile(path.join(codeMapRoot, 'nested', codeMapFilename), codeMapContent('2020-01-31'));
+  await writeFile(path.join(installationContextDirectory, codeMapFilename), codeMapContent('2020-01-31'));
+  clearContextCaches();
+  assert.doesNotMatch(await codeMapContext(), codeMapWarning);
+  await writeFile(codeMapFile, codeMapContent('2020-01-31'));
+  clearContextCaches();
+  const expiredCodeMapContext = await codeMapContext();
+  assert.match(expiredCodeMapContext, /Workspace Code Map AGENTS\.CodeMap\.md is outdated \(valid through 2020-01-31 UTC\)/);
+  assert.match(expiredCodeMapContext, /refreshing it with \/init or manually/);
+  assert.match(expiredCodeMapContext, /AGENTS\.CodeMap\.md — Code Map fixture/);
+  assert.match(expiredCodeMapContext, /# Code Map project instructions/);
+  assert.doesNotMatch(expiredCodeMapContext, /# On-demand Code Map body/);
+  for (const validUntil of [`"${today}"`, '2099-01-01', '2020-02-31', '']) {
+    await writeFile(codeMapFile, codeMapContent(validUntil));
+    assert.doesNotMatch(await codeMapContext(), codeMapWarning);
+  }
+  await rm(path.join(installationContextDirectory, codeMapFilename));
+  await rm(codeMapRoot, { recursive: true });
+  clearContextCaches();
+  console.log('Workspace Code Map expiry passed.');
+
+  const linkedWorkspace = await mkdtemp(path.join(tmpdir(), 'context-linked-roots-'));
+  try {
+    const projects = path.join(linkedWorkspace, 'projects');
+    const checkout = path.join(projects, 'checkout');
+    const nestedTarget = path.join(linkedWorkspace, 'nested-target');
+    const hostedCheckout = path.join(linkedWorkspace, 'hosted-checkout');
+    const worktreeGitDir = path.join(projects, '.git', 'worktrees', 'hosted-checkout');
+    await Promise.all([
+      mkdir(path.join(checkout, '.agents', '.user-private'), { recursive: true }),
+      mkdir(path.join(checkout, 'src'), { recursive: true }),
+      mkdir(nestedTarget, { recursive: true }),
+      mkdir(hostedCheckout, { recursive: true }),
+      mkdir(worktreeGitDir, { recursive: true }),
+    ]);
+    await Promise.all([
+      writeFile(path.join(checkout, 'AGENTS.CodeMap.md'), '---\nvalid-until: 2020-01-31\nembeddable: true\n---\n# Linked workspace Code Map body'),
+      writeFile(path.join(checkout, '.agents', 'AGENTS.Project.md'), '# Linked workspace project body'),
+      writeFile(path.join(checkout, '.agents', '.user-private', 'AGENTS.Private.md'), '# Linked workspace private body'),
+      writeFile(path.join(checkout, 'AGENTS.Optional.md'), '---\ndescription: Optional linked instructions\nembeddable: false\n---\n# Hidden linked optional body'),
+      writeFile(path.join(checkout, 'MEMORY.md'), '---\ndescription: Optional linked memory\nembeddable: false\n---\n# Hidden linked memory body'),
+      writeFile(path.join(linkedWorkspace, 'MEMORY.md'), '---\ndescription: Optional workspace memory\nembeddable: false\n---\n# Hidden workspace memory body'),
+      writeFile(path.join(checkout, 'src', 'AGENTS.md'), '---\ndescription: Linked subtree instructions\n---\n# Hidden linked subtree body'),
+      writeFile(path.join(projects, 'AGENTS.CodeMap.md'), '---\nvalid-until: 2020-01-31\ndescription: Ordinary directory instructions\n---\n# Hidden ordinary directory body'),
+      writeFile(path.join(nestedTarget, 'AGENTS.md'), '---\ndescription: Nested link target\n---\n# Hidden deeper link body'),
+      writeFile(path.join(hostedCheckout, 'AGENTS.md'), '# Checkout reachable as sibling and link'),
+      writeFile(path.join(hostedCheckout, '.git'), `gitdir: ${worktreeGitDir}\n`),
+      writeFile(path.join(worktreeGitDir, 'commondir'), '../..\n'),
+      symlink(checkout, path.join(linkedWorkspace, 'linked-checkout'), 'junction'),
+      symlink(hostedCheckout, path.join(linkedWorkspace, 'linked-sibling'), 'junction'),
+      symlink(nestedTarget, path.join(projects, 'nested-link'), 'junction'),
+      symlink(linkedWorkspace, path.join(checkout, 'cycle'), 'junction'),
+    ]);
+
+    const linkedPrompt = await resolveDynamicContext({
+      workspacePath: linkedWorkspace,
+      installationContextPath: path.join(installationRoot, 'missing-context'),
+    });
+    const items = (await listContextItems(linkedWorkspace)).groups.find(({ id }) => id === 'instruction').items;
+    const activationByPath = new Map(items.map((item) => [item.relativePath, item.activationMode]));
+    for (const relativePath of [
+      'linked-checkout/AGENTS.CodeMap.md',
+      'linked-checkout/.agents/AGENTS.Project.md',
+      'linked-checkout/.agents/.user-private/AGENTS.Private.md',
+      'linked-sibling/AGENTS.md',
+    ]) {
+      assert.equal(activationByPath.get(relativePath), 'always-visible', relativePath);
+      assert.ok(linkedPrompt.includes(`--- BEGIN ${relativePath} ---`), relativePath);
+    }
+    for (const relativePath of [
+      'linked-checkout/AGENTS.Optional.md',
+      'linked-checkout/MEMORY.md',
+      'MEMORY.md',
+      'linked-checkout/src/AGENTS.md',
+      'projects/AGENTS.CodeMap.md',
+    ]) {
+      assert.equal(activationByPath.get(relativePath), 'on-demand', relativePath);
+      assert.ok(linkedPrompt.includes(`${relativePath} — `), relativePath);
+    }
+    const deeperLinkItem = items.find((item) => item.description === 'Nested link target');
+    assert.equal(deeperLinkItem?.activationMode, 'on-demand');
+    assert.ok(!activationByPath.has('hosted-checkout/AGENTS.md'));
+    assert.doesNotMatch(linkedPrompt, /# Hidden (?:linked|workspace|ordinary|deeper)/);
+    assert.match(linkedPrompt, /Workspace Code Map linked-checkout\/AGENTS\.CodeMap\.md is outdated/);
+    assert.doesNotMatch(linkedPrompt, /Workspace Code Map projects\/AGENTS\.CodeMap\.md is outdated/);
+
+    const globalItems = (await listContextItems(linkedWorkspace, { scope: 'global' }))
+      .groups.find(({ id }) => id === 'instruction').items;
+    assert.equal(globalItems.find((item) => item.title === 'AGENTS.CodeMap.md'
+      && item.relativePath !== 'projects/AGENTS.CodeMap.md')?.activationMode, 'on-demand');
+  } finally {
+    await rm(linkedWorkspace, { recursive: true, force: true });
+    clearContextCaches();
+  }
+  console.log('Linked workspace instruction roots passed.');
+
   const injected = await resolveDynamicContext({
     workspacePath: root,
     installationContextPath: installationContextDirectory,
@@ -652,15 +769,15 @@ try {
   assert.ok(quickQuestionContext.includes('This session is read-only'));
   assert.ok(!quickQuestionContext.includes('Quick Chat is not read-only'));
   assert.ok(!quickQuestionContext.includes('memory_write'));
-  assert.ok(!quickQuestionContext.includes('MEMORY.md files that Avi injects'));
+  assert.ok(!quickQuestionContext.includes('Persistent memory lives in MEMORY.md files'));
 
   const memoryInjector = dynamicContextInjectors.get('memory');
   const memoryProject = path.join(tmpdir(), 'memory-project');
   const fileMemory = memoryInjector({ workspacePath: memoryProject });
   assert.ok(fileMemory.includes(path.join(homedir(), '.agents', 'MEMORY.md')));
   assert.ok(fileMemory.includes(path.join(memoryProject, 'MEMORY.md')));
-  assert.ok(fileMemory.includes('Do not read them'));
-  assert.ok(fileMemory.includes('keep them small'));
+  assert.ok(fileMemory.includes('Use the injected copy when available.'));
+  assert.ok(fileMemory.includes('If a memory file is listed on demand, read it only when you need to use or update it.'));
   assert.ok(!fileMemory.includes('memory_write'));
   assert.ok(!memoryInjector({ workspacePath: homedir() }).includes('Project memory'));
   assert.equal(memoryInjector({ workspacePath: memoryProject, workMode: 'plan' }), '');

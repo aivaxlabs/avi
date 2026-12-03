@@ -19,7 +19,7 @@ Run commands from the repository root.
 
 - Install dependencies: `bun install`
 - Develop with Vite, Cascadium watch, and Electron: `bun run dev`
-- Develop with renderer DevTools: `bun run dev:devtools`
+- The `bun run dev` command opens renderer DevTools.
 - Build the renderer: `bun run build`
 - Parse-check `scripts/` and `src/main/`: `bun run syntax`
 - Package installers: `bun run package -- --publish never`
@@ -54,7 +54,7 @@ Do not run provider/network/AI-consuming tests unless the changed behavior requi
 6. Review the final diff and report unrelated failures separately.
 
 ## Instruction map
-- `.agents/AGENTS.Project.md`: project-wide architecture, commands, conventions, changelog rules, and validation.
+- [AGENTS.CodeMap.md](AGENTS.CodeMap.md): source entry points, validation, and packaging.
 - `.agents/AGENTS.MainProcess.md`: applies to `src/main/`, `src/providers/`, `src/preload/`, and related runtime scripts and tests.
 - `.agents/AGENTS.Renderer.md`: applies to `src/renderer/`, `src/styles/`, and renderer-facing assets and tests.
 - `DESIGN.md`: visual source of truth — tokens, control primitives (buttons, dropdowns, toggles, inputs, long text), and do's and don'ts. Read before any UI change.

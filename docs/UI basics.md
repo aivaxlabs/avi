@@ -10,7 +10,7 @@ Choose **Create workspace** below **Select a folder** in the composer picker. En
 
 Workspaces behave like ordinary folders, with their own context, skills, workflows, and MCP configuration. The sidebar changes only the folder icon and adds **Edit workspace** to its menu. Both remain available as conversations update during a run. Removing a linked folder removes only the link, never its target or workspace context files. Broken links remain visible and removable. The workspace name is fixed after creation. Like ordinary folders, workspaces appear in recent folders/sidebar after they have a conversation; unused workspaces can be reopened with **Select a folder**.
 
-Context and file search follow symlinks everywhere, retaining existing exclusions, depth limits, and cycle protection. MCP keeps its normal scope: global configuration plus the selected folder's `.agents/mcpconfig.json`, including symlinked configuration paths. Linked child folders do not automatically contribute MCP servers.
+Context and file search follow symlinks everywhere, retaining existing exclusions, depth limits, and cycle protection. Directly linked directories, including Windows junctions, also act as workspace instruction roots; ordinary child directories and deeper links do not. See [Context management](Context%20management.md#instructions) for embedding rules. MCP keeps its normal scope: global configuration plus the selected folder's `.agents/mcpconfig.json`, including symlinked configuration paths. Linked child folders do not automatically contribute MCP servers.
 
 ## Sidebar
 
@@ -103,6 +103,8 @@ Use **Open in terminal** on a sidebar folder to start the configured interactive
 ## Work and orchestration modes
 
 ### Normal
+
+You can ask for a progress update without pausing the task. Avi should answer briefly and continue the authorized work. If you point out that the result differs from what you agreed, Avi should correct it and check the result. Asking only for an explanation, review, diagnosis, or proposal does not authorize changes.
 
 Normal mode executes the request under the active instructions and permission mode.
 

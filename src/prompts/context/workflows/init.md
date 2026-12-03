@@ -1,12 +1,12 @@
 ---
 name: init
-description: Use to initialize or improve a project's agent onboarding context by creating a grounded root AGENTS.md and focused nested AGENTS.md files for each materially distinct project area.
+description: Initialize project onboarding with a root AGENTS.md, focused nested instructions, and a dated Code Map for projects with source code.
 ---
 # Initialize project context
 
 Create or improve the current project's instruction hierarchy so a new agent can understand the repository, find the right code, follow local conventions, and validate work without rediscovering the project on every task.
 
-This workflow is mutating. It may create or update `AGENTS.md` files inside the current workspace. It does not authorize installing dependencies, changing application code, staging, committing, publishing, deploying, or writing outside the workspace.
+This workflow is mutating. It may create or update `AGENTS.md` files and a root `AGENTS.CodeMap.md` inside the current workspace. It does not authorize installing dependencies, changing application code, staging, committing, publishing, deploying, or writing outside the workspace.
 
 ## Required skill
 
@@ -22,7 +22,7 @@ Produce:
 
 1. A concise project-wide root `AGENTS.md`: create it when missing, update it when materially incomplete or inaccurate, and preserve it unchanged when it already provides sufficient onboarding context.
 2. A nested `<area>/AGENTS.md` for every materially distinct project area that needs local architecture, commands, conventions, or boundaries.
-3. No redundant file for a directory whose guidance is already expressed accurately by its nearest parent.
+3. A root `AGENTS.CodeMap.md` for workspaces with project-owned source code: a navigation reference, not a second rulebook. Skip it in workspaces without project-owned code, and do not delete an existing map automatically.
 
 A project area is a stable subsystem, application, package, service, platform target, infrastructure boundary, or documentation/test area with meaningful local context. A top-level folder alone is not sufficient reason to create a file.
 
@@ -132,6 +132,7 @@ Keep it concise and useful as the first onboarding document. Include only suppor
 
 ## Instruction map
 - Links to nested `AGENTS.md` files and when each applies.
+- A link to `AGENTS.CodeMap.md`, when generated, for locating code.
 ```
 
 Adapt the headings to the project. Omit empty sections. Do not turn the root file into a full repository manual or repeat the README.
@@ -161,7 +162,32 @@ Then include only locally relevant sections, for example:
 
 Nested guidance refines the parent. Do not restate project-wide commands or rules unless the local area changes how they must be applied.
 
-### 6. Review the hierarchy as an onboarding path
+### 6. Generate or refresh the Code Map
+
+Use the project discovery from step 2. Create or refresh `<workspace>/AGENTS.CodeMap.md` only when you find project-owned source code, including maintained scripts or infrastructure code. Refresh an expired map by rechecking its facts and links, not by changing dates alone. A current, accurate map can stay unchanged unless the user requests a refresh. Preserve accurate manual additions.
+
+Use this frontmatter, replacing the example dates with the actual UTC date of generation or review and the expiration date (30 calendar days later unless the user specifies a different validity period):
+
+```yaml
+---
+description: Code Map — locate project code, architecture, build, tests, deployment, and relevant agent context.
+embeddable: true
+issued-at: 2026-01-01
+valid-until: 2026-01-31
+---
+```
+
+Use `YYYY-MM-DD`. `valid-until` is inclusive. These dates are Code Map metadata, not general instruction settings.
+
+Under `# Code Map`, document the following with repository-relative paths and links to authoritative sources:
+
+- **Code layout:** APIs/routes, controllers/handlers, services/domain logic, and repositories/persistence, or their actual equivalents. Point to representative entry points; do not invent layers that are absent.
+- **Architecture and technologies:** languages, runtimes, frameworks, subsystem boundaries, and the main request or data flow.
+- **Build, tests, and deploy:** verified commands or CI jobs, their working directories, and links to the pipeline or deployment documentation. If no deployment process is defined in the repository, say so rather than guessing. Do not execute deployment.
+- **Reusable code:** where helpers, extensions, or utilities live and what belongs there, if present.
+- **Agent context:** key rules and relevant instruction files, skills, workflows, and specialized agents to consult before editing. Point to the authoritative rule rather than copying it, and explain when to consult or invoke each item.
+
+### 7. Review the hierarchy as an onboarding path
 
 Read the result in the order a new agent receives it: root first, then each relevant nested file. Confirm that an agent can answer, without guessing:
 
@@ -174,12 +200,12 @@ Read the result in the order a new agent receives it: root first, then each rele
 
 Remove generic advice, repeated prose, unsupported claims, and instructions already enforced transparently by tooling unless the command or constraint is non-obvious.
 
-### 7. Validate
+### 8. Validate
 
 Perform proportionate structural validation:
 
-1. Confirm every created file is inside the intended workspace and named exactly `AGENTS.md`.
-2. Confirm every nested file has a concrete `description` using only supported frontmatter.
+1. Confirm every created file is inside the intended workspace and is named `AGENTS.md` or is the single root `AGENTS.CodeMap.md`.
+2. Confirm every nested instruction has a concrete `description`. If a Code Map was generated or refreshed, check `embeddable: true`, both dates, and the expected validity period.
 3. Verify referenced paths and documentation links exist.
 4. Verify documented scripts against manifests, CI, or tool configuration; distinguish commands actually run from commands verified only by inspection.
 5. Check that instruction scopes do not overlap unnecessarily or contradict parent guidance.
@@ -195,6 +221,7 @@ The workflow is complete when:
 
 - the root `AGENTS.md` accurately orients an agent to the whole project;
 - each identified material area has focused local guidance, or the repository is simple enough that the root file is demonstrably sufficient;
+- projects with code have a reviewed, dated Code Map; workspaces without code do not get an empty map;
 - every statement is grounded in inspectable project evidence;
 - existing user guidance and unrelated changes are preserved;
 - the final hierarchy is concise, non-duplicative, and structurally discoverable.
@@ -204,7 +231,7 @@ The workflow is complete when:
 Report:
 
 - root project path;
-- files created and files updated;
+- files created and files updated, plus the Code Map validity date or why no map was generated;
 - project areas identified and why each received or did not need nested instructions;
 - important repository evidence used;
 - validation actually performed and its result;

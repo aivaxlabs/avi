@@ -21,6 +21,10 @@ Use Avi's bundled `/init` workflow instead of creating the instruction hierarchy
 
 `/init` inspects the repository, existing instructions, manifests, source layout, commands, tests, and maintained documentation. It then creates or improves a concise root `AGENTS.md` and adds nested `AGENTS.md` files only for materially distinct project areas. If the existing hierarchy is already sufficient, it should leave it unchanged rather than rewrite it cosmetically.
 
+For projects with source code, `/init` also creates or refreshes `AGENTS.CodeMap.md` at the workspace root. It maps APIs, controllers, services, repositories, and shared helpers (or their equivalents); explains the architecture and technologies; points to build, test, and deploy procedures; and lists the rules, skills, workflows, and specialized agents to check before editing. Workspaces without project-owned code do not get an empty map.
+
+The map records its issue date (`issued-at`) and its last valid day (`valid-until`) as UTC dates in `YYYY-MM-DD` format, normally 30 days apart. After that date, the agent is prompted to suggest refreshing it with `/init` or manually. To refresh it manually, verify the paths and commands against the current project before updating both dates.
+
 The workflow may create or update instruction files inside the selected workspace. It does not authorize application-code changes, dependency installation, staging, commits, publishing, deployment, or writes outside the workspace.
 
 A typical result is:
@@ -28,13 +32,14 @@ A typical result is:
 ```text
 project/
 ├── AGENTS.md
+├── AGENTS.CodeMap.md
 └── src/
     └── AGENTS.md
 ```
 
 ## Add specialized context only when needed
 
-`/init` focuses on the project's `AGENTS.md` instruction hierarchy. Add other primitives separately when the project genuinely needs them:
+`/init` creates the project's instruction hierarchy and Code Map. Add other primitives separately when the project genuinely needs them:
 
 - `.agents/workflows/*.md` for repeatable procedures selected with `/`;
 - `.agents/skills/<name>/SKILL.md` for specialized knowledge selected with `$`;
