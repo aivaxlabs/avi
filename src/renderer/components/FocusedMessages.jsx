@@ -1,15 +1,38 @@
 import { Check, CircleHelp, Ellipsis, FileText, HeartPlus, Minus, Reply, RotateCcw } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { reactionEmojis } from '../../shared/bot-chat.js';
 import { AttachmentImage, AttachmentPdf, AttachmentVideo } from './AttachmentVideo.jsx';
 import { AttachmentLightbox, MarkdownSegment, Message, MessageAnchorContext, attachmentOpenProps } from './Message.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
+import { SecretMessageScope } from './ChatSecret.jsx';
 
 const QUICK_REACTIONS = 6;
+const calendar = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+
+function timelineDividers(items, lastSeenAt, clock) {
+  const today = new Date().toDateString();
+  const seenThrough = lastSeenAt ? Date.parse(lastSeenAt) : -Infinity;
+  let previousDay;
+  let markedUnread = false;
+
+  return items.map(({ sentAt }) => {
+    const date = new Date(sentAt ?? NaN);
+    if (!Number.isFinite(date.getTime())) return null;
+    const day = date.toDateString();
+    const unread = !markedUnread && date.getTime() > seenThrough;
+    if (day === previousDay && !unread) return null;
+
+    previousDay = day;
+    if (unread) markedUnread = true;
+    const dayLabel = day === today ? 'Today' : calendar.format(date);
+    return `${dayLabel} ${clock.format(date)}${unread ? ' · New messages' : ''}`;
+  });
+}
 
 export function FocusedMessages({
   items,
-  firstUnreadItemId = null,
+  lastSeenAt,
+  hourCycle,
   working,
   onOpenFileReference,
   onFileReferenceAction,
@@ -21,6 +44,10 @@ export function FocusedMessages({
   const [picker, setPicker] = useState(null);
   const [resuming, setResuming] = useState(false);
   const pickerRef = useRef(null);
+  const clock = useMemo(() => new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric', minute: '2-digit', hourCycle,
+  }), [hourCycle]);
+  const dividers = timelineDividers(items, lastSeenAt, clock);
 
   useEffect(() => {
     if (!picker) return undefined;
@@ -38,12 +65,14 @@ export function FocusedMessages({
     if (text) {
       return (
         <div key={key} className="focused-bot-bubble">
-          <MarkdownSegment
-            text={text}
-            finalized
-            onOpenFileReference={onOpenFileReference}
-            onFileReferenceAction={onFileReferenceAction}
-          />
+          <SecretMessageScope>
+            <MarkdownSegment
+              text={text}
+              finalized
+              onOpenFileReference={onOpenFileReference}
+              onFileReferenceAction={onFileReferenceAction}
+            />
+          </SecretMessageScope>
         </div>
       );
     }
@@ -85,9 +114,9 @@ export function FocusedMessages({
     <>
       {items.map((item, index) => (
         <div key={item.id} className="focused-chat-item">
-          {item.id === firstUnreadItemId && (
-            <div className="new-messages-divider" data-message-id={`unread:${item.id}`} role="separator">
-              <span>New messages</span>
+          {dividers[index] && (
+            <div className="new-messages-divider" role="separator" aria-label={dividers[index]}>
+              <span>{dividers[index]}</span>
             </div>
           )}
           {item.message ? <Message message={item.message} reaction={item.reaction} /> : item.error ? (
@@ -136,8 +165,8 @@ export function FocusedMessages({
           <article
             className={[
               'message-row focused-bot-row',
-              items[index - 1]?.bubbles && item.id !== firstUnreadItemId && 'consecutive',
-              items[index + 1]?.bubbles && items[index + 1].id !== firstUnreadItemId && 'followed-by-message',
+              items[index - 1]?.bubbles && !dividers[index] && 'consecutive',
+              items[index + 1]?.bubbles && !dividers[index + 1] && 'followed-by-message',
             ].filter(Boolean).join(' ')}
             data-message-id={item.id}
           >
@@ -161,7 +190,7 @@ export function FocusedMessages({
                   <div className={`focused-bot-actions${picker?.id === bubble.id ? ' open' : ''}`}>
                     {bubble.sentAt && (
                       <time className="focused-bot-sent-time" dateTime={bubble.sentAt}>
-                        {new Date(bubble.sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        {Number.isFinite(Date.parse(bubble.sentAt)) ? clock.format(new Date(bubble.sentAt)) : null}
                       </time>
                     )}
                     {onReact && (

@@ -2876,6 +2876,7 @@ export default function App() {
               } : null}
               onShowBotInPanel={selectedBot ? chatOnShowBotInPanel : undefined}
               botChatView={selectedBot ? botChatView : null}
+              hourCycle={appState.hourCycle}
               onBotChatViewChange={selectedBot ? chatOnBotChatViewChange : undefined}
               lastSeenAt={currentConversation?.lastSeenAt ?? null}
               emptyBackgroundEnabled={getTheme(appearance.themeId).emptyChatBackground !== false}

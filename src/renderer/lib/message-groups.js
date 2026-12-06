@@ -68,14 +68,15 @@ export function buildFocusedChatItems(messages) {
       return [];
     }
     if (isHumanUserMessage(message)) {
-      const item = { id: message.id, message, reaction: null };
+      const item = { id: message.id, sentAt: message.createdAt, message, reaction: null };
       userItems.push(item);
       return [item];
     }
     if (message.role !== 'assistant') return [];
     return (message.segments ?? []).flatMap((segment, segmentIndex) => {
       const id = `${message.id}:${segmentIndex}`;
-      if (segment.type === 'error') return [{ id, messageId: message.id, error: segment.message }];
+      const sentAt = segment.sentAt ?? message.createdAt;
+      if (segment.type === 'error') return [{ id, sentAt, messageId: message.id, error: segment.message }];
       if (
         segment.type === 'tool-call'
         && segment.name === 'send_user_reaction'
@@ -107,6 +108,7 @@ export function buildFocusedChatItems(messages) {
         const starts = questions.map((item) => resultText.indexOf(`\n- ${String(item.question).trim()}: `));
         return [{
           id,
+          sentAt,
           question: {
             answered,
             items: questions.map((item, index) => {
@@ -133,7 +135,6 @@ export function buildFocusedChatItems(messages) {
       } catch {
         return [];
       }
-      const sentAt = segment.sentAt ?? message.createdAt ?? null;
       const bubbles = (Array.isArray(content) ? content : []).flatMap((item, index) => {
         if (item?.type === 'text' && String(item.text ?? '').trim()) {
           return [{ key: index, id: `${id}:${index}`, sentAt, text: item.text }];
@@ -155,7 +156,7 @@ export function buildFocusedChatItems(messages) {
           },
         }];
       });
-      return bubbles.length > 0 ? [{ id, bubbles }] : [];
+      return bubbles.length > 0 ? [{ id, sentAt, bubbles }] : [];
     });
   });
   return items.map((item) => (item.bubbles
@@ -187,13 +188,34 @@ export function startIndexForRecentHumanMessages(messages, turnCount) {
   return 0;
 }
 
+function isSettledAnswer(message) {
+  if (message.role !== 'assistant' || message.status !== 'completed') return false;
+  if (!(message.content ?? '').trim()) return false;
+  const lastSegment = (message.segments ?? [])
+    .findLast((segment) => segment.type !== 'provider-continuation');
+
+  // Text written after the last tool call is the answer; a trailing tool call means the run continued.
+  return !lastSegment || lastSegment.type === 'content';
+}
+
 export function groupAssistantTurns(messages) {
   const grouped = [];
   let turn = [];
 
   const flushTurn = () => {
     if (turn.length === 0) return;
-    const finalAssistantIndex = turn.findLastIndex((message) => message.role === 'assistant');
+    // A structured agent message right after a settled answer (completed, text last) arrived
+    // after the run ended: that answer stays final and everything from the message
+    // onward is trailing. Mid-run steering follows tool calls, so it keeps folding into the worked
+    // block. Decided 2026-12-04; a persisted run marker on messages would be more precise.
+    const lateMessageIndex = turn.findIndex((message, index) => (
+      index > 0
+      && parseStructuredUserMessage(message)
+      && isSettledAnswer(turn[index - 1])
+    ));
+    const finalAssistantIndex = lateMessageIndex > 0
+      ? lateMessageIndex - 1
+      : turn.findLastIndex((message) => message.role === 'assistant');
     if (finalAssistantIndex < 0) {
       grouped.push(...turn.map((message) => ({ message, workedMessages: [] })));
       turn = [];
@@ -201,10 +223,18 @@ export function groupAssistantTurns(messages) {
     }
 
     const finalAssistant = turn[finalAssistantIndex];
-    const workedMessages = turn.filter((_, index) => index !== finalAssistantIndex);
+    // Messages that arrive after the final answer (sub-agent reports, cross-thread messages)
+    // are shown after a separator instead of being folded into the worked block.
+    const trailingMessages = turn.slice(finalAssistantIndex + 1);
+    const workedMessages = turn.slice(0, finalAssistantIndex);
     const workedStartedAt = turn.find((message) => message.role === 'assistant')?.createdAt;
 
-    grouped.push({ message: finalAssistant, workedMessages, workedStartedAt });
+    grouped.push({
+      message: finalAssistant,
+      workedMessages,
+      ...(trailingMessages.length > 0 ? { trailingMessages } : {}),
+      workedStartedAt,
+    });
     turn = [];
   };
 

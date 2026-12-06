@@ -42,6 +42,32 @@
   border-bottom: 1px solid var(--border-color);
 }
 
+.trailing-messages {
+  margin-top: 1em;
+}
+
+.trailing-messages-separator {
+  margin: 0 0 8px;
+  border: 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.worked-block.trailing-message {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+
+  + .markdown-body {
+    opacity: .7;
+    margin-top: .5em;
+    transition: .3s --base-transition;
+
+    & :hover {
+      opacity: 1;
+    }
+  }
+}
+
 .worked-summary {
   color: var(--text-4);
   font-size: 1rem;
@@ -399,6 +425,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .tool-line-spinner,
   .thinking-swap {
     animation: none;

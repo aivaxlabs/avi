@@ -196,6 +196,12 @@ Open the `.dmg` and drag Avi to Applications.
 - Tab bodies render full Markdown recursively, including other directives and nested `avi-tabs` (add colons for each nesting level).
 - By default, the panel height matches the tallest tab. `height` is optional, in pixels (1–2000); it fixes the height and scrolls each tab internally.
 
+## Hidden text
+
+Use `:secret[example]` inline or `::secret[example]` on its own line. Use a quoted `value` attribute for a single line with Markdown delimiters: `::secret{value="example"}`. For multiple lines, put the value inside a `:::secret` container closed with `:::`.
+
+The value is hidden by default. This is presentation only; the original remains in the chat. Use the Secret Vault for stored credentials and never include Vault values or placeholders in a message.
+
 ## Copyable text
 
 Use `avi-copy` for plain text the user is likely to copy as a unit: commands, prompts, messages to send, configuration fragments, or identifiers. Choose the form by the content, not by habit.

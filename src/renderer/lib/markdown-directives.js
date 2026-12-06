@@ -94,7 +94,7 @@ function transformDirective(node, file, processor) {
   if (
     node.children?.length === 1
     && onlyChild?.type === 'textDirective'
-    && !['fileref', 'mention'].includes(onlyChild.name.toLowerCase())
+    && !['fileref', 'mention', 'secret'].includes(onlyChild.name.toLowerCase())
   ) {
     return transformRichDirective(onlyChild, file) ?? node;
   }
@@ -102,6 +102,12 @@ function transformDirective(node, file, processor) {
   if (!DIRECTIVE_TYPES.has(node.type)) return node;
   if (node.type === 'containerDirective' && !sourceForNode(node, file).trimEnd().endsWith(':::')) {
     return { type: 'text', value: sourceForNode(node, file) };
+  }
+
+  if (node.name.toLowerCase() === 'secret') {
+    const value = node.attributes?.value ?? sourceForChildren(node, file);
+    node.children = [];
+    return withElement(node, 'avi-secret', { value, inline: node.type === 'textDirective' });
   }
 
   const transformed = node.name.toLowerCase() === 'fileref'

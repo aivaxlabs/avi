@@ -51,6 +51,7 @@ const MessageRow = memo(function MessageRow({
   editing,
   editor,
   workedMessages,
+  trailingMessages,
   workedStartedAt,
   modelName,
   resumeModel,
@@ -78,6 +79,7 @@ const MessageRow = memo(function MessageRow({
       onEdit={onEdit ? () => onEdit(message.id) : undefined}
       editor={editor}
       workedMessages={workedMessages}
+      trailingMessages={trailingMessages}
       workedStartedAt={workedStartedAt}
       modelName={modelName}
       onFork={() => onFork(conversationId, message.id)}
@@ -265,6 +267,7 @@ export const ChatView = memo(function ChatView({
   compact = false,
   avatar = null,
   botChatView = null,
+  hourCycle,
   onBotChatViewChange = null,
   lastSeenAt = null,
   emptyBackgroundEnabled = true,
@@ -364,18 +367,6 @@ export const ChatView = memo(function ChatView({
       });
     });
   }, [botChatView, currentConversation?.id, focusedChat, focusedItems, groupedMessages, messagesLoaded]);
-  const firstUnreadMessageId = currentMessages.find((message) => (
-    !message.hidden
-    && !['queued', 'steered'].includes(message.status)
-    && (!visitLastSeenAt || new Date(message.createdAt).getTime() > new Date(visitLastSeenAt).getTime())
-  ))?.id ?? null;
-  const firstUnreadItemId = focusedChat
-    ? focusedItems.find((item) => (
-      item.message?.id === firstUnreadMessageId
-      || item.messageId === firstUnreadMessageId
-      || item.id?.startsWith(`${firstUnreadMessageId}:`)
-    ))?.id ?? null
-    : firstUnreadMessageId;
   const needsUnreadHistory = focusedChat && historyHasMore && !historyLoading
     && new Date(currentMessages[0]?.createdAt).getTime() > new Date(visitLastSeenAt ?? 0).getTime();
   const hasOlderMessages = historyStartIndex > 0;
@@ -1041,7 +1032,8 @@ export const ChatView = memo(function ChatView({
             {focusedChat && (
               <FocusedMessages
                 items={focusedItems}
-                firstUnreadItemId={firstUnreadItemId}
+                lastSeenAt={visitLastSeenAt}
+                hourCycle={hourCycle}
                 working={isRunning && !questionRequest && !activeApproval}
                 onOpenFileReference={onOpenFileReference}
                 onFileReferenceAction={onFileReferenceAction}
@@ -1053,7 +1045,7 @@ export const ChatView = memo(function ChatView({
                 )}
               />
             )}
-            {!focusedChat && groupedMessages.map(({ message, workedMessages, workedStartedAt }) => (
+            {!focusedChat && groupedMessages.map(({ message, workedMessages, trailingMessages, workedStartedAt }) => (
               <MessageRow
                 key={message.id}
                 message={message}
@@ -1109,6 +1101,7 @@ export const ChatView = memo(function ChatView({
                   />
                 ) : null}
                 workedMessages={workedMessages}
+                trailingMessages={trailingMessages}
                 workedStartedAt={workedStartedAt}
                 modelName={getModelDisplayName(
                   models,

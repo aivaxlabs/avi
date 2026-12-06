@@ -51,7 +51,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `firstPrompt` | string | First visible user prompt, or an empty string. |
 | `lastMessageRole` | string or `null` | Role of the latest visible message. |
 | `lastMessageStatus` | string or `null` | Status of the latest visible message. |
-| `lastSeenAt` | string or `null` | Last view acknowledgement. Used to place the **New messages** divider when entering a conversation. |
+| `lastSeenAt` | string or `null` | Last view acknowledgement. In Focused bot chat, the first visible item sent after this instant gets a timestamp divider labeled **New messages**. |
 | `needsAttention` | boolean | Whether the latest message indicates an error, interruption, streaming residue, or unanswered user input. Runs stopped by the user never need attention. After `sidebar:mark-seen` or viewing the conversation in the Desktop window, it reports `false` until the latest message changes again; the acknowledgement is persisted and survives restarts. |
 | `createdAt` | string | Creation time. |
 | `updatedAt` | string | Last update time. |
@@ -77,7 +77,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `queuePosition` | integer or `null` | Persisted position inside its queue group. |
 | `stoppedByUser` | boolean | Whether an aborted message resulted from an explicit user Stop action. |
 | `status` | string | Lifecycle state, including `queued`, `steered`, `sent`, `waiting_mcp`, `streaming`, `completed`, `aborted`, or `error`. |
-| `content` | string | Textual content and serialized textual blocks. |
+| `content` | string | Textual content and serialized textual blocks. Markdown directives such as `::secret` remain literal in RPC payloads; hiding values is a client presentation feature. |
 | `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments include `isMcp` and the optional real `mcpServerName`; successful `send_user_message` calls may include `sentAt`, the delivery timestamp. RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. |
 | `edits` | object[] | Persisted edit history. |
 | `attachments` | `Attachment[]` | Attached media/files/context markers. |

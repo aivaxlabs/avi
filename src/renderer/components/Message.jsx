@@ -70,6 +70,7 @@ import { isHumanUserMessage, parseStructuredUserMessage } from '../lib/message-g
 import { quoteMatches } from '../../shared/bot-chat.js';
 import { remarkAviDirectives } from '../lib/markdown-directives.js';
 import { directivesToMarkdown } from '../../shared/directive-markdown.js';
+import { ChatSecret, SecretMessageScope } from './ChatSecret.jsx';
 import { ScrollFollow } from '../lib/scroll-follow.js';
 import { classNames, formatMetricDuration } from '../lib/format.js';
 import { AttachmentImage, AttachmentVideo } from './AttachmentVideo.jsx';
@@ -132,6 +133,7 @@ export function Message({
   message,
   modelName,
   workedMessages,
+  trailingMessages,
   workedStartedAt,
   onFork,
   onRetry,
@@ -179,26 +181,29 @@ export function Message({
   }
   return (
     <MessageAnchorContext value={message.id}>
-      <AssistantMessage
-        message={message}
-        modelName={modelName}
-      workedMessages={workedMessages}
-      workedStartedAt={workedStartedAt}
-      onFork={onFork}
-      onRetry={onRetry}
-      onResume={onResume}
-      runActive={runActive}
-      questionPending={questionPending}
-      onSendContinuation={onSendContinuation}
-      onUndoEdits={onUndoEdits}
-      onOpenFileEdit={onOpenFileEdit}
-      onImplementPlan={onImplementPlan}
-      onOpenFileReference={onOpenFileReference}
-      onFileReferenceAction={onFileReferenceAction}
-        showContinuations={showContinuations}
-        canRetry={canRetry}
-        canResume={canResume}
-      />
+      <SecretMessageScope key={message.id}>
+        <AssistantMessage
+          message={message}
+          modelName={modelName}
+          workedMessages={workedMessages}
+          trailingMessages={trailingMessages}
+          workedStartedAt={workedStartedAt}
+          onFork={onFork}
+          onRetry={onRetry}
+          onResume={onResume}
+          runActive={runActive}
+          questionPending={questionPending}
+          onSendContinuation={onSendContinuation}
+          onUndoEdits={onUndoEdits}
+          onOpenFileEdit={onOpenFileEdit}
+          onImplementPlan={onImplementPlan}
+          onOpenFileReference={onOpenFileReference}
+          onFileReferenceAction={onFileReferenceAction}
+          showContinuations={showContinuations}
+          canRetry={canRetry}
+          canResume={canResume}
+        />
+      </SecretMessageScope>
     </MessageAnchorContext>
   );
 }
@@ -230,7 +235,7 @@ function SubagentReportCard({ report }) {
         </button>
       </header>
       <div className="subagent-report-body">
-        <MarkdownSegment text={report.body} finalized />
+        <SecretMessageScope><MarkdownSegment text={report.body} finalized /></SecretMessageScope>
       </div>
     </section>
   );
@@ -330,7 +335,7 @@ function CrossThreadMessageCard({ message }) {
         </button>
       </header>
       <div className="subagent-report-body">
-        <MarkdownSegment text={message.body} finalized />
+        <SecretMessageScope><MarkdownSegment text={message.body} finalized /></SecretMessageScope>
       </div>
     </section>
   );
@@ -564,6 +569,7 @@ function AssistantMessage({
   message,
   modelName,
   workedMessages = [],
+  trailingMessages = [],
   workedStartedAt,
   onFork,
   onRetry,
@@ -817,7 +823,7 @@ function AssistantMessage({
                 aria-label={responseCopied ? 'Response copied' : 'Copy response'}
                 title={responseCopied ? 'Copied' : 'Copy'}
                 onClick={async () => {
-                  await copyText(answerText);
+                  await copyText(copyTextWithTrailingMessages(answerText, trailingMessages));
                   clearTimeout(copyResetTimerRef.current);
                   setResponseCopied(true);
                   copyResetTimerRef.current = setTimeout(() => setResponseCopied(false), 1800);
@@ -940,6 +946,13 @@ function AssistantMessage({
               </span>
             </div>
           </div>
+        )}
+        {!activelyStreaming && trailingMessages.length > 0 && (
+          <TrailingMessages
+            messages={trailingMessages}
+            onOpenFileReference={onOpenFileReference}
+            onFileReferenceAction={onFileReferenceAction}
+          />
         )}
         {showContinuations && message.continuations.length > 0 && (
           <div className="continuations">
@@ -1331,6 +1344,7 @@ function createMarkdownComponents(finalized, onOpenFileReference, onFileReferenc
     'avi-chart': function ChartDirective({ chartType, title, chartData }) {
       return <RichContent part={{ type: 'chart', chartType, title, data: JSON.parse(chartData) }} />;
     },
+    'avi-secret': ChatSecret,
     'avi-copy': function CopyDirective({ label, value }) {
       return <RichContent part={{ type: 'copy', label, value }} />;
     },
@@ -1465,11 +1479,15 @@ function WorkedMessage({ message, onOpenFileReference, onFileReferenceAction }) 
   const structured = parseStructuredUserMessage(message);
   if (structured?.type === 'subagent-report') return <SubagentReportCard report={structured} />;
   if (structured?.type === 'cross-thread-message') return <CrossThreadMessageCard message={structured} />;
-  return buildMessageTimeline(message).map((item, index, timeline) => (
-    <TimelineItem key={message.id + ':' + item.id} item={item} streaming={false}
-      trailing={index === timeline.length - 1} onOpenFileReference={onOpenFileReference}
-      onFileReferenceAction={onFileReferenceAction} />
-  ));
+  return (
+    <SecretMessageScope key={message.id}>
+      {buildMessageTimeline(message).map((item, index, timeline) => (
+        <TimelineItem key={item.id} item={item} streaming={false}
+          trailing={index === timeline.length - 1} onOpenFileReference={onOpenFileReference}
+          onFileReferenceAction={onFileReferenceAction} />
+      ))}
+    </SecretMessageScope>
+  );
 }
 
 function buildMessageTimeline(message) {
@@ -1502,6 +1520,76 @@ function buildMessageTimeline(message) {
     ...item,
     items: item.items.filter((segment) => !['ask_question', 'send_user_prompt'].includes(segment.name)),
   } : item).filter((item) => item.type !== 'thinking' || item.items.length > 0);
+}
+
+function trailingMessageBody(message) {
+  const structured = parseStructuredUserMessage(message);
+  if (structured) return structured.body.trim();
+  return (message.role === 'assistant'
+    ? answerTextFromTextualBlocks(message.content ?? '')
+    : message.content ?? '').trim();
+}
+
+function copyTextWithTrailingMessages(answerText, trailingMessages) {
+  return [answerText, ...trailingMessages.map(trailingMessageBody)]
+    .filter(Boolean)
+    .join('\n\n---\n\n');
+}
+
+function TrailingMessages({ messages, onOpenFileReference, onFileReferenceAction }) {
+  return (
+    <div className="trailing-messages">
+      <hr className="trailing-messages-separator" />
+      {messages.map((message) => (
+        <TrailingMessage
+          key={message.id}
+          message={message}
+          onOpenFileReference={onOpenFileReference}
+          onFileReferenceAction={onFileReferenceAction}
+        />
+      ))}
+    </div>
+  );
+}
+
+function TrailingMessage({ message, onOpenFileReference, onFileReferenceAction }) {
+  const [open, setOpen] = useState(false);
+  const structured = parseStructuredUserMessage(message);
+
+  // Only envelopes from other threads are collapsed; the assistant's own replies stay visible.
+  if (!structured) {
+    return (
+      <WorkedMessage
+        message={message}
+        onOpenFileReference={onOpenFileReference}
+        onFileReferenceAction={onFileReferenceAction}
+      />
+    );
+  }
+
+  const label = structured.type === 'subagent-report'
+    ? `Sub-agent report · ${structured.title}`
+    : `Cross-thread message · ${structured.sourceName ?? structured.sourceThreadId.slice(0, 8)}`;
+
+  return (
+    <div className={classNames('worked-block trailing-message', open && 'open')}>
+      <button type="button" className="worked-summary" onClick={() => setOpen(!open)}>
+        <span>{label}</span>
+        {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+      </button>
+      <div className="worked-details" aria-hidden={!open}>
+        {open && (
+          <div className="worked-details-inner">
+            <WorkedMessage
+              message={message}
+              onOpenFileReference={onOpenFileReference}
+              onFileReferenceAction={onFileReferenceAction}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function WorkedBlock({ items, messages, label, onOpenFileReference, onFileReferenceAction }) {

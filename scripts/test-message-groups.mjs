@@ -143,7 +143,8 @@ assert.deepEqual(groupAssistantTurns([human, assistantOne, trailingReport, nextH
   { message: human, workedMessages: [] },
   {
     message: assistantOne,
-    workedMessages: [trailingReport],
+    workedMessages: [],
+    trailingMessages: [trailingReport],
     workedStartedAt: assistantOne.createdAt,
   },
   { message: nextHuman, workedMessages: [] },
@@ -452,17 +453,133 @@ assert.deepEqual(reactionItems[2].bubbles.map((bubble) => [bubble.id, bubble.rea
 const { default: React } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
 const { FocusedMessages } = await import('../src/renderer/components/FocusedMessages.jsx');
-const dividerMarkup = renderToStaticMarkup(React.createElement(FocusedMessages, {
-  items: focusedItems,
-  firstUnreadItemId: 'a1:2',
+const today = new Date();
+today.setHours(0, 5, 0, 0);
+const yesterday = new Date(today);
+yesterday.setDate(yesterday.getDate() - 1);
+yesterday.setHours(23, 55, 0, 0);
+const unreadTime = new Date(today);
+unreadTime.setMinutes(10);
+const fallbackTime = new Date(today);
+fallbackTime.setMinutes(15);
+const timelineItems = buildFocusedChatItems([
+  {
+    id: 'timeline-turn',
+    role: 'assistant',
+    createdAt: yesterday.toISOString(),
+    segments: [
+      focusedSegment('before-midnight', [{ type: 'text', text: 'Before midnight' }], 'completed', 'Message delivered to the user.', yesterday.toISOString()),
+      focusedSegment('after-midnight', [{ type: 'text', text: 'After midnight' }], 'completed', 'Message delivered to the user.', today.toISOString()),
+      focusedSegment('unread', [{ type: 'text', text: 'First unread' }], 'completed', 'Message delivered to the user.', unreadTime.toISOString()),
+    ],
+  },
+  {
+    id: 'fallback-turn',
+    role: 'assistant',
+    createdAt: fallbackTime.toISOString(),
+    segments: [focusedSegment('fallback', [{ type: 'text', text: 'Fallback time' }])],
+  },
+]);
+const timelineMarkup = renderToStaticMarkup(React.createElement(FocusedMessages, {
+  items: timelineItems,
+  lastSeenAt: today.toISOString(),
 }));
-assert.match(dividerMarkup, /role="separator"[^>]*><span>New messages<\/span>/);
-assert.ok(dividerMarkup.indexOf('New messages') < dividerMarkup.indexOf('Olá, ciclano!'));
-assert.ok(dividerMarkup.indexOf('New messages') > dividerMarkup.indexOf('Hi'));
-assert.doesNotMatch(
-  renderToStaticMarkup(React.createElement(FocusedMessages, { items: focusedItems })),
-  /New messages/,
-  'the divider is absent without unread messages',
-);
+const timelineSeparators = [...timelineMarkup.matchAll(/<[^>]+role="separator"[^>]*>[\s\S]*?<\/div>/g)];
+assert.equal(timelineSeparators.length, 3, 'a local day boundary and a same-day unread boundary each introduce a separator');
+assert.ok(timelineSeparators[0].index < timelineMarkup.indexOf('Before midnight'));
+assert.ok(timelineSeparators[1].index > timelineMarkup.indexOf('Before midnight'));
+assert.ok(timelineSeparators[1].index < timelineMarkup.indexOf('After midnight'));
+const timelineClock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+assert.ok(timelineSeparators[1][0].includes(`Today ${timelineClock.format(today)}`));
+assert.doesNotMatch(timelineSeparators[1][0], /New messages/);
+assert.ok(timelineSeparators[2].index > timelineMarkup.indexOf('After midnight'));
+assert.ok(timelineSeparators[2].index < timelineMarkup.indexOf('First unread'));
+assert.ok(timelineSeparators[2][0].includes(`Today ${timelineClock.format(unreadTime)} · New messages`));
+assert.equal(timelineItems[3].sentAt, fallbackTime.toISOString(), 'the timeline uses createdAt when a send has no sentAt');
+assert.doesNotMatch(timelineMarkup.slice(timelineMarkup.indexOf('First unread'), timelineMarkup.indexOf('Fallback time')), /role="separator"/);
+const timelineRows = [...timelineMarkup.matchAll(/<article class="([^"]*focused-bot-row[^"]*)"[^>]*data-message-id="([^"]+)"/g)];
+assert.equal(timelineRows.length, 4);
+assert.doesNotMatch(timelineRows[0][1], /followed-by-message/);
+assert.doesNotMatch(timelineRows[1][1], /consecutive|followed-by-message/);
+assert.doesNotMatch(timelineRows[2][1], /consecutive/);
+assert.match(timelineRows[2][1], /followed-by-message/);
+assert.match(timelineRows[3][1], /consecutive/);
+
+const afternoon = new Date(today);
+afternoon.setHours(13, 53);
+const afternoonItems = buildFocusedChatItems([{
+  id: 'afternoon',
+  role: 'assistant',
+  createdAt: afternoon.toISOString(),
+  segments: [focusedSegment('afternoon-send', [{ type: 'text', text: 'Afternoon message' }])],
+}]);
+for (const hourCycle of ['h23', 'h12']) {
+  const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit', hourCycle });
+  const markup = renderToStaticMarkup(React.createElement(FocusedMessages, {
+    items: afternoonItems,
+    lastSeenAt: null,
+    hourCycle,
+  }));
+  assert.ok(markup.includes(`Today ${clock.format(afternoon)} · New messages`), `separator respects ${hourCycle}`);
+}
+
+const neverSeenMarkup = renderToStaticMarkup(React.createElement(FocusedMessages, {
+  items: timelineItems,
+  lastSeenAt: null,
+}));
+const neverSeenSeparators = [...neverSeenMarkup.matchAll(/<[^>]+role="separator"[^>]*>[\s\S]*?<\/div>/g)];
+assert.equal(neverSeenSeparators.length, 2, 'the first unread and first day separators merge');
+assert.match(neverSeenSeparators[0][0], /New messages/);
+assert.doesNotMatch(neverSeenSeparators[1][0], /New messages/);
+
+const invalidTimestampMarkup = renderToStaticMarkup(React.createElement(FocusedMessages, {
+  items: buildFocusedChatItems([{ id: 'invalid', role: 'user', content: 'Invalid timestamp', createdAt: 'invalid', attachments: [] }]),
+  lastSeenAt: new Date().toISOString(),
+}));
+assert.doesNotMatch(invalidTimestampMarkup, /role="separator"/, 'a read message with an invalid timestamp has no day separator');
 
 console.log('Message grouping tests passed.');
+
+const settledAnswer = {
+  ...message('40', 'assistant', 'Settled answer'),
+  status: 'completed',
+  segments: [],
+};
+const lateReport = message(
+  '41',
+  'user',
+  '<subagent_report thread_id="thread-9" title="Late">Done</subagent_report>',
+);
+const lateReply = message('42', 'assistant', 'Reply to the late report');
+assert.deepEqual(groupAssistantTurns([human, assistantOne, settledAnswer, lateReport, lateReply]), [
+  { message: human, workedMessages: [] },
+  {
+    message: settledAnswer,
+    workedMessages: [assistantOne],
+    trailingMessages: [lateReport, lateReply],
+    workedStartedAt: assistantOne.createdAt,
+  },
+]);
+console.log('Late message grouping tests passed.');
+
+const answerAfterTools = {
+  ...message('50', 'assistant', 'Tools then final text'),
+  status: 'completed',
+  segments: [{ type: 'tool-call' }, { type: 'provider-continuation' }, { type: 'content' }, { type: 'provider-continuation' }],
+};
+const toolOnly = {
+  ...message('51', 'assistant', '<tool>x</tool>'),
+  status: 'completed',
+  segments: [{ type: 'tool-call' }, { type: 'provider-continuation' }],
+};
+assert.deepEqual(groupAssistantTurns([human, toolOnly, answerAfterTools, lateReport, lateReply]), [
+  { message: human, workedMessages: [] },
+  {
+    message: answerAfterTools,
+    workedMessages: [toolOnly],
+    trailingMessages: [lateReport, lateReply],
+    workedStartedAt: toolOnly.createdAt,
+  },
+]);
+assert.deepEqual(groupAssistantTurns([human, toolOnly, lateReport, lateReply])[1].workedMessages, [toolOnly, lateReport]);
+console.log('Tool-call final answer grouping tests passed.');
