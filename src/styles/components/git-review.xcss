@@ -55,16 +55,12 @@
     flex: 1;
     min-width: 0;
     min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(170px, 29%) minmax(0, 1fr);
 
     > .git-review-navigation {
       min-height: 0;
       min-width: 0;
       display: flex;
       flex-direction: column;
-      border-right: 1px solid var(--border-color);
-      background: var(--background-1);
 
       > .git-review-commit {
         display: grid;
@@ -119,34 +115,14 @@
       > .git-review-tree {
         min-height: 0;
         flex: 1;
-        overflow: auto;
-        overscroll-behavior: contain;
 
         .git-review-tree-row {
           position: absolute;
           left: 0;
           right: 0;
-          height: 28px;
           display: flex;
-          align-items: center;
-          gap: 5px;
-          padding-right: 5px;
           cursor: pointer;
           user-select: none;
-
-          &:hover {
-            background: var(--item-hover);
-          }
-
-          &.selected {
-            background: var(--item-active);
-            color: var(--text-1);
-          }
-
-          &:focus-visible {
-            outline: 1px solid var(--primary-color);
-            outline-offset: -1px;
-          }
 
           > svg {
             flex: none;
@@ -207,20 +183,12 @@
       flex-direction: column;
 
       > .git-review-file-header {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 36px;
-        padding: 5px 10px;
-        border-bottom: 1px solid var(--border-color);
-
         > strong {
           flex: 1;
           min-width: 0;
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
-          font-weight: 500;
         }
 
         > select {
@@ -242,33 +210,22 @@
     min-width: 0;
     min-height: 0;
     flex: 1;
-    overflow: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-
-    &:focus-visible {
-      outline: 1px solid var(--primary-color);
-      outline-offset: -1px;
-    }
 
     > .git-diff-lines {
       min-width: 100%;
       width: max-content;
-      font-family: var(--font-code);
-      font-size: var(--font-sm);
-      line-height: 22px;
 
       > .git-diff-line {
         display: flex;
-        height: 22px;
+        min-height: 1lh;
         min-width: 100%;
 
         &.added {
-          background: color-mix(in srgb, var(--success-color) 14%, transparent);
+          background: var(--diff-added-bg);
         }
 
         &.deleted {
-          background: color-mix(in srgb, var(--danger-color) 14%, transparent);
+          background: var(--diff-removed-bg);
         }
 
         > .git-diff-number {
@@ -292,7 +249,6 @@
           display: block;
           white-space: pre;
           padding-right: 22px;
-          tab-size: 4;
           font: inherit;
           color: var(--text-1);
         }
@@ -369,10 +325,6 @@
       border-block: 1px solid color-mix(in srgb, var(--text-2) 35%, transparent);
     }
   }
-}
-
-::highlight(git-review-selection) {
-  background-color: color-mix(in srgb, var(--primary-color) 30%, transparent);
 }
 
 .git-review-empty {
@@ -615,10 +567,6 @@
 }
 
 @container (max-width: 480px) {
-  .git-review-panel > .git-review-workspace {
-    grid-template-columns: minmax(120px, 40%) minmax(0, 1fr);
-  }
-
   .git-review-branch {
     display: none;
   }

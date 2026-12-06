@@ -411,15 +411,17 @@ async function idle() { await wait_for(() => q('.git-review-panel') && q('.git-r
   await wait_for(() => q('.git-review-panel').getAttribute('aria-busy') === 'false', 5000, 'operation and refresh complete');
 
   treeRow('src/util.js').querySelector('button[aria-label^="Actions for"]').click();
-  await wait_for(() => Boolean(q('.git-review-menu [role="menuitem"]')), 3000, 'menu ignore');
-  [...qa('.git-review-menu [role="menuitem"], .git-review-menu button')].find((b) => b.textContent.includes('.gitignore')).click();
+  const ignoreItem = await wait_for(() => [...qa('.git-review-menu:not([inert]) [role="menuitem"]:not(:disabled)')]
+    .find((button) => button.textContent.includes('.gitignore')), 3000, 'menu ignore');
+  ignoreItem.click();
   await wait_for(() => window.__calls.mutate.length === mut0 + 3, 3000, 'ignore call');
   check('ignore sends action+path+version', window.__calls.mutate.at(-1).action === 'ignore' && window.__calls.mutate.at(-1).path === 'src/util.js' && window.__calls.mutate.at(-1).version === 7, JSON.stringify(window.__calls.mutate.at(-1)));
   await wait_for(() => q('.git-review-panel').getAttribute('aria-busy') === 'false', 5000, 'operation and refresh complete');
 
   treeRow('src/util.js').querySelector('button[aria-label^="Actions for"]').click();
-  await wait_for(() => Boolean(q('.git-review-menu [role="menuitem"]')), 3000, 'menu discard');
-  [...qa('.git-review-menu [role="menuitem"], .git-review-menu button')].find((b) => b.textContent.includes('Discard')).click();
+  const discardItem = await wait_for(() => [...qa('.git-review-menu:not([inert]) [role="menuitem"]:not(:disabled)')]
+    .find((button) => button.textContent.includes('Discard')), 3000, 'menu discard');
+  discardItem.click();
   await wait_for(() => Boolean(q('.git-review-dialog')), 3000, 'discard dialog');
   check('discard opens a confirmation dialog naming the path', q('.git-review-dialog').textContent.includes('Discard changes?') && q('.git-review-dialog').textContent.includes('src/util.js'), q('.git-review-dialog').textContent.slice(0, 160));
   [...q('.git-review-dialog').querySelectorAll('button')].find((b) => b.textContent.includes('Discard permanently')).click();

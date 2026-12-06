@@ -1,5 +1,7 @@
 import {
+  useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -19,6 +21,7 @@ import {
   MessageCircleQuestionMark,
   MessageSquarePlus,
   MessagesSquare,
+  PencilLine,
   RefreshCw,
   Search,
   X,
@@ -43,7 +46,9 @@ import iconTheme from '../../../assets/fileicons/studio-icons.json';
 import { createFileEditDiff } from '../lib/file-edits.js';
 import { formatBytes } from '../lib/files.js';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
+import { FileListResizer } from './FileListResizer.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
+import { SelectionAnnotation } from './SelectionAnnotation.jsx';
 
 const iconAssets = import.meta.glob('../../../assets/fileicons/images/*.svg', {
   eager: true,
@@ -84,6 +89,7 @@ const previewLanguages = {
 };
 
 function absoluteWorkspacePath(folderPath, targetPath) {
+  if (/^(?:file:\/\/|[a-z]:[\\/]|[\\/])/i.test(targetPath)) return targetPath;
   const separator = folderPath.includes('\\') ? '\\' : '/';
   return `${folderPath.replace(/[\\/]+$/, '')}${
     targetPath ? `${separator}${targetPath.replace(/[\\/]/g, separator)}` : ''
@@ -161,8 +167,42 @@ export function FilesPanel({
   const [dark, setDark] = useState(
     () => document.documentElement.getAttribute('data-color-scheme') === 'dark',
   );
+  const explorerId = useId();
   const contextTargetRef = useRef(null);
   const panelRef = useRef(null);
+  const revealedDiff = useRef(null);
+  const codeSelection = useRef(null);
+  const previewRequest = useRef(0);
+  const gitFilterRequest = useRef(0);
+  const windowsPaths = /^(?:[a-z]:[/\\]|[/\\]{2})/i.test(project?.path ?? '');
+  const pathKey = useCallback((path) => {
+    const normalized = path.replaceAll('\\', '/');
+    return windowsPaths ? normalized.toLowerCase() : normalized;
+  }, [windowsPaths]);
+  const revealFile = useCallback(async (path, isCurrent) => {
+    const parts = path.split(/[\\/]/);
+    const opened = {};
+    let children = workspace.children;
+    let parentPath = '';
+
+    for (const part of parts.slice(0, -1)) {
+      const targetPath = pathKey(parentPath ? `${parentPath}/${part}` : part);
+      const directory = children.find((entry) => entry.type === 'directory' && pathKey(entry.path) === targetPath);
+      if (!directory) break;
+      try {
+        children = await window.chatApp.files.directory({ folderPath: project.path, directoryPath: directory.path });
+      } catch {
+        break;
+      }
+      if (!isCurrent()) return;
+      parentPath = directory.path;
+      opened[parentPath] = children;
+    }
+
+    if (!isCurrent() || !Object.keys(opened).length) return;
+    setDirectories((current) => ({ ...current, ...opened }));
+    setExpanded((current) => new Set([...current, ...Object.keys(opened)]));
+  }, [pathKey, project?.path, workspace]);
   // The dangerouslySetInnerHTML wrapper objects must stay referentially stable:
   // inline literals make React rewrite every line's innerHTML on unrelated
   // re-renders (e.g. the selection toolbar), which destroys the DOM selection.
@@ -203,6 +243,8 @@ export function FilesPanel({
 
   useEffect(() => {
     let active = true;
+    previewRequest.current += 1;
+    gitFilterRequest.current += 1;
     setWorkspace(null);
     setDirectories({});
     setExpanded(new Set(['']));
@@ -272,30 +314,11 @@ export function FilesPanel({
 
   useEffect(() => {
     if (!workspace || !navigation?.path || !project?.path) return undefined;
-    if (navigation.kind === 'edit' && navigation.edit) {
-      setSelectedPath(navigation.path);
-      setPreview({
-        kind: 'diff',
-        name: navigation.path.split(/[\\/]/).at(-1),
-        content: createFileEditDiff(navigation.edit),
-      });
-      setPreviewLine(null);
-      setPreviewLineTo(null);
-      setSelectionAction(null);
-      setSearchQuery('');
-      setSearchResults(null);
-      setError('');
-      setLoadingPath('');
-      onNavigationConsumed?.(navigation.id);
-      return undefined;
-    }
+    const edit = navigation.kind === 'edit' ? navigation.edit : null;
     let active = true;
     const normalizedRoot = project.path.replaceAll('\\', '/').replace(/\/+$/, '');
     const normalizedTarget = navigation.path.replaceAll('\\', '/');
-    const windowsPath = /^[a-z]:\//i.test(normalizedRoot);
-    const targetInsideRoot = windowsPath
-      ? normalizedTarget.toLowerCase().startsWith(`${normalizedRoot.toLowerCase()}/`)
-      : normalizedTarget.startsWith(`${normalizedRoot}/`);
+    const targetInsideRoot = pathKey(normalizedTarget).startsWith(`${pathKey(normalizedRoot)}/`);
     const unresolvedPath = targetInsideRoot
       ? normalizedTarget.slice(normalizedRoot.length + 1)
       : normalizedTarget.replace(/^\.\//, '');
@@ -304,7 +327,7 @@ export function FilesPanel({
       || /^[a-z]:\//i.test(unresolvedPath)
       || unresolvedPath === '..'
       || unresolvedPath.startsWith('../');
-    if (outsideWorkspace && !navigation.allowExternalReference) {
+    if (outsideWorkspace && !edit && !navigation.allowExternalReference) {
       setError(`"${navigation.path}" is outside the current directory.`);
       onNavigationConsumed?.(navigation.id);
       return undefined;
@@ -313,61 +336,54 @@ export function FilesPanel({
     const separator = project.path.includes('\\') ? '\\' : '/';
     const relativePath = fileUrl ? navigation.path
       : (outsideWorkspace ? navigation.path : unresolvedPath).replaceAll('/', separator);
-    const pathParts = relativePath.split(separator);
-    const directoryPaths = outsideWorkspace ? [] : pathParts.slice(0, -1).map((_, index) => (
-      pathParts.slice(0, index + 1).join(separator)
-    ));
+    const request = ++previewRequest.current;
+    const editPreview = edit ? {
+      kind: 'diff',
+      name: navigation.path.split(/[\\/]/).at(-1),
+      content: createFileEditDiff(edit),
+      allowExternalReference: outsideWorkspace,
+    } : null;
     setSelectedPath(relativePath);
-    setPreview(null);
-    setPreviewLine(navigation.lineFrom);
-    setPreviewLineTo(navigation.lineTo);
+    setPreview(editPreview);
+    setPreviewLine(edit ? null : navigation.lineFrom);
+    setPreviewLineTo(edit ? null : navigation.lineTo);
     setSelectionAction(null);
     setSearchQuery('');
     setSearchResults(null);
     setError('');
-    setLoadingPath(relativePath);
+    setLoadingPath(edit ? '' : relativePath);
 
-    Promise.all([
-      window.chatApp.files.read({
-        folderPath: project.path,
-        filePath: relativePath,
-        allowExternalReference: outsideWorkspace,
-      }),
-      ...directoryPaths.map((directoryPath) => window.chatApp.files.directory({
-        folderPath: project.path,
-        directoryPath,
-      })),
-    ])
-      .then(([nextPreview, ...directoryEntries]) => {
-        if (!active) return;
-        setPreview({ ...nextPreview, allowExternalReference: outsideWorkspace });
-        setDirectories((current) => ({
-          ...current,
-          ...Object.fromEntries(directoryPaths.map((path, index) => (
-            [path, directoryEntries[index]]
-          ))),
-        }));
-        setExpanded((current) => new Set([
-          ...current,
-          '',
-          ...directoryPaths,
-        ]));
+    const isCurrent = () => active && request === previewRequest.current;
+    const reveal = outsideWorkspace ? null : revealFile(relativePath, isCurrent);
+    const read = edit ? null : window.chatApp.files.read({
+      folderPath: project.path,
+      filePath: relativePath,
+      allowExternalReference: outsideWorkspace,
+    })
+      .then((nextPreview) => {
+        if (isCurrent()) setPreview({ ...nextPreview, allowExternalReference: outsideWorkspace });
       })
       .catch((nextError) => {
-        if (active) {
-          setError(nextError instanceof Error ? nextError.message : String(nextError));
-        }
+        if (isCurrent()) setError(nextError instanceof Error ? nextError.message : String(nextError));
       })
       .finally(() => {
-        if (!active) return;
-        setLoadingPath('');
-        onNavigationConsumed?.(navigation.id);
+        if (isCurrent()) setLoadingPath('');
       });
+    void Promise.all([reveal, read]).then(() => {
+      if (active) onNavigationConsumed?.(navigation.id);
+    });
 
     return () => {
       active = false;
     };
-  }, [navigation?.id, project?.path, workspace]);
+  }, [navigation?.id, project?.path, workspace, pathKey, revealFile]);
+
+  useEffect(() => {
+    const row = preview?.kind === 'diff'
+      ? panelRef.current?.querySelector('.files-tree [aria-selected="true"], .files-tree [aria-current="true"]') : null;
+    if (row && row !== revealedDiff.current) row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    revealedDiff.current = row;
+  }, [preview, selectedPath, directories, expanded, gitOnly, searchQuery]);
 
   useEffect(() => {
     if (!previewLine || preview?.kind !== 'text') return;
@@ -405,20 +421,29 @@ export function FilesPanel({
   useEffect(() => {
     if (!selectionAction) return undefined;
     const controller = new AbortController();
+    if (globalThis.CSS?.highlights && globalThis.Highlight && codeSelection.current) {
+      CSS.highlights.set('files-code-selection', new Highlight(codeSelection.current));
+    }
     window.addEventListener('pointerdown', (event) => {
-      if (event.target.closest?.('.selection-action-group')) return;
+      if (event.target.closest?.('.selection-action-group, .git-review-annotation')) return;
       setSelectionAction(null);
     }, { signal: controller.signal });
     window.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
+      if (selectionAction.annotating) panelRef.current?.querySelector('.files-code')?.focus({ preventScroll: true });
       setSelectionAction(null);
       window.getSelection()?.removeAllRanges();
     }, { signal: controller.signal });
-    window.addEventListener('resize', () => setSelectionAction(null), {
-      once: true,
-      signal: controller.signal,
-    });
-    return () => controller.abort();
+    if (!selectionAction.annotating) {
+      window.addEventListener('resize', () => setSelectionAction(null), {
+        once: true,
+        signal: controller.signal,
+      });
+    }
+    return () => {
+      CSS.highlights?.delete('files-code-selection');
+      controller.abort();
+    };
   }, [selectionAction]);
 
   const toggleDirectory = async (path) => {
@@ -454,6 +479,7 @@ export function FilesPanel({
     }
     if (node.type !== 'file') return;
 
+    const request = ++previewRequest.current;
     setSelectedPath(node.path);
     setPreview(null);
     setPreviewLine(line);
@@ -462,14 +488,12 @@ export function FilesPanel({
     setError('');
     setLoadingPath(node.path);
     try {
-      setPreview(await window.chatApp.files.read({
-        folderPath: project.path,
-        filePath: node.path,
-      }));
+      const result = await window.chatApp.files.read({ folderPath: project.path, filePath: node.path });
+      if (request === previewRequest.current) setPreview(result);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
+      if (request === previewRequest.current) setError(nextError instanceof Error ? nextError.message : String(nextError));
     } finally {
-      setLoadingPath('');
+      if (request === previewRequest.current) setLoadingPath('');
     }
   };
 
@@ -491,7 +515,10 @@ export function FilesPanel({
   };
 
   const viewDiff = async (node) => {
+    const request = ++previewRequest.current;
     setContextMenu(null);
+    setSearchQuery('');
+    setSearchResults(null);
     setSelectedPath(node.path);
     setPreview(null);
     setPreviewLine(null);
@@ -499,15 +526,16 @@ export function FilesPanel({
     setSelectionAction(null);
     setError('');
     setLoadingPath(node.path);
+    if (searchQuery.trim() && workspace) {
+      void revealFile(node.path, () => request === previewRequest.current);
+    }
     try {
-      setPreview(await window.chatApp.files.diff({
-        folderPath: project.path,
-        filePath: node.path,
-      }));
+      const result = await window.chatApp.files.diff({ folderPath: project.path, filePath: node.path });
+      if (request === previewRequest.current) setPreview(result);
     } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
+      if (request === previewRequest.current) setError(nextError instanceof Error ? nextError.message : String(nextError));
     } finally {
-      setLoadingPath('');
+      if (request === previewRequest.current) setLoadingPath('');
     }
   };
 
@@ -586,7 +614,8 @@ export function FilesPanel({
     }
 
     const rect = range.getBoundingClientRect();
-    const width = 276 + (onQuickQuestion ? 130 : 0);
+    const width = (onAddToChat ? 210 : 0) + (onAskInSideChat ? 132 : 0) + (onQuickQuestion ? 130 : 0);
+    codeSelection.current = range.cloneRange();
     const height = 34;
     const above = rect.top - height - 8;
     setSelectionAction({
@@ -603,22 +632,57 @@ export function FilesPanel({
     });
   };
 
+  const selectedKey = pathKey(selectedPath);
+  const isVisibleNode = (node) => !gitOnly || gitVisibleStatuses.has(node.status)
+    || (preview?.kind === 'diff' && (pathKey(node.path) === selectedKey || selectedKey.startsWith(`${pathKey(node.path)}/`)));
+  const diffInTree = preview?.kind === 'diff' && selectedPath.split(/[\\/]/).reduce((children, _, index, parts) => {
+    const path = pathKey(parts.slice(0, index + 1).join('/'));
+    const entry = children?.find((node) => pathKey(node.path) === path && isVisibleNode(node));
+    if (index === parts.length - 1) return entry?.type === 'file';
+    return entry && expanded.has(entry.path) ? directories[entry.path] : null;
+  }, directories['']);
+  const selectionAttachment = (selection, comment = '') => {
+    const { content, lineFrom, lineTo, charFrom, charTo } = selection;
+    const lineRange = lineFrom === lineTo ? `L${lineFrom}` : `L${lineFrom}-${lineTo}`;
+    const citationPath = `${selectedPath.replaceAll('\\', '/')}:${lineRange}`;
+    return {
+      id: crypto.randomUUID(),
+      kind: 'context_marker',
+      markerType: 'file_citation',
+      name: `${preview.name}:${lineRange}${comment ? ' · annotation' : ''}`,
+      size: 0,
+      filepath: absoluteWorkspacePath(project.path, selectedPath),
+      lineFrom,
+      lineTo,
+      charFrom,
+      charTo,
+      text: `<file-citation path="${escapeXmlAttribute(citationPath)}"${preview.kind === 'diff' ? ' source="diff"' : ''}>${escapeXmlAttribute(content)}${
+        comment ? `\n<comment>${escapeXmlAttribute(comment)}</comment>` : ''
+      }</file-citation>`,
+    };
+  };
+
+  const closeSelection = () => {
+    setSelectionAction(null);
+    window.getSelection()?.removeAllRanges();
+  };
+
   const renderNodes = (nodes, depth = 0) => nodes
-    .filter((node) => !gitOnly || gitVisibleStatuses.has(node.status))
+    .filter(isVisibleNode)
     .map((node) => {
     const isExpanded = node.type === 'directory' && expanded.has(node.path);
     const status = statusLabels[node.status];
     return (
       <div className="files-tree-entry" key={node.path}>
         <button
-          className={`files-tree-node${selectedPath === node.path ? ' selected' : ''}${
+          className={`files-tree-node file-browser-row${selectedKey === pathKey(node.path) ? ' selected' : ''}${
             node.status ? ` status-${node.status}` : ''
           }`}
           type="button"
           role="treeitem"
           aria-level={depth + 1}
-          aria-selected={selectedPath === node.path}
-          style={{ '--files-depth': depth }}
+          aria-selected={selectedKey === pathKey(node.path)}
+          style={{ '--file-tree-depth': depth }}
           title={node.path}
           aria-expanded={node.type === 'directory' ? isExpanded : undefined}
           onClick={() => selectFile(node)}
@@ -635,7 +699,7 @@ export function FilesPanel({
             }
           }}
         >
-          <span className="files-node-chevron" aria-hidden="true">
+          <span className="file-browser-chevron" aria-hidden="true">
             {node.type === 'directory'
               ? loadingPath === node.path
                 ? <LoaderCircle className="spin" size={13} />
@@ -663,7 +727,7 @@ export function FilesPanel({
             {directories[node.path]
               ? renderNodes(directories[node.path], depth + 1)
               : loadingPath !== node.path && (
-                <span className="files-tree-message" style={{ '--files-depth': depth + 1 }}>
+                <span className="files-tree-message" style={{ '--file-tree-depth': depth + 1 }}>
                   Could not load directory
                 </span>
               )}
@@ -697,11 +761,11 @@ export function FilesPanel({
   return (
     <section
       ref={panelRef}
-      className={`files-panel${selectedPath ? ' has-preview' : ''}`}
+      className={`files-panel file-browser-split${selectedPath ? ' has-preview' : ''}`}
       aria-label="Files"
     >
-      <div className="files-explorer">
-        <header className="files-explorer-header">
+      <div className="files-explorer file-browser-navigation" id={explorerId}>
+        <header className="files-explorer-header file-browser-header">
           <span>
             <strong>{workspace?.name ?? project.name}</strong>
             <small>{project.displayPath ?? project.path}</small>
@@ -714,44 +778,46 @@ export function FilesPanel({
             title="Show only Git changes"
             disabled={!workspace}
             onClick={async () => {
+              const request = ++gitFilterRequest.current;
               if (gitOnly) {
                 setGitOnly(false);
                 return;
               }
 
               setGitOnly(true);
-              const nextDirectories = { ...directories };
-              const nextExpanded = new Set(expanded);
-              let changedDirectories = (nextDirectories[''] ?? workspace.children)
+              const loadedDirectories = {};
+              const expandedDirectories = new Set();
+              let changedDirectories = (directories[''] ?? workspace.children)
                 .filter((node) => (
                   node.type === 'directory' && gitVisibleStatuses.has(node.status)
                 ));
 
               try {
                 while (changedDirectories.length > 0) {
-                  changedDirectories.forEach((node) => nextExpanded.add(node.path));
-                  const unloadedDirectories = changedDirectories.filter((node) => (
-                    !nextDirectories[node.path]
-                  ));
+                  changedDirectories.forEach((node) => expandedDirectories.add(node.path));
+                  const unloadedDirectories = changedDirectories.filter((node) => !directories[node.path]);
                   const loadedChildren = await Promise.all(unloadedDirectories.map((node) => (
                     window.chatApp.files.directory({
                       folderPath: project.path,
                       directoryPath: node.path,
                     })
                   )));
+                  if (request !== gitFilterRequest.current) return;
                   unloadedDirectories.forEach((node, index) => {
-                    nextDirectories[node.path] = loadedChildren[index];
+                    loadedDirectories[node.path] = loadedChildren[index];
                   });
                   changedDirectories = changedDirectories.flatMap((node) => (
-                    nextDirectories[node.path]?.filter((child) => (
+                    (loadedDirectories[node.path] ?? directories[node.path])?.filter((child) => (
                       child.type === 'directory' && gitVisibleStatuses.has(child.status)
                     )) ?? []
                   ));
                 }
-                setDirectories(nextDirectories);
-                setExpanded(nextExpanded);
+                setDirectories((current) => ({ ...loadedDirectories, ...current }));
+                setExpanded((current) => new Set([...current, ...expandedDirectories]));
               } catch (nextError) {
-                setError(nextError instanceof Error ? nextError.message : String(nextError));
+                if (request === gitFilterRequest.current) {
+                  setError(nextError instanceof Error ? nextError.message : String(nextError));
+                }
               }
             }}
           >
@@ -794,7 +860,7 @@ export function FilesPanel({
           ) : null}
         </label>
         <div
-          className="files-tree"
+          className="files-tree file-browser-tree"
           role={hasSearch ? 'region' : 'tree'}
           aria-label={hasSearch ? 'File search results' : `Files in ${project.path}`}
         >
@@ -802,6 +868,23 @@ export function FilesPanel({
             <div className="files-loading">
               <LoaderCircle className="spin" size={16} aria-hidden="true" />
               <span>Scanning files and Git repositories...</span>
+            </div>
+          )}
+          {preview?.kind === 'diff' && (hasSearch || !diffInTree) && (
+            <div className="files-current-diff">
+              <div className="files-root-label">Current diff</div>
+              <div
+                className="files-tree-node file-browser-row selected"
+                role={hasSearch ? undefined : 'treeitem'}
+                aria-current={hasSearch ? 'true' : undefined}
+                aria-selected={hasSearch ? undefined : true}
+                aria-level={hasSearch ? undefined : 1}
+                title={selectedPath}
+              >
+                <span className="file-browser-chevron" aria-hidden="true" />
+                <FileIcon dark={dark} node={{ name: preview.name, type: 'file' }} />
+                <span className="files-node-name">{preview.name}</span>
+              </div>
             </div>
           )}
           {!hasSearch && workspace && (
@@ -816,7 +899,7 @@ export function FilesPanel({
                 <span>{workspace.name}</span>
               </div>
               {renderNodes(directories[''] ?? [])}
-              {gitOnly && !(directories[''] ?? []).some((node) => gitVisibleStatuses.has(node.status)) && (
+              {gitOnly && !(directories[''] ?? []).some(isVisibleNode) && (
                 <span className="files-tree-message">No Git changes</span>
               )}
             </div>
@@ -919,18 +1002,22 @@ export function FilesPanel({
         </div>
       </div>
 
-      <div className="files-preview">
+      <FileListResizer controls={explorerId} />
+      <div className="files-preview file-browser-detail">
         {selectedPath ? (
           <>
-            <header className="files-preview-header">
+            <header className="files-preview-header file-browser-header">
               <button
                 className="files-preview-back"
                 type="button"
                 aria-label="Back to files"
                 title="Back to files"
                 onClick={() => {
+                  previewRequest.current += 1;
                   setSelectedPath('');
                   setPreview(null);
+                  setLoadingPath('');
+                  setSelectionAction(null);
                   setPreviewLine(null);
                   setPreviewLineTo(null);
                 }}
@@ -977,12 +1064,12 @@ export function FilesPanel({
                 </div>
               ) : preview?.kind === 'text' ? (
                 <pre
-                  className="files-code"
+                  className="files-code file-browser-code"
                   tabIndex={0}
                   aria-label={`Read-only preview of ${preview.name}`}
                   onMouseUp={updateSelectionAction}
                   onKeyUp={updateSelectionAction}
-                  onScroll={() => setSelectionAction(null)}
+                  onScroll={() => setSelectionAction((current) => current?.annotating ? current : null)}
                 >
                   {preview.content.split('\n').map((line, index) => (
                     <span
@@ -1007,12 +1094,12 @@ export function FilesPanel({
                 </pre>
               ) : preview?.kind === 'diff' ? (
                 <pre
-                  className={`files-code files-diff diff-highlight language-${previewLanguage}`}
+                  className={`files-code file-browser-code files-diff diff-highlight language-${previewLanguage}`}
                   tabIndex={0}
                   aria-label={`Diff for ${preview.name}`}
                   onMouseUp={updateSelectionAction}
                   onKeyUp={updateSelectionAction}
-                  onScroll={() => setSelectionAction(null)}
+                  onScroll={() => setSelectionAction((current) => current?.annotating ? current : null)}
                 >
                   {preview.content ? (
                     <code
@@ -1067,13 +1154,32 @@ export function FilesPanel({
       </div>
 
       <Presence when={selectionAction}>{(selectionAction) => createPortal(
-        <Overlay
+        selectionAction.annotating ? (
+          <SelectionAnnotation
+            selection={selectionAction}
+            placeholder="Add a comment..."
+            onClose={() => {
+              panelRef.current?.querySelector('.files-code')?.focus({ preventScroll: true });
+              closeSelection();
+            }}
+            onSubmit={(comment) => {
+              onAddToChat?.(selectionAttachment(selectionAction, comment));
+              closeSelection();
+            }}
+          />
+        ) : <Overlay
           className="selection-action-group"
           role="toolbar"
           aria-label="Selected code actions"
           style={{ left: selectionAction.left, top: selectionAction.top }}
-          onMouseDown={(event) => event.preventDefault()}
+          onPointerDown={(event) => event.preventDefault()}
         >
+          {onAddToChat && (
+            <button type="button" onClick={() => setSelectionAction((current) => current && { ...current, annotating: true })}>
+              <PencilLine size={13} aria-hidden="true" />
+              <span>Annotate</span>
+            </button>
+          )}
           {[
             [onAddToChat, MessageSquarePlus, 'Mention on Chat'],
             [onAskInSideChat, MessagesSquare, 'Ask in Side Chat'],
@@ -1088,31 +1194,8 @@ export function FilesPanel({
               key={label}
               type="button"
               onClick={() => {
-                const lineRange = selectionAction.lineTo === selectionAction.lineFrom
-                  ? `L${selectionAction.lineFrom}`
-                  : `L${selectionAction.lineFrom}-${selectionAction.lineTo}`;
-                const citationPath = `${selectedPath.replaceAll('\\', '/')}:${lineRange}`;
-                const escapedContent = selectionAction.content
-                  .replaceAll('&', '&amp;')
-                  .replaceAll('<', '&lt;')
-                  .replaceAll('>', '&gt;');
-                callback({
-                  id: crypto.randomUUID(),
-                  kind: 'context_marker',
-                  markerType: 'file_citation',
-                  name: `${preview.name}:${lineRange}`,
-                  size: 0,
-                  filepath: absoluteWorkspacePath(project.path, selectedPath),
-                  lineFrom: selectionAction.lineFrom,
-                  lineTo: selectionAction.lineTo,
-                  charFrom: selectionAction.charFrom,
-                  charTo: selectionAction.charTo,
-                  text: `<file-citation path="${escapeXmlAttribute(citationPath)}">${
-                    escapedContent
-                  }</file-citation>`,
-                });
-                setSelectionAction(null);
-                window.getSelection()?.removeAllRanges();
+                callback(selectionAttachment(selectionAction));
+                closeSelection();
               }}
             >
               <Icon size={13} aria-hidden="true" />

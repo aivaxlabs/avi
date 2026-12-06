@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export function PanelResizer({
   label,
@@ -8,11 +8,20 @@ export function PanelResizer({
   max,
   direction,
   cssVariable,
+  containerSelector = '.app-shell',
   onChange,
   onCommit,
 }) {
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef(null);
+
+  useEffect(() => () => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.frameId !== null) cancelAnimationFrame(drag.frameId);
+    dragRef.current = null;
+    document.body.classList.remove('panel-resizing');
+  }, []);
 
   function finishResize(event) {
     if (dragRef.current?.pointerId !== event.pointerId) return;
@@ -20,7 +29,7 @@ export function PanelResizer({
     if (frameId !== null) cancelAnimationFrame(frameId);
     shell.style.setProperty(cssVariable, `${nextValue}px`);
     onChange(nextValue);
-    onCommit(nextValue);
+    onCommit?.(nextValue);
     dragRef.current = null;
     setDragging(false);
     document.body.classList.remove('panel-resizing');
@@ -39,7 +48,9 @@ export function PanelResizer({
       aria-valuetext={`${value} pixels`}
       tabIndex={0}
       onPointerDown={(event) => {
-        if (event.button !== 0) return;
+        if (event.button !== 0 || dragRef.current) return;
+        const shell = event.currentTarget.closest(containerSelector);
+        if (!shell) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture(event.pointerId);
         dragRef.current = {
@@ -48,7 +59,7 @@ export function PanelResizer({
           startValue: value,
           value,
           frameId: null,
-          shell: event.currentTarget.closest('.app-shell'),
+          shell,
         };
         setDragging(true);
         document.body.classList.add('panel-resizing');
@@ -91,7 +102,7 @@ export function PanelResizer({
         event.preventDefault();
         const clampedValue = Math.round(Math.max(min, Math.min(max, nextValue)));
         onChange(clampedValue);
-        onCommit(clampedValue);
+        onCommit?.(clampedValue);
       }}
     />
   );

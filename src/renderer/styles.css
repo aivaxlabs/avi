@@ -8528,32 +8528,13 @@ button svg {
 /* components\files-panel.xcss */
 .files-panel {
     height: 100%;
-    min-width: 0;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(190px, 38%) minmax(0, 1fr);
     overflow: hidden;
     container-type: inline-size;
-}
-
-.files-panel .files-explorer, .files-panel .files-preview {
-    min-width: 0;
-    min-height: 0;
 }
 
 .files-panel .files-explorer {
     display: grid;
     grid-template-rows: 48px 38px minmax(0, 1fr);
-    border-right: 1px solid var(--border-color);
-}
-
-.files-panel .files-explorer-header, .files-panel .files-preview-header {
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 6px 10px;
-    border-bottom: 1px solid var(--border-color);
 }
 
 .files-panel .files-explorer-header > span, .files-panel .files-preview-header > span {
@@ -8567,11 +8548,6 @@ button svg {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-.files-panel .files-explorer-header strong, .files-panel .files-preview-header strong {
-    color: var(--text-1);
-    font-weight: 600;
 }
 
 .files-panel .files-explorer-header small, .files-panel .files-preview-header small {
@@ -8682,8 +8658,7 @@ button svg {
 .files-panel .files-tree {
     min-width: 0;
     min-height: 0;
-    padding: 7px 4px 12px;
-    overflow: auto;
+    padding: 4px 0 12px;
 }
 
 .files-panel .files-root {
@@ -8715,37 +8690,11 @@ button svg {
 .files-panel .files-tree-node {
     width: 100%;
     min-width: max-content;
-    height: 27px;
     display: grid;
-    grid-template-columns: 14px 16px minmax(80px, 1fr) auto auto;
-    align-items: center;
-    gap: 4px;
-    padding: 0 7px 0 calc(7px + var(--files-depth) * 14px);
-    color: var(--text-2);
-    background: transparent;
-    border-radius: 5px;
+    grid-template-columns: 14px 14px minmax(80px, 1fr) auto auto;
     text-align: left;
     transition: color 140ms var(--base-transition),
       background 140ms var(--base-transition);
-}
-
-.files-panel .files-tree-node:hover {
-    color: var(--text-1);
-    background: var(--item-hover);
-}
-
-.files-panel .files-tree-node:active {
-    background: var(--item-active);
-}
-
-.files-panel .files-tree-node:focus-visible {
-    outline: 2px solid var(--text-3);
-    outline-offset: -2px;
-}
-
-.files-panel .files-tree-node.selected {
-    color: var(--text-1);
-    background: var(--item-active);
 }
 
 .files-panel .files-tree-node.status-untracked .files-node-name, .files-panel .files-tree-node.status-untracked .files-status {
@@ -8768,7 +8717,7 @@ button svg {
     opacity: .62;
 }
 
-.files-panel .files-node-chevron, .files-panel .files-node-icon {
+.files-panel .files-node-icon {
     width: 14px;
     height: 14px;
     display: grid;
@@ -8804,7 +8753,7 @@ button svg {
     height: 25px;
     display: flex;
     align-items: center;
-    padding-left: calc(41px + var(--files-depth) * 14px);
+    padding-left: calc(43px + var(--file-tree-depth, 0) * var(--file-tree-indent));
     color: var(--text-3);
     font-size: .9rem;
 }
@@ -8919,7 +8868,6 @@ button svg {
 .files-panel .files-preview {
     display: grid;
     grid-template-rows: 48px minmax(0, 1fr);
-    background: var(--background-0);
 }
 
 .files-panel .files-preview > .files-panel-state {
@@ -8946,19 +8894,7 @@ button svg {
     width: 100%;
     height: 100%;
     margin: 0;
-    padding: 8px 0 24px;
-    overflow: auto;
-    color: var(--text-1);
-    background: var(--background-0);
-    font-family: var(--font-code);
-    font-size: .9rem;
-    line-height: 1.55;
-    tab-size: 2;
-}
-
-.files-panel .files-code:focus-visible {
-    outline: 2px solid var(--text-3);
-    outline-offset: -2px;
+    padding: 0 0 24px;
 }
 
 .files-panel .files-code-line {
@@ -9054,8 +8990,10 @@ button svg {
 
 .selection-action-group {
     position: fixed;
-    height: 30px;
+    min-height: 30px;
+    max-width: calc(100vw - 16px);
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: stretch;
     z-index: 125;
     color: var(--text-1);
@@ -9078,6 +9016,7 @@ button svg {
     align-items: center;
     justify-content: center;
     gap: 5px;
+    min-height: 28px;
     padding: 0 8px;
     color: inherit;
     background: transparent;
@@ -9153,6 +9092,10 @@ button svg {
 }
 
 @container (max-width: 520px) {
+    .files-panel > .file-list-resizer {
+        display: none;
+    }
+
     .files-panel .files-explorer {
         grid-column: 1 / -1;
     }
@@ -10320,8 +10263,6 @@ button svg {
     flex: 1;
     min-width: 0;
     min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(170px, 29%) minmax(0, 1fr);
 }
 
 .git-review-panel > .git-review-workspace > .git-review-navigation {
@@ -10329,8 +10270,6 @@ button svg {
     min-width: 0;
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--border-color);
-    background: var(--background-1);
 }
 
 .git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-commit {
@@ -10386,35 +10325,15 @@ button svg {
 .git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-tree {
     min-height: 0;
     flex: 1;
-    overflow: auto;
-    overscroll-behavior: contain;
 }
 
 .git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-tree .git-review-tree-row {
     position: absolute;
     left: 0;
     right: 0;
-    height: 28px;
     display: flex;
-    align-items: center;
-    gap: 5px;
-    padding-right: 5px;
     cursor: pointer;
     user-select: none;
-}
-
-.git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-tree .git-review-tree-row:hover {
-    background: var(--item-hover);
-}
-
-.git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-tree .git-review-tree-row.selected {
-    background: var(--item-active);
-    color: var(--text-1);
-}
-
-.git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-tree .git-review-tree-row:focus-visible {
-    outline: 1px solid var(--primary-color);
-    outline-offset: -1px;
 }
 
 .git-review-panel > .git-review-workspace > .git-review-navigation > .git-review-tree .git-review-tree-row > svg {
@@ -10470,22 +10389,12 @@ button svg {
     flex-direction: column;
 }
 
-.git-review-panel > .git-review-workspace > .git-review-detail > .git-review-file-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 36px;
-    padding: 5px 10px;
-    border-bottom: 1px solid var(--border-color);
-}
-
 .git-review-panel > .git-review-workspace > .git-review-detail > .git-review-file-header > strong {
     flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: 500;
 }
 
 .git-review-panel > .git-review-workspace > .git-review-detail > .git-review-file-header > select {
@@ -10504,36 +10413,25 @@ button svg {
     min-width: 0;
     min-height: 0;
     flex: 1;
-    overflow: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-}
-
-.git-diff-viewer > .git-diff-scroll:focus-visible {
-    outline: 1px solid var(--primary-color);
-    outline-offset: -1px;
 }
 
 .git-diff-viewer > .git-diff-scroll > .git-diff-lines {
     min-width: 100%;
     width: max-content;
-    font-family: var(--font-code);
-    font-size: var(--font-sm);
-    line-height: 22px;
 }
 
 .git-diff-viewer > .git-diff-scroll > .git-diff-lines > .git-diff-line {
     display: flex;
-    height: 22px;
+    min-height: 1lh;
     min-width: 100%;
 }
 
 .git-diff-viewer > .git-diff-scroll > .git-diff-lines > .git-diff-line.added {
-    background: color-mix(in srgb, var(--success-color) 14%, transparent);
+    background: var(--diff-added-bg);
 }
 
 .git-diff-viewer > .git-diff-scroll > .git-diff-lines > .git-diff-line.deleted {
-    background: color-mix(in srgb, var(--danger-color) 14%, transparent);
+    background: var(--diff-removed-bg);
 }
 
 .git-diff-viewer > .git-diff-scroll > .git-diff-lines > .git-diff-line > .git-diff-number {
@@ -10557,7 +10455,6 @@ button svg {
     display: block;
     white-space: pre;
     padding-right: 22px;
-    tab-size: 4;
     font: inherit;
     color: var(--text-1);
 }
@@ -10629,10 +10526,6 @@ button svg {
     pointer-events: none;
     background: color-mix(in srgb, var(--text-2) 16%, transparent);
     border-block: 1px solid color-mix(in srgb, var(--text-2) 35%, transparent);
-}
-
-::highlight(git-review-selection) {
-    background-color: color-mix(in srgb, var(--primary-color) 30%, transparent);
 }
 
 .git-review-empty {
@@ -10864,10 +10757,6 @@ button svg {
 }
 
 @container (max-width: 480px) {
-    .git-review-panel > .git-review-workspace {
-        grid-template-columns: minmax(120px, 40%) minmax(0, 1fr);
-    }
-
     .git-review-branch {
         display: none;
     }
@@ -11406,6 +11295,32 @@ html.quick-chat-window .message-action-icon[title="Fork"] {
     margin-bottom: 6px;
     padding-bottom: 6px;
     border-bottom: 1px solid var(--border-color);
+}
+
+.trailing-messages {
+    margin-top: 1em;
+}
+
+.trailing-messages-separator {
+    margin: 0 0 8px;
+    border: 0;
+    border-top: 1px solid var(--border-color);
+}
+
+.worked-block.trailing-message {
+    margin-bottom: 0;
+    padding-bottom: 0;
+    border-bottom: 0;
+}
+
+.worked-block.trailing-message + .markdown-body {
+    opacity: .7;
+    margin-top: .5em;
+    transition: .3s var(--base-transition);
+}
+
+.worked-block.trailing-message + .markdown-body:hover {
+    opacity: 1;
 }
 
 .worked-summary {
@@ -18439,6 +18354,110 @@ input:not([type="checkbox"]):not([type="radio"]), textarea:not([readonly]), sele
 .code-block .token.italic, .files-code .token.italic, .git-diff-lines .token.italic, .tool-details pre .token.italic {
     font-style: italic;
 }
+/* components\file-browser.xcss */
+.file-browser-split {
+    --file-tree-indent: 14px;
+    display: grid;
+    grid-template-columns: clamp(min(180px, 40%), var(--file-list-width, 33%), 60%) 1px minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+}
+
+.file-browser-split > .file-browser-navigation, .file-browser-split > .file-browser-detail {
+    min-width: 0;
+    min-height: 0;
+}
+
+.file-browser-split > .file-browser-navigation {
+    background: var(--background-1);
+}
+
+.file-browser-split > .file-browser-detail {
+    background: var(--background-0);
+}
+
+.file-browser-split > .file-list-resizer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    background: var(--border-color);
+}
+
+.file-browser-split .file-browser-header {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.file-browser-split .file-browser-header strong {
+    color: var(--text-1);
+    font-weight: 600;
+}
+
+.file-browser-split .file-browser-tree {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+}
+
+.file-browser-split .file-browser-row {
+    height: 28px;
+    align-items: center;
+    gap: 4px;
+    padding: 0 7px 0 calc(7px + var(--file-tree-depth, 0) * var(--file-tree-indent));
+    color: var(--text-2);
+    background: transparent;
+    border-radius: 5px;
+    font-size: 1rem;
+}
+
+.file-browser-split .file-browser-row:hover {
+    color: var(--text-1);
+    background: var(--item-hover);
+}
+
+.file-browser-split .file-browser-row.selected, .file-browser-split .file-browser-row:active {
+    color: var(--text-1);
+    background: var(--item-active);
+}
+
+.file-browser-split .file-browser-row:focus-visible {
+    outline: 2px solid var(--text-3);
+    outline-offset: -2px;
+}
+
+.file-browser-split .file-browser-row > .file-browser-chevron {
+    width: 14px;
+    height: 14px;
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    color: var(--text-3);
+}
+
+.file-browser-code {
+    color: var(--text-1);
+    background: var(--background-0);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    font-family: var(--font-code);
+    font-size: .9rem;
+    line-height: 20px;
+    tab-size: 4;
+}
+
+.file-browser-code:focus-visible {
+    outline: 2px solid var(--text-3);
+    outline-offset: -2px;
+}
+
+::highlight(files-code-selection), ::highlight(git-review-selection) {
+    background-color: color-mix(in srgb, var(--primary-color) 30%, transparent);
+}
 /* themes\tokyo-night.xcss */
 [data-theme="tokyo-night"] {
     --primary-color: #2959aa;
@@ -19728,6 +19747,82 @@ input:not([type="checkbox"]):not([type="radio"]), textarea:not([readonly]), sele
         animation: none;
         filter: none;
     }
+}
+/* components\chat-secret.xcss */
+.chat-secret {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    min-width: 0;
+    max-width: 100%;
+    width: fit-content;
+    padding: 4px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--control-radius-multiline);
+    background: var(--background-2);
+    color: var(--text-1);
+    font-size: var(--font-xs);
+}
+
+.chat-secret.is-inline {
+    display: inline-flex;
+    vertical-align: baseline;
+    padding: 1px 5px;
+}
+
+.chat-secret > .chat-secret-label, .chat-secret > .chat-secret-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.chat-secret > .chat-secret-actions > .chat-secret-view {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.chat-secret > .chat-secret-actions > .chat-secret-view > .chat-secret-menu {
+    inset-block-start: 100%;
+    inset-inline-end: 0;
+}
+
+.chat-secret > .chat-secret-actions button:not(.dropdown-menu-item) {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 5px;
+    border-radius: var(--control-radius);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+}
+
+.chat-secret > .chat-secret-actions button:not(.dropdown-menu-item):hover:not(:disabled) {
+    background: var(--item-hover);
+}
+
+.chat-secret > .chat-secret-actions button:not(.dropdown-menu-item):focus-visible {
+    outline: 2px solid var(--control-focus-ring);
+    outline-offset: 1px;
+}
+
+.chat-secret > .chat-secret-actions button:not(.dropdown-menu-item):disabled {
+    opacity: 0.6;
+}
+
+.chat-secret > code[hidden] {
+    display: none;
+}
+
+.chat-secret > code {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+.chat-secret:not(.is-inline) > code:not([hidden]) {
+    flex-basis: 100%;
 }
 /* themes\code.xcss */
 [data-theme="code"] {

@@ -13,6 +13,7 @@ import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-yaml';
 import { buildGitDiff, expandGitDiff } from '../lib/git-review.js';
 import { Overlay, Presence } from './Overlay.jsx';
+import { SelectionAnnotation } from './SelectionAnnotation.jsx';
 
 const languages = { js: 'javascript', mjs: 'javascript', jsx: 'jsx', ts: 'typescript', tsx: 'tsx', cs: 'csharp', css: 'css', xcss: 'css', html: 'markup', xml: 'markup', json: 'json', md: 'markdown', sh: 'bash', yml: 'yaml', yaml: 'yaml' };
 const escapeXml = (value) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
@@ -46,7 +47,6 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
   const model = useMemo(() => buildGitDiff(file), [file]);
   const [expanded, setExpanded] = useState({});
   const [selection, setSelection] = useState(null);
-  const [annotation, setAnnotation] = useState('');
   const scroller = useRef(null);
   const thumb = useRef(null);
   const selectionRange = useRef(null);
@@ -106,13 +106,13 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
     if (globalThis.CSS?.highlights && globalThis.Highlight && selectionRange.current) CSS.highlights.set('git-review-selection', new Highlight(selectionRange.current));
     const close = (event) => {
       if (event.type === 'keydown' && event.key !== 'Escape') return;
-      if (event.target.closest?.('.selection-action-group, .git-review-annotation')) return;
+      if (event.type === 'pointerdown' && event.target.closest?.('.selection-action-group, .git-review-annotation')) return;
+      if (event.type === 'keydown' && selection.annotating) scroller.current?.focus({ preventScroll: true });
       setSelection(null);
-      setAnnotation('');
     };
     document.addEventListener('pointerdown', close);
     document.addEventListener('keydown', close);
-    window.addEventListener('resize', close);
+    if (!selection.annotating) window.addEventListener('resize', close);
     return () => {
       CSS.highlights?.delete('git-review-selection');
       document.removeEventListener('pointerdown', close);
@@ -122,7 +122,7 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
   }, [selection]);
 
   return <div className="git-diff-viewer">
-    <div className="git-diff-scroll" ref={scroller} tabIndex={0} role="region" aria-label={`Changes in ${file.path}`}>
+    <div className="git-diff-scroll file-browser-code" ref={scroller} tabIndex={0} role="region" aria-label={`Changes in ${file.path}`}>
       {file.binary || !file.diff ? <div className="git-review-empty">{file.message || (file.binary ? 'Binary file changed' : 'No textual changes in this view.')}</div>
         : <DiffRows rows={rows} language={Prism.languages[language] ? language : null} onExpand={onExpand} onSelection={onSelection} />}
     </div>
@@ -143,15 +143,20 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
         onClick={() => scroller.current.querySelector(`[data-row-index="${marker.start}"]`)?.scrollIntoView({ block: 'center' })} />)}
       <div className="git-diff-map-thumb" ref={thumb} />
     </div>
-    <Presence when={selection}>{(selection) => createPortal(selection.annotating ? <Overlay as="form" className="git-review-annotation" style={{ left: selection.left, top: selection.top }} onSubmit={(event) => {
-      event.preventDefault();
-      if (!annotation.trim()) return;
-      onAddToChat?.(gitReviewAttachment(repository, file.path, selection.content, annotation.trim(), selection.range));
-      setSelection(null); setAnnotation('');
-    }}>
-      <textarea autoFocus aria-label="Review comment" value={annotation} onChange={(event) => setAnnotation(event.target.value)} placeholder="Add a review comment..." rows={3} />
-      <footer><button type="button" onClick={() => { setSelection(null); setAnnotation(''); }}>Cancel</button><button type="submit" disabled={!annotation.trim()}>Add to chat</button></footer>
-    </Overlay> : <Overlay className="selection-action-group" role="toolbar" aria-label="Selected diff actions" style={{ left: selection.left, top: selection.top }} onPointerDown={(event) => event.preventDefault()}>
+    <Presence when={selection}>{(selection) => createPortal(selection.annotating ? (
+      <SelectionAnnotation
+        selection={selection}
+        placeholder="Add a review comment..."
+        onClose={() => {
+          scroller.current?.focus({ preventScroll: true });
+          setSelection(null);
+        }}
+        onSubmit={(comment) => {
+          onAddToChat?.(gitReviewAttachment(repository, file.path, selection.content, comment, selection.range));
+          setSelection(null);
+        }}
+      />
+    ) : <Overlay className="selection-action-group" role="toolbar" aria-label="Selected diff actions" style={{ left: selection.left, top: selection.top }} onPointerDown={(event) => event.preventDefault()}>
       <button type="button" disabled={!onAddToChat} onClick={() => setSelection((current) => ({ ...current, annotating: true }))}><PencilLine size={13} />Annotate</button>
       <button type="button" disabled={!onAddToChat} onClick={() => { onAddToChat(gitReviewAttachment(repository, file.path, selection.content, '', selection.range)); setSelection(null); }}><MessageSquarePlus size={13} />Add to chat</button>
       {onAskInSideChat && <button type="button" onClick={() => { onAskInSideChat(gitReviewAttachment(repository, file.path, selection.content, '', selection.range)); setSelection(null); }}><MessagesSquare size={13} />Side chat</button>}

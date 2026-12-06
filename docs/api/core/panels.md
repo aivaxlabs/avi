@@ -6,6 +6,8 @@ Runtime panels remain declarative. Plugins cannot inject React components, HTML 
 
 The desktop preload bridge exposes `files.read`, `files.open`, `files.reveal`, and `files.copyPath` through the existing logical `files:*` handlers. Their payload contains `folderPath`, `filePath`, and optional `allowExternalReference`. Absolute paths and `file://` URLs require `allowExternalReference: true`; relative traversal remains rejected without that opt-in. The desktop requests confirmation before enabling it. `files.reveal` resolves the physical path before selecting the item in the OS file manager. `shell.openTerminal(targetPath)` starts the configured interactive shell with that working directory, not a one-shot command.
 
+Selecting code in a Files preview or diff lets the user add a contextual citation to the chat composer. **Annotate** attaches the selected excerpt and a comment without sending a message or changing the file. Opening a diff reveals its file in the navigation tree when available; otherwise the panel shows it under **Current diff**. The Files and Git Review navigation columns are resizable in split view.
+
 These desktop operations are not new plugin capabilities or remotely exposed RPC methods; the public plugin panel registration contract below is unchanged.
 
 ## Built-in desktop Git Review actions

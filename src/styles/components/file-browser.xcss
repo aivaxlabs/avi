@@ -1,0 +1,106 @@
+.file-browser-split {
+  --file-tree-indent: 14px;
+  display: grid;
+  grid-template-columns: clamp(min(180px, 40%), var(--file-list-width, 33%), 60%) 1px minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+
+  > .file-browser-navigation,
+  > .file-browser-detail {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  > .file-browser-navigation {
+    background: var(--background-1);
+  }
+
+  > .file-browser-detail {
+    background: var(--background-0);
+  }
+
+  > .file-list-resizer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    background: var(--border-color);
+  }
+
+  .file-browser-header {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--border-color);
+
+    strong {
+      color: var(--text-1);
+      font-weight: 600;
+    }
+  }
+
+  .file-browser-tree {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .file-browser-row {
+    height: 28px;
+    align-items: center;
+    gap: 4px;
+    padding: 0 7px 0 calc(7px + var(--file-tree-depth, 0) * var(--file-tree-indent));
+    color: var(--text-2);
+    background: transparent;
+    border-radius: 5px;
+    font-size: 1rem;
+
+    &:hover {
+      color: var(--text-1);
+      background: var(--item-hover);
+    }
+
+    &.selected,
+    &:active {
+      color: var(--text-1);
+      background: var(--item-active);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--text-3);
+      outline-offset: -2px;
+    }
+
+    > .file-browser-chevron {
+      width: 14px;
+      height: 14px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      color: var(--text-3);
+    }
+  }
+}
+
+.file-browser-code {
+  color: var(--text-1);
+  background: var(--background-0);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  font-family: var(--font-code);
+  font-size: .9rem;
+  line-height: 20px;
+  tab-size: 4;
+
+  &:focus-visible {
+    outline: 2px solid var(--text-3);
+    outline-offset: -2px;
+  }
+}
+
+::highlight(files-code-selection),
+::highlight(git-review-selection) {
+  background-color: color-mix(in srgb, var(--primary-color) 30%, transparent);
+}

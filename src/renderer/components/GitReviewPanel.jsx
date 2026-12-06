@@ -5,8 +5,9 @@ import {
   RotateCcw, Sparkles, SquareArrowOutUpRight, X,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
+import { FileListResizer } from './FileListResizer.jsx';
 import { GitReviewDiff, gitReviewAttachment } from './GitReviewDiff.jsx';
 import { buildGitTree, flattenGitTree } from '../lib/git-review.js';
 import { Overlay, Presence } from './Overlay.jsx';
@@ -41,13 +42,13 @@ const GitTree = memo(function GitTree({ files, selected, staged, onSelect, onMen
     if (target) { target.focus({ preventScroll: true }); pendingFocus.current = null; }
   }, [viewport, rows]);
   const toggle = (node) => setCollapsed((current) => new Map(current).set(node.key, !(current.get(node.key) ?? (node.path !== '.' && node.count > 100))));
-  return <div className="git-review-tree" ref={ref} role="tree" aria-label="Changed files" onScroll={(event) => {
+  return <div className="git-review-tree file-browser-tree" ref={ref} role="tree" aria-label="Changed files" onScroll={(event) => {
     const top = event.currentTarget.scrollTop;
     setViewport((value) => ({ ...value, top }));
   }}><div style={{ height: rows.length * 28, position: 'relative' }}>
     {rows.slice(start, end).map(({ node, depth }, position) => {
       const isCollapsed = collapsed.get(node.key) ?? (node.path !== '.' && node.count > 100);
-      return <div key={node.key} className={`git-review-tree-row${selected === node.path && staged === (node.group === 'staged') ? ' selected' : ''}`} style={{ top: (start + position) * 28, paddingLeft: 7 + depth * 12 }}
+      return <div key={node.key} className={`git-review-tree-row file-browser-row${selected === node.path && staged === (node.group === 'staged') ? ' selected' : ''}`} style={{ top: (start + position) * 28, '--file-tree-depth': depth }}
         role="treeitem" aria-level={depth + 1} aria-selected={selected === node.path && staged === (node.group === 'staged')} aria-expanded={node.directory ? !isCollapsed : undefined}
         tabIndex={0} data-git-path={node.path} data-git-key={node.key} data-git-group={node.group}
         onClick={() => node.directory ? toggle(node) : onSelect(node.path, node.group === 'staged')}
@@ -67,7 +68,10 @@ const GitTree = memo(function GitTree({ files, selected, staged, onSelect, onMen
             setViewport((value) => ({ ...value, top: ref.current.scrollTop }));
           }
         }}>
-        {node.directory ? <>{isCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<Folder size={14} /></> : <FileDiff size={14} />}
+        <span className="file-browser-chevron" aria-hidden="true">
+          {node.directory && (isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />)}
+        </span>
+        {node.directory ? <Folder size={14} /> : <FileDiff size={14} />}
         <span className="git-review-tree-name" title={node.path}>{node.name}</span>
         {!node.directory && <span className={`git-review-file-status status-${node.status}`} title={node.status}>{badges[node.status]}</span>}
         {!node.directory && node.staged && <span className="git-review-staged" title="Has staged changes">●</span>}
@@ -113,6 +117,7 @@ export const GitReviewPanel = memo(function GitReviewPanel({ conversationId, mod
   const [menu, setMenu] = useState(null);
   const [dialog, setDialog] = useState(null);
   const [revision, setRevision] = useState(0);
+  const navigationId = useId();
   const menuRef = useRef(null);
   const scope = useRef(0);
   const operation = useRef(false);
@@ -268,8 +273,8 @@ export const GitReviewPanel = memo(function GitReviewPanel({ conversationId, mod
     {error && <div className="git-review-notice error" role="alert"><AlertTriangle size={15} /><span>{error}</span><button type="button" aria-label="Dismiss error" onClick={() => setError('')}><X size={13} /></button></div>}
     {(busy || loading) && <div className="git-review-notice" role="status"><LoaderCircle className="spin" size={15} aria-hidden="true" /><span>{busy || (catalog ? 'Refreshing changes...' : 'Finding repositories...')}</span></div>}
     {notice && !busy && !loading && <div className="git-review-notice" role="status"><Check size={15} /><span>{notice}</span><button type="button" aria-label="Dismiss notice" onClick={() => setNotice('')}><X size={13} /></button></div>}
-    <div className="git-review-workspace">
-      <aside className="git-review-navigation">
+    <div className="git-review-workspace file-browser-split">
+      <aside className="git-review-navigation file-browser-navigation" id={navigationId}>
         <form className="git-review-commit" onSubmit={(event) => { event.preventDefault(); perform('commit', undefined, { message }); }}>
           <label htmlFor="git-commit-message">Commit message</label>
           <div><textarea id="git-commit-message" value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Message for staged changes" rows={2} disabled={busy} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); if (message.trim() && stagedCount) perform('commit', undefined, { message }); } }} />
@@ -284,8 +289,9 @@ export const GitReviewPanel = memo(function GitReviewPanel({ conversationId, mod
         {activeIndex ? <GitTree key={repositoryPath} files={activeIndex.files} selected={selected} staged={staged} onSelect={onSelect} onMenu={onMenu} onAction={perform} busy={busy || loading} />
           : <div className="git-review-empty">{loading ? 'Loading changes...' : 'Choose a repository.'}</div>}
       </aside>
-      <section className="git-review-detail">
-        <header className="git-review-file-header"><strong title={selected}>{selected || 'Changes'}</strong><select className="select" aria-label="Diff scope" value={staged ? 'staged' : 'all'} onChange={(event) => setStaged(event.target.value === 'staged')}><option value="all">Unstaged</option><option value="staged">Staged changes</option></select></header>
+      <FileListResizer controls={navigationId} />
+      <section className="git-review-detail file-browser-detail">
+        <header className="git-review-file-header file-browser-header"><strong title={selected}>{selected || 'Changes'}</strong><select className="select" aria-label="Diff scope" value={staged ? 'staged' : 'all'} onChange={(event) => setStaged(event.target.value === 'staged')}><option value="all">Unstaged</option><option value="staged">Staged changes</option></select></header>
         {fileLoading ? <div className="git-review-empty" role="status"><LoaderCircle className="spin" size={18} aria-hidden="true" />Loading file changes...</div> : file && activeIndex ? <GitReviewDiff key={`${repositoryPath}:${selected}:${staged}:${revision}`} repository={activeIndex} file={file} onAddToChat={onAddToChat} onAskInSideChat={onAskInSideChat} onQuickQuestion={onQuickQuestion} />
           : <div className="git-review-empty"><GitBranch size={22} /><strong>{activeIndex?.files.length ? 'Select a changed file' : 'Working tree clean'}</strong></div>}
       </section>
