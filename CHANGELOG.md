@@ -3,13 +3,22 @@
 ## [Canary]
 
 ### Added
+- **Question inactivity timeout** — configure 30 seconds, 2 minutes (default), 10 minutes, or Never under **Settings → Tuning** for new chat and Quick Chat questions. Activity inside the question card resets the timer; Plan-mode questions remain indefinite.
+- **Focused bot chat** — timestamp dividers mark each local day and the first unread message using the system clock format. When both coincide, only one divider appears.
+- **Files annotations** — select text in a file preview or diff and use **Annotate** to add the excerpt and your comment to the chat composer.
+- **Resizable file lists** — drag the divider or use the keyboard to resize the list in Files and Git Review.
+- **Secret directive** — assistant replies can hide individual values behind **View**, copy them with **Copy**, or reveal every secret in the message with **View all**.
 - **Code Map** — `/init` creates `AGENTS.CodeMap.md` for projects with code. It maps architecture, source layout, build, tests, deployment, and agent context. When the map expires (30 days by default), the agent is prompted to suggest refreshing it.
 
 ### Changed
+- **Late agent messages** — sub-agent reports and cross-thread messages that arrive after the final answer now appear collapsed below a separator, and **Copy** includes them after the answer, separated by a horizontal rule.
 - **Linked workspace instructions** — directory symlinks and junctions directly under a workspace now act as instruction roots. Eligible instructions and Code Maps are included automatically without opening each linked project as its own workspace. When the same directory is also reachable through an ordinary child directory, Avi lists its root instructions under the direct link.
 - In full chat, status questions no longer tell the agent to stop authorized work. Feedback that identifies a mismatch with the agreed result directs the agent to correct and verify it.
 
 ### Fixed
+- **Composer picker** — arrow-key navigation scrolls the list to keep the highlighted item visible without moving focus out of the composer.
+- **File panels** — opening a diff highlights the selected file in Files, and Git Review aligns folder and file icons at the same tree depth. Both panels use consistent code typography and diff colors.
+- **Remote chat permissions** — new threads created through OpenCode, Avi Workspace, or the RPC API start with the profile’s default permission mode.
 - **On-demand memory guidance** — agents no longer assume that a `MEMORY.md` marked `embeddable: false` is already in the prompt.
 
 ## [0.15.0] — 2026-12-01

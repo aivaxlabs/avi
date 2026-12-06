@@ -60,6 +60,7 @@ Shorter stalls are recorded regardless of this setting: at the **Verbose** and *
 
 ## Tuning → Tool execution
 
+- **Question inactivity timeout** — 30 seconds, 2 minutes (default), 10 minutes, or Never. Applies to new structured questions in chats and Quick Chat; activity inside the question card restarts the timer. Plan-mode questions never expire. The locally persisted `questionAfkTimeoutSeconds` value is respectively `30`, `120`, `600`, or `0` for Never.
 - **Tool output length** — 4,096, 8,192 (default), 32,768 characters, or Disabled/No limit. The UI estimates tokens as characters divided by four. A tool definition can set `forcedTruncationLength` in estimated tokens to override this setting for its own output, including when global truncation is disabled. Disabling truncation can exhaust the model context window.
 - **Media size limit** — 5 MB, 10 MB (default), 20 MB, 100 MB, or No limit. Images, videos, audio, and PDFs larger than the limit are not sent inline: chat attachments are sent to the model as local file paths, and `read_media_file` falls back to AIVAX Media Descriptions when enabled or returns an error otherwise. AIVAX Media Descriptions has its own fixed 20 MB limit. A model can override this setting in its editor.
 - **Terminal timeout** — 5–300 seconds, default 30. An individual tool call can supply its own timeout.

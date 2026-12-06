@@ -41,7 +41,7 @@ Omit `params`.
 
 ## `conversations:create`
 
-Creates a thread. Every field is optional.
+Creates a thread with the connected Avi profile's default permission mode saved in its composer. Every field is optional.
 
 ### Params
 
@@ -223,7 +223,7 @@ Persists the composer draft for the URL conversation.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | Defaults to `"approve_for_me"`. |
+| `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | For threads with a saved mode, preserves that mode. Otherwise defaults to `"approve_for_me"`. |
 | `model` | string | No | Selected model. Defaults to an empty string. |
 | `reasoningEffort` | string \| null | No | Provider-specific reasoning effort. Defaults to `null`. |
 | `workMode` | `"plan"` \| `"goal"` \| null | No | Work mode. Invalid values become `null`. |
@@ -295,6 +295,8 @@ The same `limit` and `cursor` fields as `conversations:messages`.
 ## Conversation-scoped workspace helpers
 
 `mentions:list` accepts optional `query` and returns `{ paths, servers }`. `context:commands` takes no parameters and returns the available skills and workflows (`{ id, type, name, description }`). Desktop composer actions are internally classified as `interceptor` commands and excluded from the RPC response, including workflows whose names match those reserved actions. Skills with the same names remain available. Avi Workspace therefore receives no interceptor commands such as `/side`, `/quick-compress`, or `/optimize-prompt`. `files:diff` accepts only `filePath` and returns Avi's workspace diff response. All three methods force the URL conversation's `projectPath`; caller-provided folder paths are ignored.
+
+The [desktop composer picker](../../UI%20basics.md#commands-and-mentions) keeps the highlighted result visible during keyboard navigation. This does not change RPC results or their ordering.
 
 ## `attachments:read`
 

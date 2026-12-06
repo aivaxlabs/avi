@@ -31,7 +31,6 @@ import {
 } from './tool-output.js';
 import { traceError, traceVerbose } from './trace-log.js';
 
-const ASK_QUESTION_AFK_TIMEOUT_MS = 60_000;
 const QUICK_QUESTION_TOOL_NAMES = new Set([
   'file_search',
   'read_file',
@@ -767,7 +766,7 @@ export class QuickChatRunner {
       const result = await this.askQuestion(session.id, normalizeQuestions(input.questions), signal);
       if (result.cancelled) {
         if (result.afk) {
-          return 'The user is away from keyboard (AFK) and did not answer within 60 seconds. No answers were collected. Decide whether to continue without the answers or stop.';
+          return 'The user is away from keyboard (AFK) and did not answer before the inactivity timeout. No answers were collected. Decide whether to continue without the answers or stop.';
         }
         return 'Question cancelled; no answers were collected.';
       }
@@ -865,6 +864,7 @@ export class QuickChatRunner {
   }
 
   askQuestion(sessionId, questions, signal) {
+    const timeoutSeconds = this.getPreferences().tuning.questionAfkTimeoutSeconds;
     const questionId = randomUUID();
     return new Promise((resolve, reject) => {
       let afkTimer = null;
@@ -891,7 +891,8 @@ export class QuickChatRunner {
       };
       const resetAfkTimer = () => {
         clearAfkTimer();
-        afkTimer = setTimeout(finishAfk, ASK_QUESTION_AFK_TIMEOUT_MS);
+        if (timeoutSeconds === 0) return;
+        afkTimer = setTimeout(finishAfk, timeoutSeconds * 1_000);
         if (typeof afkTimer.unref === 'function') afkTimer.unref();
       };
       signal.addEventListener('abort', abort, { once: true });

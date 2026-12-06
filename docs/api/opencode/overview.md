@@ -32,6 +32,8 @@ Unlike `/mcp` and `/rpc` (which strictly allow only `127.0.0.1` / `localhost` `H
 - **Permissions & interactive questions:** `GET /api/permission/request`, `GET /api/session/:id/permission`, `POST /api/session/:id/permission/:requestID/reply` (`once`/`always`/`reject` → `allow`/`allow_all`/`disallow`), `GET /api/form`, `GET /api/session/:id/form`, `POST /api/session/:id/form/:formID/reply`, `DELETE /api/session/:id/form/:formID`.
 - **Files, commands, MCP & Git:** `GET /api/fs/list`, `GET /api/fs/find`, `GET /api/fs/read/*`, `POST /api/experimental/fs/write` (restricted to the transport's dedicated `paths.tmp` upload root), `GET /api/command`, `GET /api/mcp`, `GET /api/vcs`, `GET /api/vcs/status`, `GET /api/vcs/branch`, `GET /api/vcs/diff`.
 
+New sessions inherit the connected Avi profile's default chat permission mode. Changing the session's model or agent does not reset the saved mode; prompts and commands in threads use that mode.
+
 User attachments are returned as OpenCode V2 inline files (`data` in base64, `mime`, `source: { type: 'inline' }`, and `name` when available) in the prompt response, inbox, message history, and `session.inbox.enqueued` events. Avi omits unavailable files, files over 20 MiB, and context markers. Preview support depends on the OpenCode client and file type.
 
 ### Partial parity or unsupported (`501` or read-only stubs)

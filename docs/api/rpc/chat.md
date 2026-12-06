@@ -15,7 +15,7 @@ Sends a user message, steers or queues it behind an active run, or waits for an 
 | `attachments` | [`Attachment[]`](types.md#attachment) | No | Message attachments. Defaults to `[]`. |
 | `steer` | boolean | No | Prefer steering an active run instead of ordinary queueing. Defaults to `false`. |
 | `reasoningEffort` | string \| null | No | Provider-specific reasoning effort. Defaults to `null`. |
-| `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | Tool approval behavior. Defaults to `"approve_for_me"`. |
+| `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | Tool approval behavior. For threads with a saved composer mode, uses that mode. Otherwise defaults to `"approve_for_me"`. |
 | `workMode` | `"plan"` \| `"goal"` \| null | No | Explicit Plan or active-Goal work mode. Defaults to `null`. |
 | `ultraMode` | boolean | No | Enables Ultra orchestration. Defaults to `false`; it cannot be combined with Plan mode. |
 | `queuePriority` | boolean | No | When queueing during an active run, insert before non-priority messages. Defaults to `false`. |
@@ -189,7 +189,7 @@ Successful resolution can emit a [`permission-resolved`](streaming.md#conversati
 
 ## `chat:question-activity`
 
-Restarts the 60-second inactivity timeout of a pending structured question without submitting answers. Plan-mode questions remain exempt from expiration.
+Restarts the configured inactivity timeout of a pending structured question without submitting answers. **Settings → Tuning → Question inactivity timeout** applies to new questions and persists as `questionAfkTimeoutSeconds`: `30`, `120` (default), `600`, or `0` (Never), in seconds. Plan-mode questions remain exempt from expiration.
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -409,7 +409,7 @@ Creates an active Goal and sends its initial prompt. Auxiliary preparation is li
 | `model` | string | Yes | Model used for the Goal run. |
 | `specification` | string | Yes | Complete Goal objective and acceptance criteria. |
 | `reasoningEffort` | string \| null | No | Provider-specific reasoning effort. |
-| `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | Tool approval behavior. |
+| `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | Tool approval behavior. For threads with a saved composer mode, uses that mode. |
 | `project` | object | No | Project metadata forwarded to the run. |
 | `attachments` | [`Attachment[]`](types.md#attachment) | No | Initial Goal attachments. |
 | `ultraMode` | boolean | No | Enables Ultra orchestration for the Goal. |

@@ -160,7 +160,7 @@ export const taskTools = [
       });
       if (result.cancelled) {
         if (result.afk) {
-          return 'The user is away from keyboard (AFK) and did not answer within 60 seconds. No answers were collected. Decide whether to continue without the answers or stop.';
+          return 'The user is away from keyboard (AFK) and did not answer before the inactivity timeout. No answers were collected. Decide whether to continue without the answers or stop.';
         }
         return 'Question cancelled; no answers were collected.';
       }

@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { ASK_QUESTION_AFK_TIMEOUT_MS } from './constants.js';
 import { normalizeQuestionAnswers } from '../../shared/questions.js';
 
 export const interactionMethods = {
@@ -15,7 +14,7 @@ export const interactionMethods = {
     }
 
     const effectiveWorkMode = workMode ?? run.workMode ?? null;
-    const enableAfkTimeout = effectiveWorkMode !== 'plan';
+    const timeoutSeconds = effectiveWorkMode === 'plan' ? 0 : this.getPreferences().tuning.questionAfkTimeoutSeconds;
 
     const questionId = randomUUID();
     run.phase = 'question';
@@ -59,8 +58,8 @@ export const interactionMethods = {
       };
       const resetAfkTimer = () => {
         clearAfkTimer();
-        if (!enableAfkTimeout) return;
-        afkTimer = setTimeout(finishAfk, ASK_QUESTION_AFK_TIMEOUT_MS);
+        if (timeoutSeconds === 0) return;
+        afkTimer = setTimeout(finishAfk, timeoutSeconds * 1_000);
         if (typeof afkTimer.unref === 'function') afkTimer.unref();
       };
       this.pendingQuestions.set(questionId, {

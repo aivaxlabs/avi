@@ -253,6 +253,7 @@ export function Composer({
   const projectMenuRef = useRef(null);
   const projectSearchRef = useRef(null);
   const textAreaRef = useRef(null);
+  const commandListRef = useRef(null);
   const textRef = useRef(text);
   const conversationIdRef = useRef(conversationId);
   const promptExpandingRef = useRef(false);
@@ -660,6 +661,17 @@ export function Composer({
   useEffect(() => {
     setCommandIndex(0);
   }, [commandMode, currentModel, debouncedCommandQuery]);
+
+  useLayoutEffect(() => {
+    commandListRef.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        container: 'nearest',
+        behavior: 'instant',
+      });
+  }, [commandIndex, commandOptions]);
 
   useEffect(() => {
     let active = true;
@@ -1443,7 +1455,7 @@ export function Composer({
               </span>
               <small><kbd>↑↓</kbd> Navigate <kbd>Tab</kbd> Select</small>
             </header>
-            <div id="composer-command-list" className="command-picker-list" role="listbox">
+            <div ref={commandListRef} id="composer-command-list" className="command-picker-list" role="listbox">
               {visibleCommandOptions.map((option, index) => (
                 <button
                   id={`composer-command-option-${index}`}
@@ -1454,7 +1466,7 @@ export function Composer({
                   aria-selected={index === commandIndex}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => activateCommandOption(option)}
-                  onMouseEnter={() => setCommandIndex(index)}
+                  onMouseMove={() => setCommandIndex(index)}
                 >
                   <span className="command-picker-icon">
                     {commandMode === 'commands' && (

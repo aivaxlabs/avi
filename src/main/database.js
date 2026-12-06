@@ -23,6 +23,7 @@ import {
   resolve,
 } from 'node:path';
 import { defaultMediaSizeLimit, mediaSizeLimitOptions } from '../shared/attachments.js';
+import { questionAfkTimeoutOptions } from '../shared/questions.js';
 import { answerTextFromTextualBlocks } from '../shared/textual-blocks.js';
 import { normalizeDefaultModels } from './default-models.js';
 import { profilePaths } from './profiles.js';
@@ -78,6 +79,7 @@ const defaultTuningSettings = Object.freeze({
   defaultPermissionMode: 'approve_for_me',
   messageDeliveryMode: 'queue',
   terminalShell: 'auto',
+  questionAfkTimeoutSeconds: 120,
   terminalTimeoutSeconds: 30,
   maxConcurrentSubagents: 128,
   rubberDuckMaxTurns: 20,
@@ -4554,6 +4556,9 @@ function normalizeTuningSettings(value, strict = false) {
     terminalShell: typeof tuning.terminalShell === 'string' && tuning.terminalShell.trim()
       ? tuning.terminalShell.trim()
       : defaultTuningSettings.terminalShell,
+    questionAfkTimeoutSeconds: questionAfkTimeoutOptions.some(({ value }) => value === tuning.questionAfkTimeoutSeconds)
+      ? tuning.questionAfkTimeoutSeconds
+      : defaultTuningSettings.questionAfkTimeoutSeconds,
     terminalTimeoutSeconds: Number.isInteger(terminalTimeoutSeconds)
       && terminalTimeoutSeconds >= 5
       && terminalTimeoutSeconds <= 300

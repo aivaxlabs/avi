@@ -27,11 +27,14 @@ ${source.slice(activityStart, activityEnd).replace(/,\s*$/, '')}
     clearTimeout: (id) => timers.delete(id),
   });
   for (const workMode of quick ? ['agent'] : ['agent', 'plan']) {
-    for (const ending of ['afk', 'answer', 'abort']) {
+    const cases = [30, 120, 600, 0].flatMap((timeoutSeconds) =>
+      ['afk', 'answer', 'abort'].map((ending) => ({ timeoutSeconds, ending })));
+    for (const { timeoutSeconds, ending } of cases) {
       const controller = new AbortController();
       const events = [];
       const runner = new Runner();
       runner.pendingQuestions = new Map();
+      runner.getPreferences = () => ({ tuning: { questionAfkTimeoutSeconds: timeoutSeconds } });
       runner.runs = new Map([['owner', { controller, workMode }]]);
       runner.emit = (id, event) => events.push({ id, ...event });
       const questions = [{ type: 'free_text', question: 'Name?' }];
@@ -39,23 +42,27 @@ ${source.slice(activityStart, activityEnd).replace(/,\s*$/, '')}
         ? runner.askQuestion('owner', questions, controller.signal)
         : runner.askQuestion({ conversationId: 'owner', questions, signal: controller.signal });
       const scoped = { questionId: 'question', [quick ? 'sessionId' : 'conversationId']: 'owner' };
-      assert.equal(timers.size, workMode === 'plan' ? 0 : 1);
+      const timerEnabled = workMode !== 'plan' && timeoutSeconds !== 0;
+      assert.equal(timers.size, timerEnabled ? 1 : 0);
+      if (timerEnabled) assert.equal([...timers.values()][0].deadline, now + timeoutSeconds * 1_000);
       const originalTimer = [...timers.keys()][0];
-      now += 59_000;
+      now += 1_000;
       assert.equal(runner.questionActivity({ ...scoped, [quick ? 'sessionId' : 'conversationId']: 'other' }), false);
       assert.equal([...timers.keys()][0], originalTimer);
       assert.equal(runner.questionActivity(scoped), true);
       assert.equal(runner.pendingQuestions.size, 1);
-      if (workMode !== 'plan') {
+      if (timerEnabled) {
         assert.equal(timers.has(originalTimer), false);
-        assert.equal([...timers.values()][0].deadline, now + 60_000);
+        assert.equal([...timers.values()][0].deadline, now + timeoutSeconds * 1_000);
         now += 2_000;
         assert.ok([...timers.values()][0].deadline > now);
+      } else {
+        assert.equal(timers.size, 0);
       }
       if (ending === 'abort') {
         controller.abort(new Error('Stopped'));
         await assert.rejects(result, /Stopped/);
-      } else if (ending === 'answer' || workMode === 'plan') {
+      } else if (ending === 'answer' || !timerEnabled) {
         const pending = runner.pendingQuestions.get('question');
         runner.pendingQuestions.delete('question');
         (quick ? pending.resolve : pending.finish)({ answers: ['Ada'] });
@@ -77,11 +84,11 @@ const questionForm = readFileSync(new URL('../src/renderer/components/QuestionFo
 for (const event of ['onPointerMove', 'onPointerDown', 'onClick', 'onKeyDownCapture', 'onInput', 'onWheel']) {
   assert.match(questionForm, new RegExp(`${event}=\\{reportActivity\\}`));
 }
-for (const file of ['components/ChatView.jsx', 'QuickChatApp.jsx']) {
-  const source = readFileSync(new URL(`../src/renderer/${file}`, import.meta.url), 'utf8');
-  assert.match(source, /<QuestionForm[\s\S]*?onActivity=\{/);
-  assert.match(source, /\.questionActivity\(/);
-}
+const chatView = readFileSync(new URL('../src/renderer/components/ChatView.jsx', import.meta.url), 'utf8');
+assert.match(chatView, /<QuestionForm[\s\S]*?onActivity=\{/);
+assert.match(chatView, /\.questionActivity\(/);
+const quickChat = readFileSync(new URL('../src/renderer/QuickChatApp.jsx', import.meta.url), 'utf8');
+assert.match(quickChat, /<ChatView[\s\S]*?questionRequest=\{questionRequest\}/);
 const preload = readFileSync(new URL('../src/preload/preload.cjs', import.meta.url), 'utf8');
 const runtime = readFileSync(new URL('../src/main/runtime.js', import.meta.url), 'utf8');
 for (const channel of ['chat:question-activity', 'quick-chat:question-activity']) {

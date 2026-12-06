@@ -41,6 +41,10 @@ The server binds only to `127.0.0.1` and Host validation accepts only localhost/
 
 Local MCP and RPC clients must still supply a Remote API key, and the local listener never accepts an authentication bypass. Avi compares local credentials with timing-safe equality, rejects expired keys, and limits HTTP and WebSocket messages to 1 MiB.
 
+## Default chat permission
+
+New threads created through OpenCode, Avi Workspace, or the RPC API start with **Settings → Tuning → Default permission mode** from the connected Avi profile. The mode is saved in the thread's composer, so changing the profile default does not replace the saved mode.
+
 ## MCP
 
 The stateless Streamable HTTP MCP server exposes bot and chat orchestration tools. See [Remote MCP API](api/mcp/overview.md).

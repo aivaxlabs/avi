@@ -51,6 +51,7 @@ try {
     messageDeliveryMode: 'queue',
     terminalShell: 'auto',
     terminalTimeoutSeconds: 30,
+    questionAfkTimeoutSeconds: 120,
     maxConcurrentSubagents: 128,
     rubberDuckMaxTurns: 20,
     quickChatInstructions: '',
@@ -74,6 +75,7 @@ try {
     messageDeliveryMode: 'steer',
     terminalShell: 'pwsh',
     terminalTimeoutSeconds: 45,
+    questionAfkTimeoutSeconds: 30,
     maxConcurrentSubagents: 4,
     rubberDuckMaxTurns: 20,
     quickChatInstructions: 'Delegate project requests.',
@@ -96,6 +98,7 @@ try {
     messageDeliveryMode: 'steer',
     terminalShell: 'pwsh',
     terminalTimeoutSeconds: 45,
+    questionAfkTimeoutSeconds: 30,
     maxConcurrentSubagents: 4,
     rubberDuckMaxTurns: 20,
     quickChatInstructions: 'Delegate project requests.',
@@ -103,6 +106,17 @@ try {
     maxParallelThreads: 8,
     eventLoopWatchdogMs: 3_000,
   });
+  for (const questionAfkTimeoutSeconds of [30, 120, 600, 0]) {
+    setTuningSettings({ ...getPreferences().tuning, questionAfkTimeoutSeconds });
+    assert.equal(getPreferences().tuning.questionAfkTimeoutSeconds, questionAfkTimeoutSeconds);
+  }
+  for (const questionAfkTimeoutSeconds of [-1, 60, 601, null, '30']) {
+    assert.throws(
+      () => setTuningSettings({ ...getPreferences().tuning, questionAfkTimeoutSeconds }),
+      /outside their allowed range/,
+    );
+  }
+  assert.equal(getPreferences().tuning.questionAfkTimeoutSeconds, 0);
   assert.equal(getPreferences().tuning.personality, 'friendly');
   assert.equal(getPreferences().tuning.maxParallelThreads, 8);
   assert.equal(getPreferences().tuning.eventLoopWatchdogMs, 3_000);

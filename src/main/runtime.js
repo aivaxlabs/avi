@@ -12,6 +12,7 @@ import {
   powerMonitor,
   protocol,
   shell,
+  systemPreferences,
   Tray,
 } from 'electron';
 import { execFile, spawn, spawnSync } from 'node:child_process';
@@ -380,6 +381,27 @@ const applicationIpc = {
   )),
 };
 const execFileAsync = promisify(execFile);
+
+async function systemHourCycle() {
+  if (process.platform === 'darwin') {
+    if (systemPreferences.getUserDefault('AppleICUForce24HourTime', 'boolean')) return 'h23';
+    if (systemPreferences.getUserDefault('AppleICUForce12HourTime', 'boolean')) return 'h12';
+  }
+  const options = { timeout: 1500, windowsHide: true };
+  if (process.platform === 'win32') {
+    const registry = join(process.env.SystemRoot, 'System32', 'reg.exe');
+    const result = await execFileAsync(registry, ['query', 'HKCU\\Control Panel\\International', '/v', 'sShortTime'], options).catch(() => null);
+    const pattern = result?.stdout.match(/sShortTime\s+REG_SZ\s+([^\r\n]+)/i)?.[1];
+    const hour = pattern?.replace(/'[^']*'/g, '').match(/[hH]/)?.[0];
+    if (hour) return hour === 'H' ? 'h23' : 'h12';
+  }
+  if (process.platform === 'linux' && /gnome/i.test(process.env.XDG_CURRENT_DESKTOP ?? '')) {
+    const result = await execFileAsync('gsettings', ['get', 'org.gnome.desktop.interface', 'clock-format'], options).catch(() => null);
+    if (result?.stdout.includes('24h')) return 'h23';
+    if (result?.stdout.includes('12h')) return 'h12';
+  }
+  return undefined;
+}
 
 function deleteAttachmentPreview(token) {
   const preview = attachmentPreviews.get(token);
@@ -781,6 +803,17 @@ async function synchronizeThreadSearchIndex() {
 async function invokeRemoteApplicationRequest(channel, payload) {
   const handler = ipcHandlers.get(channel);
   if (!handler) throw new Error(`Unknown application request: ${channel}`);
+
+  if (
+    ['chat:send', 'goals:start', 'composer-state:save'].includes(channel)
+    && payload?.permissionMode == null
+    && payload?.conversationId
+    && getConversation(payload.conversationId)?.conversationType === 'thread'
+  ) {
+    const composer = getComposerState(payload.conversationId);
+    if (composer) return handler(null, { ...payload, permissionMode: composer.permissionMode });
+  }
+
   return handler(null, payload);
 }
 
@@ -1676,6 +1709,7 @@ function registerIpc() {
       id: pluginId,
     })),
     platform: process.platform,
+    hourCycle: await systemHourCycle(),
     defaultProject: await inspectProjectFolder(homedir()),
     windowMaterial: getNativeWindowOptions().backgroundMaterial ?? null,
   }));
@@ -2155,9 +2189,18 @@ function registerIpc() {
       : state;
   };
   applicationIpc.handle('conversations:list', () => listConversationsWithProjects());
-  applicationIpc.handle('conversations:create', (_event, payload = {}) => (
-    refreshConversationProject(createConversation(payload))
-  ));
+  applicationIpc.handle('conversations:create', (event, payload = {}) => {
+    const conversation = createConversation(payload);
+    if (event === null && conversation.conversationType === 'thread') {
+      setComposerState(conversation.id, {
+        permissionMode: getPreferences().tuning.defaultPermissionMode,
+        model: conversation.model,
+        workMode: conversation.orchestrationMode === 'plan' ? 'plan' : null,
+        ultraMode: conversation.orchestrationMode === 'ultra',
+      });
+    }
+    return refreshConversationProject(conversation);
+  });
   applicationIpc.handle('conversations:update', (_event, payload = {}) => (
     refreshConversationProject(updateConversation(payload.id, payload))
   ));

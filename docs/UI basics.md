@@ -40,9 +40,11 @@ The built-in `get_chat_attachments` tool returns local paths and stable `attachm
 
 Message actions may retry or resume a response, fork from a point in history, undo recorded file edits, open `:fileref{path="./path"}` references, or implement a completed Plan. **Try again** remains hidden while the current thread is actively running, then becomes available if generation fails, Avi closes, or the app crashes, regardless of side chats or sub-agents. After **Stop** finishes, the interrupted response can also be resumed. Recovery uses the interrupted prompt even if MCP initialization had not finished, or its checkpoint if context compaction already covered it. Confirmed tool results and media are preserved; tools with no recorded result may execute again. Live runtime state—not persisted message status—controls execution indicators. If recovery cannot start, Avi displays the error instead of silently ignoring the click. A provider may still reject the retried request; **Try again** does not bypass provider restrictions.
 
+Assistant replies can show hidden text with `:secret[example]` inline, `::secret[example]` on its own line, or a `:::secret` block closed with `:::` for multiple lines. **Copy** copies the value without revealing it, **View** toggles it, and the arrow beside **View** opens **View all** for that message. This only changes how the reply is displayed; the original stays in the message. For storing credentials, use [Secret Vault](Secret%20Vault.md).
+
 Tool approvals appear inline at the end of the conversation, like structured questions, instead of a modal dialog. The card shows the model's stated goal, the tool name, the folder, and each argument in full. **Allow** runs the call once, **Always allow** runs it and remembers this command for the folder, and **Deny** (or `Escape` while the card has focus) rejects it. When several tool calls wait at once, the card shows how many more are pending and moves to the next one after each decision. Approvals for side chats and sub-agents appear inside their auxiliary panel; the sidebar marks the conversation while an approval is waiting.
 
-Structured questions show a hint for the answer mode: **Select one** uses radio buttons, **Select all that apply** uses checkboxes for marking several options, and **Write your answer** uses a text box. Choice questions can include a short description under each option, rendered as Markdown, and always offer **Other** for a typed answer. Structured questions in chats and Quick Chat expire after 60 seconds of inactivity. Moving the pointer, clicking, typing, or scrolling inside the question card restarts that period without submitting or clearing your answers. Activity elsewhere does not extend it. Plan-mode questions do not expire.
+Structured questions show a hint for the answer mode: **Select one** uses radio buttons, **Select all that apply** uses checkboxes for marking several options, and **Write your answer** uses a text box. Choice questions can include a short description under each option, rendered as Markdown, and always offer **Other** for a typed answer. Structured questions in chats and Quick Chat expire after two minutes of inactivity by default. Change **Question inactivity timeout** under **Settings → Tuning** to 30 seconds, 2 minutes, 10 minutes, or Never; the choice applies to new questions. Moving the pointer, clicking, typing, or scrolling inside the question card restarts the period without submitting or clearing your answers. Activity elsewhere does not extend it. Plan-mode questions do not expire.
 
 ## Auxiliary panel
 
@@ -58,6 +60,12 @@ Side chats open as separate private conversation panels. The forked parent histo
 Use **Expand auxiliary panel**, between **+** and close, to widen it toward 80% of the window and temporarily compact the sidebar. The chat stays visible; the expansion reserves 320 px for it where the window permits. **Restore panel width** restores your normal layout without overwriting saved widths.
 
 In windows 700 px wide or narrower, the auxiliary panel and the Inbox panel open over the whole window. Resizing and **Expand auxiliary panel** are unavailable there; close the panel to return to the chat.
+
+### Files
+
+Opening a diff highlights its file in the sidebar and expands any parent folders. When the file is not visible in the tree, Files lists it under **Current diff**. Select text in a preview or diff, choose **Annotate**, and then **Add to chat** to put the excerpt and comment in the composer without sending a message.
+
+In both **Files** and **Git Review**, drag the divider beside the file list to resize it. You can also focus **Resize file list** with Tab and use the arrow keys. In narrow panels, Files switches between the list and the preview.
 
 ### Git Review
 
@@ -93,6 +101,8 @@ Choose the default behavior in **Settings → General → Message delivery mode*
 Type `/` to open Avi actions and workflows, or `$` to open skills. These selectors open only at the start of the message or after whitespace, so paths and other inline `/` characters do not interrupt writing. Selecting a skill or workflow attaches a context marker to the next message; the accompanying message supplies the actual task.
 
 Type `@` at the start of the message or after whitespace to mention an enabled global or project MCP server, a file or directory under the current project, or optional `@thread` and `@memory` context. Workspace paths are fuzzy-matched from an asynchronous in-memory index that refreshes after five minutes; selecting a result adds a removable context chip without changing the surrounding message text.
+
+Use Up and Down to move through the picker. The list scrolls to keep the highlighted result visible without moving focus out of the composer. Press Tab or Enter to select it, or Escape to close the picker.
 
 ## Local files and terminals
 

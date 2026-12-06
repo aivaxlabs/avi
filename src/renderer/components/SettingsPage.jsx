@@ -44,6 +44,7 @@ import {
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import aviIconUrl from '../../../assets/icon/avi.png';
+import { questionAfkTimeoutOptions } from '../../shared/questions.js';
 import { mediaSizeLimitOptions } from '../../shared/attachments.js';
 import { classNames, formatTokens } from '../lib/format.js';
 import { intelligenceLevelLimits, titleCaseEffort } from '../lib/models.js';
@@ -2836,6 +2837,22 @@ export function SettingsPage({
                       <small>
                         Largest image, video, audio, or PDF sent inline from chat attachments or read_media_file. Larger attachments are sent as file paths. Models can override this limit.
                       </small>
+                    </label>
+                    <label className="settings-field settings-field-wide">
+                      <span>Question inactivity timeout</span>
+                      <select className="select"
+                        value={tuningDraft.questionAfkTimeoutSeconds}
+                        onChange={(event) => {
+                          const questionAfkTimeoutSeconds = Number(event.target.value);
+                          setTuningSaved(false);
+                          setTuningDraft((current) => ({ ...current, questionAfkTimeoutSeconds }));
+                        }}
+                      >
+                        {questionAfkTimeoutOptions.map(({ value, label }) => (
+                          <option key={value} value={value}>{label}</option>
+                        ))}
+                      </select>
+                      <small>Interacting with a question restarts the timer. Plan mode always waits for your answer.</small>
                     </label>
                     <label className="settings-field settings-field-wide">
                       <span>Terminal timeout</span>

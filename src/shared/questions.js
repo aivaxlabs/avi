@@ -1,6 +1,13 @@
 export const QUESTION_TYPES = Object.freeze(['single_choice', 'multiple_choice', 'free_text']);
 export const QUESTION_OPTION_LIMITS = Object.freeze({ single_choice: 10, multiple_choice: 30 });
 
+export const questionAfkTimeoutOptions = Object.freeze([
+  { value: 30, label: '30 seconds' },
+  { value: 120, label: '2 minutes' },
+  { value: 600, label: '10 minutes' },
+  { value: 0, label: 'Never' },
+]);
+
 export const QUESTIONS_SCHEMA = Object.freeze({
   type: 'array',
   minItems: 1,
