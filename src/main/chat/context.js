@@ -1,5 +1,6 @@
 import {
   ensureConversation,
+  getCheckpointSnapshots,
   getConversation,
   getGoal,
   getGoalForConversation,
@@ -33,6 +34,7 @@ import { applyPassiveToolGroups } from '../tools/passive-groups.js';
 import { setDirectoryTool } from '../tools/quick-chat.js';
 import { limitToolHistoryResults } from '../tool-output.js';
 import { traceVerbose } from '../trace-log.js';
+import { saveCompactionSnapshot } from './compaction-snapshots.js';
 import {
   CONTINUING_GOAL_STATUSES,
   MAX_CONSECUTIVE_CONTEXT_COMPACTION_FAILURES,
@@ -595,17 +597,29 @@ export const contextMethods = {
 
       const outputTokens = compressionUsage?.outputTokens
         || Math.ceil(checkpoint.length / 4);
+      const inputTokens = compressionUsage?.inputTokens
+        ?? Math.ceil(JSON.stringify(successfulCompressionMessages).length / 4);
+      const snapshots = getCheckpointSnapshots(conversation.id);
+      try {
+        const snapshot = await saveCompactionSnapshot(
+          [...messages, ...compactionInFlightMessages(contextToolHistory, streamingSegments)],
+          inputTokens,
+          outputTokens,
+        );
+        snapshots.unshift(snapshot);
+      } catch (error) {
+        traceVerbose('chat.compaction-snapshot-failed', traceContext(conversation.id, selection, {
+          code: error.code,
+        }));
+      }
+      controller.signal.throwIfAborted();
+      if (run && this.shouldEndAtBoundary(run)) throw new Error('The run was interrupted.');
       const updatedConversation = updateConversation(conversation.id, {
         contextCheckpoint: checkpoint,
         checkpointMessageId: checkpointMessage.id,
         contextTokens: outputTokens,
-      });
-      const completedSegment = {
-        ...compressionSegment,
-        inputTokens: compressionUsage?.inputTokens
-          ?? Math.ceil(JSON.stringify(successfulCompressionMessages).length / 4),
-        outputTokens: updatedConversation.contextTokens,
-      };
+      }, snapshots);
+      const completedSegment = { ...compressionSegment, inputTokens, outputTokens };
       const completedMessage = updateMessage(compressionMessage.id, {
         status: 'completed',
         segments: [completedSegment],

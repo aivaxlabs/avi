@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { formatCheckpoint, availableSnapshots } from './chat/compaction-snapshots.js';
 import { safeStorage } from 'electron';
 import {
   createCipheriv,
@@ -371,6 +372,7 @@ db.exec(`
     specialized_agent TEXT,
     next_subagent_name_index INTEGER NOT NULL DEFAULT 0,
     context_checkpoint TEXT NOT NULL DEFAULT '',
+    checkpoint_snapshots TEXT NOT NULL DEFAULT '[]',
     checkpoint_message_id TEXT,
     context_tokens INTEGER NOT NULL DEFAULT 0,
     tasks TEXT NOT NULL DEFAULT '[]',
@@ -768,6 +770,9 @@ if (!conversationColumns.some((column) => column.name === 'next_subagent_name_in
 if (!conversationColumns.some((column) => column.name === 'context_checkpoint')) {
   db.exec("ALTER TABLE conversations ADD COLUMN context_checkpoint TEXT NOT NULL DEFAULT ''");
 }
+if (!conversationColumns.some((column) => column.name === 'checkpoint_snapshots')) {
+  db.exec("ALTER TABLE conversations ADD COLUMN checkpoint_snapshots TEXT NOT NULL DEFAULT '[]'");
+}
 if (!conversationColumns.some((column) => column.name === 'checkpoint_message_id')) {
   db.exec('ALTER TABLE conversations ADD COLUMN checkpoint_message_id TEXT');
 }
@@ -988,6 +993,7 @@ const statements = {
           ELSE ultra_state
         END,
         context_checkpoint = COALESCE(@contextCheckpoint, context_checkpoint),
+        checkpoint_snapshots = COALESCE(@checkpointSnapshots, checkpoint_snapshots),
         checkpoint_message_id = COALESCE(@checkpointMessageId, checkpoint_message_id),
         context_tokens = COALESCE(@contextTokens, context_tokens),
         updated_at = @updatedAt
@@ -1261,7 +1267,7 @@ const statements = {
   `),
   resetConversationState: db.prepare(`
     UPDATE conversations
-    SET context_checkpoint = '',
+    SET context_checkpoint = '', checkpoint_snapshots = '[]',
         checkpoint_message_id = NULL,
         context_tokens = 0,
         tasks = '[]',
@@ -1498,7 +1504,7 @@ const statements = {
   `),
   clearConversationCheckpoint: db.prepare(`
     UPDATE conversations
-    SET context_checkpoint = '', checkpoint_message_id = NULL, context_tokens = 0
+    SET context_checkpoint = '', checkpoint_snapshots = '[]', checkpoint_message_id = NULL, context_tokens = 0
     WHERE id = ?
       AND checkpoint_message_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM messages WHERE id = conversations.checkpoint_message_id)
@@ -1551,7 +1557,7 @@ const statements = {
   `),
   clearCheckpointFrom: db.prepare(`
     UPDATE conversations
-    SET context_checkpoint = '', checkpoint_message_id = NULL, context_tokens = 0
+    SET context_checkpoint = '', checkpoint_snapshots = '[]', checkpoint_message_id = NULL, context_tokens = 0
     WHERE id = ?
       AND checkpoint_message_id IN (
         SELECT id FROM messages
@@ -2453,7 +2459,8 @@ export function updateConversation(id, {
   contextCheckpoint = null,
   checkpointMessageId = null,
   contextTokens = null,
-} = {}) {
+} = {}, checkpointSnapshots = null) {
+  const replacesCheckpoint = contextCheckpoint !== null || checkpointMessageId !== null;
   statements.updateConversation.run({
     id,
     title,
@@ -2464,6 +2471,7 @@ export function updateConversation(id, {
       : null,
     orchestrationModeChanged: orchestrationMode !== undefined ? 1 : 0,
     contextCheckpoint,
+    checkpointSnapshots: replacesCheckpoint ? stringify(checkpointSnapshots ?? []) : null,
     checkpointMessageId,
     contextTokens,
     updatedAt: timestamp(),
@@ -3683,7 +3691,7 @@ export function forkConversation(id, {
       contextCheckpoint: checkpointMessageId ? source.contextCheckpoint : '',
       checkpointMessageId,
       contextTokens: source.checkpointMessageId && !checkpointMessageId ? 0 : source.contextTokens,
-    });
+    }, checkpointMessageId ? getCheckpointSnapshots(source.id) : []);
     if (sideChat || rubberDuck) {
       insertMessage({
         conversationId: target.id,
@@ -3876,6 +3884,14 @@ function childThreadContext(conversation) {
   }];
 }
 
+export function getCheckpointSnapshots(conversationId, row = statements.getConversation.get(conversationId)) {
+  return availableSnapshots(parse(row?.checkpoint_snapshots, []));
+}
+
+function checkpointContent(row) {
+  return formatCheckpoint(row.context_checkpoint, getCheckpointSnapshots(row.id, row));
+}
+
 export function toModelMessages(
   conversationId,
   { excludeMessageId, capabilities = {} } = {},
@@ -3890,7 +3906,7 @@ export function toModelMessages(
   const checkpoint = hasCheckpoint
     ? [{
       role: 'user',
-      content: `<conversation_checkpoint>\n${conversation.context_checkpoint}\n</conversation_checkpoint>`,
+      content: checkpointContent(conversation),
     }]
     : [];
 
@@ -3938,7 +3954,7 @@ export function toModelMessagesThroughUser(
     ...(useCheckpoint
       ? [{
         role: 'user',
-        content: `<conversation_checkpoint>\n${conversation.context_checkpoint}\n</conversation_checkpoint>`,
+        content: checkpointContent(conversation),
       }]
       : []),
     ...messages

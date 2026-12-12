@@ -104,6 +104,10 @@ Directory discovery and metadata reads run asynchronously with processor-count-b
 
 ## Conversation compaction
 
+After manual or automatic checkpoint compaction, Avi tells the model to resume unfinished work from the summary. It lists available JSON snapshots newest first, with input and output token counts. Each file contains the context before that compaction, including paired tool calls and results before retry pruning. Earlier windows remain in their own snapshots. Media is referenced by path when available, not embedded. Provider reasoning and continuation data are excluded.
+
+Snapshots are local, unencrypted temporary files under `<temp>/.avi/chat-compaction/<UTC date>/`. Treat them as sensitive conversation data. Avi hides missing files and dates older than seven days and attempts cleanup on the first snapshot write each UTC day. Clearing temporary storage removes them. Missing files or a failed write do not prevent the summary from working. Quick compression does not create a checkpoint or snapshot.
+
 Regular copies, side chats, and Rubber Duck forks preserve the source checkpoint and its history boundary, even when that boundary is a hidden runtime message. Older history stays visible in the conversation but is not replayed to the model. The checkpoint is sent to the model as a `user` message, followed by any conversation messages after the boundary; it is not a system instruction. Forks ending before the boundary do not inherit the later checkpoint or its token counter. Sub-agents start with fresh context rather than a copy of the parent history.
 
 When automatic compaction runs during a response, the response keeps the work done before the compaction, and the compaction marker appears at the point where it happened. The earlier text, reasoning, and tool calls stay visible but are no longer sent to the model, which continues from the checkpoint.

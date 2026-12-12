@@ -14,6 +14,7 @@ const resolvedTemp = resolve(tmpdir());
 const resolvedProfile = resolve(testProfile);
 assert.ok(resolvedProfile.startsWith(resolvedTemp));
 process.env.USERPROFILE = resolvedProfile;
+process.env.TEMP = process.env.TMP = process.env.TMPDIR = resolvedProfile;
 
 const nativeSetTimeout = globalThis.setTimeout;
 const acceleratedDelays = new Set([
@@ -29,6 +30,12 @@ let database;
 try {
   database = await import('../src/main/database.js');
   const { ChatRunner } = await import('../src/main/chat-runner.js');
+  const { formatCheckpoint } = await import('../src/main/chat/compaction-snapshots.js');
+  function expectedCheckpoint(id, summary) {
+    const snapshots = database.getCheckpointSnapshots(id);
+    assert.equal(snapshots.length, 1);
+    return formatCheckpoint(summary, snapshots);
+  }
   const { ModelProvider } = await import('../src/main/model-provider.js');
   const { StreamAccumulator } = await import('../src/main/streaming.js');
   const { setTraceLevel } = await import('../src/main/trace-log.js');
@@ -1996,9 +2003,7 @@ try {
   assert.deepEqual(postCheckpointRequest.toolHistory, []);
   assert.deepEqual(postCheckpointRequest.messages, [{
     role: 'user',
-    content: '<conversation_checkpoint>\n'
-      + 'Per-inference checkpoint.\n'
-      + '</conversation_checkpoint>',
+    content: expectedCheckpoint(perInferenceConversation.id, 'Per-inference checkpoint.'),
   }]);
   assert.deepEqual(perInferenceConversationUpdates.slice(-3), [95_100, 250, 310]);
   assert.equal(database.getConversation(perInferenceConversation.id).contextTokens, 310);
@@ -2231,9 +2236,7 @@ try {
     [
       {
         role: 'user',
-        content: '<conversation_checkpoint>\n'
-          + 'Compressed conversation checkpoint.\n'
-          + '</conversation_checkpoint>',
+        content: expectedCheckpoint(contextConversation.id, 'Compressed conversation checkpoint.'),
       },
       {
         role: 'assistant',
@@ -2345,7 +2348,7 @@ try {
     database.toModelMessages(thresholdConversation.id),
     [{
       role: 'user',
-      content: '<conversation_checkpoint>\nThreshold checkpoint.\n</conversation_checkpoint>',
+      content: expectedCheckpoint(thresholdConversation.id, 'Threshold checkpoint.'),
     }],
   );
 

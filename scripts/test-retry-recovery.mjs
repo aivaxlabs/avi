@@ -246,7 +246,7 @@ try {
   );
   assert.deepEqual(checkpointBlocks.map(({ role }) => role), ['user']);
   assert.deepEqual(checkpointBlocks.map(blockText), [
-    '<conversation_checkpoint>\nCOMPACTED CURRENT PROMPT\n</conversation_checkpoint>',
+    '<conversation_checkpoint>\nContext compacted. Resume unfinished work from the summary below.\n\nCOMPACTED CURRENT PROMPT\n</conversation_checkpoint>',
   ], 'recovery at the checkpoint boundary must use the checkpoint, not empty or pre-compaction history');
 
   for (const changedModel of [false, true]) {
@@ -294,7 +294,7 @@ try {
     assert.equal(calls.length, 1, 'checkpoint recovery must reach the provider');
     assert.deepEqual(executed, ['pending'], 'confirmed tool results must not execute again');
     assert.deepEqual(calls[0].messages.map(({ role }) => role), ['user']);
-    assert.deepEqual(calls[0].messages.map(blockText), ['<conversation_checkpoint>\nRECOVERY CHECKPOINT\n</conversation_checkpoint>']);
+    assert.deepEqual(calls[0].messages.map(blockText), ['<conversation_checkpoint>\nContext compacted. Resume unfinished work from the summary below.\n\nRECOVERY CHECKPOINT\n</conversation_checkpoint>']);
     assert.deepEqual(calls[0].toolHistory[0].continuation, changedModel ? [] : continuation);
     assert.equal(calls[0].toolHistory[0].results[0].output, 'CONFIRMED');
     assert.equal(calls[0].toolHistory[0].messages[0].content[0].image_url.path, imagePath);

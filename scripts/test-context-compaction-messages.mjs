@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -7,6 +7,8 @@ const testProfile = mkdtempSync(join(tmpdir(), 'avi-compaction-messages-test-'))
 const resolvedProfile = resolve(testProfile);
 assert.ok(resolvedProfile.startsWith(resolve(tmpdir())));
 process.env.USERPROFILE = resolvedProfile;
+process.env.TEMP = process.env.TMP = process.env.TMPDIR = resolvedProfile;
+assert.equal(resolve(tmpdir()), resolvedProfile);
 
 let database;
 try {
@@ -181,6 +183,19 @@ try {
 
   assert.equal(compactionRequests.length, 4);
   assert.equal(compressedConversation.contextCheckpoint, 'Structured checkpoint.');
+  const checkpointText = () => database.toModelMessages(conversation.id)[0].content;
+  const snapshotPaths = () => [...checkpointText().matchAll(/^- (.+\.json) \[[\d.K]+ → [\d.K]+\]$/gm)]
+    .map((match) => match[1]);
+  assert.match(checkpointText(), /^<conversation_checkpoint>\nContext compacted\. Resume unfinished work from the summary below\./);
+  assert.match(checkpointText(), /\n\nStructured checkpoint\.\n<\/conversation_checkpoint>$/);
+  assert.equal(snapshotPaths().length, 1);
+  const [originalPath] = snapshotPaths();
+  assert.ok(resolve(originalPath).startsWith(join(resolvedProfile, '.avi', 'chat-compaction')));
+  const snapshotText = readFileSync(originalPath, 'utf8');
+  assert.ok(JSON.parse(snapshotText).messages.some((message) => message.content === 'file contents'));
+  assert.match(snapshotText, /Stream tool result/);
+  assert.match(snapshotText, /Streaming partial answer/);
+  assert.doesNotMatch(snapshotText, /base64|CONTEXT CHECKPOINT COMPACTION|forbidden-provider-state|stream-encrypted-state|reasoning that must not be resent/);
 
   const serialized = JSON.stringify(compactionRequests.map((request) => request.messages));
   assert.doesNotMatch(serialized, /in_flight_context/);
@@ -278,6 +293,14 @@ try {
   assert.doesNotMatch(serializedAggressive, /Intermediate assistant finding\./);
   assert.doesNotMatch(serializedAggressive, /ctx-call/);
 
+  contextMessages.push({
+    role: 'assistant',
+    content: '',
+    tool_calls: [{
+      id: 'vault-write',
+      function: { name: 'secret_vault_put', arguments: 'sensitive-test-argument' },
+    }],
+  }, { role: 'tool', tool_call_id: 'vault-write', content: 'Saved.' });
   const fallbackRequests = [];
   const compactModel = { ...model, id: 'test:compact', modelId: 'compact' };
   runner.getPreferences = () => ({
@@ -326,6 +349,23 @@ try {
       body.input.filter((item) => item.type === 'function_call_output').map((item) => item.call_id),
     );
   }
+
+  assert.equal(snapshotPaths().length, 2);
+  assert.equal(snapshotPaths()[1], originalPath);
+  assert.notEqual(snapshotPaths()[0], originalPath);
+  const latest = readFileSync(snapshotPaths()[0], 'utf8');
+  assert.match(latest, /secret_vault_put/);
+  assert.doesNotMatch(latest, /sensitive-test-argument/);
+  const fork = database.forkConversation(conversation.id);
+  assert.equal(database.toModelMessages(fork.conversation.id)[0].content, checkpointText());
+  rmSync(originalPath);
+  assert.equal(snapshotPaths().length, 1);
+  const snapshotRoot = join(resolvedProfile, '.avi', 'chat-compaction');
+  rmSync(snapshotRoot, { recursive: true });
+  writeFileSync(snapshotRoot, 'Simulate an unavailable temporary directory');
+  await runner.compress({ conversationId: conversation.id, model: model.id });
+  assert.match(checkpointText(), /Context compacted\.[\s\S]+Fallback checkpoint\./);
+  assert.doesNotMatch(checkpointText(), /Snapshots:|Search previous snapshots/);
 
   database.closeDatabase();
   database = null;

@@ -54,6 +54,8 @@ Supported update fields are `title`, `model`, `orchestrationMode`, and `projectP
 
 `fork()` returns a handle whose `id` identifies the new conversation. It preserves the source context checkpoint and remaps its boundary to the copied message, including a hidden boundary. Other hidden messages are not copied. Copied streaming messages become completed snapshots of the partial response; the source run is not changed or resumed in the copy. A fork ending before the checkpoint does not inherit that checkpoint or its token counter.
 
+`compress()` keeps the summary in `contextCheckpoint`. On continuation, the model also sees a short resume instruction and paths to available [local snapshots](../../Context%20management.md#conversation-compaction). Snapshot storage is best-effort.
+
 `retry()` restarts from the latest eligible prompt, using its context checkpoint when compaction already covered it. It rejects if no prompt or checkpoint is available, rather than returning an idle handle after a successful no-op. If the thread already has a live run, it returns that run's handle without enqueueing another retry. Track the returned run and its events; persisted message status is not proof that execution is active.
 
 `thread.tasks.replace()` replaces the complete task list and uses the same limits and normalization as Avi's internal task tool. Use `inconclusive` only for a concrete blocker and provide a non-empty `result`.

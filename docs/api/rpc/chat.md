@@ -297,6 +297,8 @@ Omit `params`; the URL supplies `conversationId`.
 
 Creates and persists a context checkpoint using the configured compactation model, falling back to the chat model. A compression message records a `context-compression` segment with `inputTokens` and `outputTokens`.
 
+`contextCheckpoint` remains the summary alone. When projecting it into model history, Avi adds a resume instruction and references to available [temporary snapshots](../../Context%20management.md#conversation-compaction), newest first. A failed snapshot write does not fail `chat:compress`.
+
 The request contains normalized conversation and in-flight tool messages followed by a final user checkpoint instruction. Provider-specific reasoning/continuation metadata is excluded while semantic content and paired tool calls/results are retained. Context-window retries use full in-flight tool history, then remove the oldest 30%, then 60%, then retain the 60% cut while also pruning intermediate assistant messages. The chat-model fallback uses the same sequence. The request and response schema is unchanged.
 
 ### Params

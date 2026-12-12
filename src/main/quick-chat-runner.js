@@ -5,9 +5,11 @@ import { isAbsolute, join } from 'node:path';
 import { effectiveMediaSizeLimit } from '../shared/attachments.js';
 import { SIDE_CHAT_QUICK_COMPRESSION_MARGIN } from './chat/constants.js';
 import { compactOldToolResults, countMessageContext } from './context-usage.js';
+import { formatCheckpoint } from './chat/compaction-snapshots.js';
 import {
   createConversation,
   forkConversation,
+  getCheckpointSnapshots,
   getConversation,
   getMessages,
   insertMessage,
@@ -186,7 +188,7 @@ export class QuickChatRunner {
       ...(checkpointBoundary && sourceConversation.contextCheckpoint
         ? [{
           role: 'user',
-          content: `<conversation_checkpoint>\n${sourceConversation.contextCheckpoint}\n</conversation_checkpoint>`,
+          content: formatCheckpoint(sourceConversation.contextCheckpoint, getCheckpointSnapshots(sourceConversation.id)),
           attachments: [],
         }]
         : []),
