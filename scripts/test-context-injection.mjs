@@ -306,6 +306,8 @@ try {
     context.commands.map((command) => command.id).sort(),
     ['skill:frontend-skill', 'workflow:workspace-workflow'],
   );
+  const workflow = context.commands.find(({ type }) => type === 'workflow');
+  assert.ok(workflow.workflowText.includes(JSON.stringify(path.join(root, '.agents', 'workflows', 'workspace-workflow.md'))));
 
   const interceptorRoot = path.join(installationRoot, 'interceptor-catalog');
   await mkdir(path.join(interceptorRoot, 'workflows'), { recursive: true });

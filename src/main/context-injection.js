@@ -990,6 +990,9 @@ export async function listContextItems(
             : group.id,
           name,
           description: item.description,
+          ...(group.id === 'workflow' && {
+            workflowText: `Read and follow the ${name} workflow at this absolute path: ${JSON.stringify(item.path)}`,
+          }),
         });
       }
     }

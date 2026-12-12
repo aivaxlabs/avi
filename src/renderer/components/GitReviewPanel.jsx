@@ -246,7 +246,19 @@ export const GitReviewPanel = memo(function GitReviewPanel({ conversationId, mod
     setBusy('Opening commit planning chat...');
     try {
       const text = `Execute the multi-commit workflow now, only in the selected Git repository ${JSON.stringify(activeIndex.directory ?? repositoryPath)} (workspace-relative path: ${JSON.stringify(repositoryPath)}). Inspect its changes, organize them into coherent local commits, and create those commits. Do not touch other repositories or nested repositories. ${push ? 'After all commits are created, push the current branch to its upstream remote; never force-push, and report the push result.' : 'Do not push.'} Never stage credentials or sensitive configuration. Report the created hashes and messages.`;
-      const attachments = [{ id: crypto.randomUUID(), kind: 'context_marker', markerType: 'workflow', commandName: 'multi-commit', name: '/multi-commit', size: 0, text: 'Read and execute the multi-commit workflow for the selected repository only.' }];
+      const commands = await window.chatApp.context.commands(catalog.root);
+      const workflow = commands.find(({ id }) => id === 'workflow:multi-commit');
+      if (!workflow?.workflowText) throw new Error('The /multi-commit workflow is unavailable. Check Settings > Context management.');
+
+      const attachments = [{
+        id: crypto.randomUUID(),
+        kind: 'context_marker',
+        markerType: 'workflow',
+        commandName: workflow.name,
+        name: `/${workflow.name}`,
+        size: 0,
+        text: workflow.workflowText,
+      }];
       await (onAskInSideChat ? onAskInSideChat({ initialPrompt: text, attachments }) : onRunAgent({ text, attachments }));
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }

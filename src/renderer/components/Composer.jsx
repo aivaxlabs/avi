@@ -1151,7 +1151,7 @@ export function Composer({
                 size: 0,
                 text: option.type === 'agent'
                   ? `Delegate this request to the ${option.name} specialized agent with invoke_specialized_agent.`
-                  : `Use the ${option.name} ${option.type}.`,
+                  : option.workflowText ?? `Use the ${option.name} ${option.type}.`,
               }]
         ));
         exitCommandMode();

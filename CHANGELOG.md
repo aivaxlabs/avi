@@ -3,6 +3,7 @@
 ## [Canary]
 
 ### Added
+- **Compaction snapshots** — after a checkpoint, Avi tells the model to resume unfinished work and lists temporary JSON snapshots it can search for details missing from the summary.
 - **Missed bot routines** — opt in under **Settings → Bots → Activation settings → Catch up on missed routines** to recover eligible routines missed while Avi was closed or suspended, once per routine. Occurrences scheduled outside the bot or global activation window are skipped even when the option is off; eligible pending work still waits for current admission rules.
 - **OpenAI Subscription models** — added GPT-6.3 Astra in standard and 1M-context versions, both with Fast variants.
 - **Persistent reasoning** — choose a deadline from 30 minutes to 24 hours under **Effort → Persistent** on GPT-6.3 Astra. Compatible custom Responses API models can enable the 24-hour option in the model editor. Tool calls and automatic compaction do not request extra time.
@@ -32,6 +33,7 @@
 - **Rubber Duck reviews** — assess proposals, decisions, and completed work against the request, with explicit checks for overengineering, missed reuse, and unsupported assumptions. Reports distinguish evidence from recommendations and suggest simpler options when they meet the same need.
 
 ### Fixed
+- **Git Review** — Generate commits and Generate commits + push now identify the `/multi-commit` workflow by its absolute path from the available command catalog, so the planning chat can read the selected workflow.
 - **Bot statistics** — opening and refreshing statistics now runs in the background without blocking the window on history scans or pricing calculations.
 - **Remote control** — settings now open without crashing when an HTTPS tunnel is saved for OpenCode.
 - **Chat background picker** — image actions now sit above the preview and stay inside the settings card in narrow windows.

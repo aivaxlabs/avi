@@ -102,7 +102,7 @@ Choose the default behavior in **Settings → General → Message delivery mode*
 
 ### Commands and mentions
 
-Type `/` to open Avi actions and workflows, or `$` to open skills. These selectors open only at the start of the message or after whitespace, so paths and other inline `/` characters do not interrupt writing. Selecting a skill or workflow attaches a context marker to the next message; the accompanying message supplies the actual task.
+Type `/` to open Avi actions and workflows, or `$` to open skills. These selectors open only at the start of the message or after whitespace, so paths and other inline `/` characters do not interrupt writing. Selecting a workflow attaches a context marker that identifies its absolute file path from the available command catalog; selecting a skill attaches its usual context marker. The accompanying message supplies the actual task.
 
 Type `@` at the start of the message or after whitespace to mention an enabled global or project MCP server, a file or directory under the current project, or optional `@thread` and `@memory` context. Workspace paths are fuzzy-matched from an asynchronous in-memory index that refreshes after five minutes; selecting a result adds a removable context chip without changing the surrounding message text.
 
