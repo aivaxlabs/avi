@@ -118,6 +118,14 @@ export function BotSettingsPage({ footerTarget }) {
                 <small>{key === 'startMinute' ? 'Local time. Empty times allow the full day.' : 'Overnight ranges are supported. Start and end must differ.'}</small>
               </label>)}
             </>}
+            <label className="settings-toggle-row">
+              <span>
+                <strong>Catch up on missed routines</strong>
+                <small>Queue each routine once if Avi was closed or the computer was asleep. Skip times outside the global or individual activation window.</small>
+              </span>
+              <input type="checkbox" className="toggle" disabled={busy} checked={draft.catchUpMissedRoutines}
+                onChange={(event) => { setNotice(''); setDraft({ ...draft, catchUpMissedRoutines: event.target.checked }); }} />
+            </label>
           </div>
         )}
       </section>

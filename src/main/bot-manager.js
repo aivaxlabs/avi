@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
@@ -13,6 +13,7 @@ import {
   deleteConversation,
   getBot,
   getBotByConversation,
+  getBotRoutineSchedule,
   getBotSchedulerSnoozeUntil,
   clearBotImportantUnread,
   getBotSettings,
@@ -31,6 +32,7 @@ import {
   removeBotPriorityItem,
   reorderBotPriorityQueue,
   setBotConversation,
+  setBotRoutineSchedule,
   setBotSchedulerSnoozeUntil,
   updateBot,
   updateBotScheduler,
@@ -39,20 +41,26 @@ import {
   updateMessage,
 } from './database.js';
 import {
-  decideActivation,
-  describeActivationWindow,
   isWithinActivationWindow,
-  isWorkQueuePaused,
-  nextActivationFrom,
-  smartIdleUntil,
+  describeActivationWindow,
 } from './bot-scheduling.js';
 import {
   BOT_ACTIVITY_CATEGORIES,
-  BOT_WORK_STATE_FILES,
   appendBotActivity,
   ensureBotWorkStateFiles,
   readActivityFile,
 } from './bot-work-state.js';
+import {
+  MAX_ROUTINE_NAME_LENGTH,
+  ROUTINES_FILE,
+  emptyRoutinesDocument,
+  observeRoutineSchedule,
+  parseRoutines,
+  parseRoutinesFile,
+  routineNextRunAt,
+  serializeRoutines,
+} from './bot-routines.js';
+import { readWatchedFile, watchFile } from './watched-file.js';
 import { profilePaths } from './profiles.js';
 import { taskTools } from './tools/tasks.js';
 import { traceError, traceInfo } from './trace-log.js';
@@ -65,10 +73,12 @@ import {
 
 const TICK_INTERVAL_MS = 30_000;
 const SNOOZE_DURATIONS_MINUTES = new Set([60, 360, 1_440]);
+const DEFAULT_BOT_INSTRUCTIONS = '# Instructions\n\nDurable instructions for this bot. Update this file directly; it is reloaded automatically.\n\nRecord user-requested preference changes in MEMORY.md instead of here when they are general working style rather than bot identity.\n';
 const WORK_FILES = Object.freeze({
+  'BOT.md': DEFAULT_BOT_INSTRUCTIONS,
   'MEMORY.md': '# Memory\n\nDurable knowledge for this bot across activations.\n',
-  [BOT_WORK_STATE_FILES.activity]: '[]\n',
 });
+const LEGACY_MIGRATION_MARKER = 'legacy-migrated.json';
 
 function assertBotModelAllowed(modelId) {
   if (listModelRouters().some((router) => router.id === modelId && router.mode === 'fusion')) {
@@ -137,6 +147,10 @@ export class BotManager {
     this.botSnoozeUntilRestart = new Set();
     this.schedulerSnoozeUntil = getBotSchedulerSnoozeUntil();
     this.schedulerSnoozeUntilRestart = false;
+    // Per-bot cached file state and watcher disposers. The watcher keeps the cache current;
+    // readers use the cache so a slow or missing file never blocks activation.
+    this.botFiles = new Map();
+    this.botFileWatchers = new Map();
   }
 
   attachChatRunner(chatRunner) {
@@ -146,16 +160,26 @@ export class BotManager {
   async start() {
     if (this.timer) return;
     releaseStaleBotPriorityClaims();
+    await this.migrateLegacyBots();
     for (const bot of listBots()) {
+      await this.ensureBotFileWatchers(bot);
+      // Populate the file cache so the first run already sees BOT.md and routines.json.
+      await this.getBotFiles(bot);
       if (!bot.enabled || !bot.activeAssistantMessageId) continue;
       const resumed = await this.resumeInterruptedRun(bot);
       if (resumed) await this.chatRunner?.runs.get(bot.conversationId)?.preparation;
     }
-    this.timer = setInterval(() => {
-      this.tick().catch((error) => traceError('bots.tick-error', {
-        error: error instanceof Error ? error.message : String(error),
-      }));
-    }, TICK_INTERVAL_MS);
+    this.timer = setInterval(() => this.runSchedulerTick(), TICK_INTERVAL_MS);
+    await this.runSchedulerTick({ resumed: true });
+  }
+
+  async runSchedulerTick(options) {
+    if (!this.timer) return;
+    try {
+      await this.tick(options);
+    } catch (error) {
+      traceError('bots.tick-error', { error: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   stop() {
@@ -164,6 +188,255 @@ export class BotManager {
     this.activationQueue.clear();
     this.continueAfterRun.clear();
     this.activating.clear();
+    for (const dispose of this.botFileWatchers.values()) dispose();
+    this.botFileWatchers.clear();
+    this.botFiles.clear();
+  }
+
+  botFilePaths(bot) {
+    const dataFolder = resolveBotDataFolder(bot);
+    return {
+      botMd: join(dataFolder, 'BOT.md'),
+      memoryMd: join(dataFolder, 'MEMORY.md'),
+      routines: join(dataFolder, ROUTINES_FILE),
+    };
+  }
+
+  readBotFileState(bot) {
+    const paths = this.botFilePaths(bot);
+    const state = {};
+    for (const [key, filePath] of Object.entries(paths)) {
+      try {
+        state[key] = { text: readWatchedFile(filePath), error: null };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (error?.code !== 'ENOENT') traceError('bots.file-read-error', { bot_id: bot.id, file: key, error: message });
+        state[key] = { text: null, error };
+      }
+    }
+    return state;
+  }
+
+  async ensureBotFileWatchers(bot) {
+    const { dataFolder } = await ensureBotFolders(bot);
+    const paths = this.botFilePaths(bot);
+    await writeIfMissing(join(dataFolder, ROUTINES_FILE), serializeRoutines(emptyRoutinesDocument()));
+    await writeIfMissing(join(dataFolder, 'BOT.md'), WORK_FILES['BOT.md']);
+    if (this.botFileWatchers.has(bot.id)) return;
+    const disposeList = Object.values(paths).map((filePath) => watchFile(filePath, () => {
+      this.botFiles.delete(bot.id);
+      this.broadcast('bots:updated', { botId: bot.id });
+    }));
+    this.botFileWatchers.set(bot.id, () => disposeList.forEach((dispose) => dispose()));
+  }
+
+  // Cached view of one bot's watched files. A read failure (for example invalid routines.json)
+  // is reported through the error fields and the previous valid value stays in place.
+  async getBotFiles(bot) {
+    await this.ensureBotFileWatchers(bot);
+    const cached = this.botFiles.get(bot.id);
+    if (cached) return cached;
+    const state = this.readBotFileState(bot);
+    const routines = state.routines.text === null
+      ? { routines: [], errors: [] }
+      : parseRoutinesFile(state.routines.text);
+    const next = {
+      instructions: state.botMd.text ?? '',
+      instructionsError: state.botMd.error,
+      memory: state.memoryMd.text ?? '',
+      memoryError: state.memoryMd.error,
+      routines: routines.routines,
+      routinesErrors: [
+        ...(state.routines.error ? [String(state.routines.error.message ?? state.routines.error)] : []),
+        ...routines.errors,
+      ],
+    };
+    this.botFiles.set(bot.id, next);
+    return next;
+  }
+
+  getBotRoutines(bot) {
+    return this.botFiles.get(bot.id)?.routines ?? [];
+  }
+
+  // Replaces the routine list of one bot's routines.json. Validation happens before anything is
+  // written, so an invalid routine leaves the previous file untouched. Unknown top-level fields and
+  // per-routine fields the editor does not know are preserved, because the bot edits this file too.
+  async saveBotRoutines(botId, routines) {
+    const bot = getBot(botId);
+    if (!bot) throw new Error('Bot not found.');
+    if (!Array.isArray(routines)) throw new Error('routines must be an array.');
+    await this.ensureBotFileWatchers(bot);
+    const paths = this.botFilePaths(bot);
+    const current = this.readBotFileState(bot).routines.text;
+    let document;
+    try {
+      document = current === null ? emptyRoutinesDocument() : JSON.parse(current);
+    } catch {
+      document = emptyRoutinesDocument();
+    }
+    if (typeof document !== 'object' || document === null || Array.isArray(document)) {
+      document = emptyRoutinesDocument();
+    }
+    const previousById = new Map(
+      (Array.isArray(document.routines) ? document.routines : []).map((routine) => [routine?.id, routine]),
+    );
+    const { routines: validated, errors } = parseRoutines({ version: 1, routines });
+    if (errors.length > 0) throw new Error(errors.join('\n'));
+    const knownKeys = new Set(['id', 'name', 'cron', 'prompt', 'enabled']);
+    document = {
+      ...document,
+      version: 1,
+      routines: routines.map((input, index) => {
+        const previous = previousById.get(validated[index].id);
+        const extra = {};
+        for (const [key, value] of Object.entries(previous ?? {})) {
+          if (!knownKeys.has(key)) extra[key] = value;
+        }
+        return { ...extra, ...validated[index] };
+      }),
+    };
+    // Write through a temporary file and rename, so the watcher and the bot never read a half-written file.
+    const temporaryPath = join(paths.routines, '..', `.tmp-${randomUUID()}`);
+    await writeFile(temporaryPath, serializeRoutines(document), { encoding: 'utf8' });
+    await rename(temporaryPath, paths.routines);
+    this.botFiles.delete(bot.id);
+    const files = await this.getBotFiles(bot);
+    const currentBot = getBot(botId);
+    if (currentBot) {
+      const { state } = this.observeBotRoutines(currentBot, files.routines, new Date());
+      setBotRoutineSchedule(botId, state);
+    }
+    this.broadcast('bots:updated', { botId });
+    return this.describeBots().find((item) => item.id === botId) ?? null;
+  }
+
+  async saveBotInstructions(botId, instructions) {
+    const bot = getBot(botId);
+    if (!bot) throw new Error('Bot not found.');
+    if (typeof instructions !== 'string') throw new Error('instructions must be a string.');
+    await this.ensureBotFileWatchers(bot);
+    const paths = this.botFilePaths(bot);
+    const temporaryPath = join(paths.botMd, '..', `.tmp-${randomUUID()}`);
+    await writeFile(temporaryPath, instructions, { encoding: 'utf8' });
+    await rename(temporaryPath, paths.botMd);
+    this.botFiles.delete(bot.id);
+    await this.getBotFiles(bot);
+    this.broadcast('bots:updated', { botId });
+    return this.describeBots().find((item) => item.id === botId) ?? null;
+  }
+
+  observeBotRoutines(bot, routines, now, { resumed = false } = {}) {
+    const settings = getBotSettings();
+    return observeRoutineSchedule(routines, {
+      state: getBotRoutineSchedule(bot.id),
+      routineRuns: bot.routineRuns,
+      windows: [settings.activationWindow, bot.activationWindow],
+      now,
+      catchUp: settings.catchUpMissedRoutines,
+      maxTickGapMs: resumed ? 0 : TICK_INTERVAL_MS * 2,
+      eligible: bot.enabled && bot.status !== 'paused'
+        && !this.getSchedulerSnooze().active && !this.getBotSnooze(bot.id).active,
+    });
+  }
+
+  // One-time move of the retired per-bot columns into files, before the first scheduler tick.
+  // The marker file in the bot data folder makes it idempotent, so existing work logs are carried
+  // into routines.json exactly once and never duplicated or lost.
+  async migrateLegacyBots() {
+    for (const bot of listBots()) {
+      const { dataFolder } = await ensureBotFolders(bot);
+      const markerPath = join(dataFolder, LEGACY_MIGRATION_MARKER);
+      const alreadyMigrated = await stat(markerPath).then(() => true, (error) => error?.code !== 'ENOENT');
+      const legacyInstructions = String(bot.legacy?.instructions ?? '').trim();
+      const legacyWorkQueue = bot.legacy?.workQueue ?? [];
+      if (alreadyMigrated) continue;
+      try {
+        if (legacyInstructions) {
+          // A default template or an empty file may already exist if the bot was touched after the
+          // update; only those are replaced, never instructions the user or the bot wrote themselves.
+          const existing = this.readBotFileState(bot).botMd.text;
+          if (existing === null || !existing.trim() || existing.trim() === WORK_FILES['BOT.md'].trim()) {
+            await writeFile(join(dataFolder, 'BOT.md'), `${legacyInstructions}\n`, { encoding: 'utf8' });
+          }
+        }
+        if (legacyWorkQueue.length > 0) {
+          const previousText = this.readBotFileState(bot).routines.text;
+          const document = previousText === null ? emptyRoutinesDocument() : JSON.parse(previousText);
+          if (typeof document !== 'object' || document === null) throw new Error('routines.json is not an object.');
+          if (!Array.isArray(document.routines)) document.routines = [];
+          // Recreate the old round-robin focus as recurring routines. Each routine keeps the previous
+          // activation period as its own interval, and the tasks are spread across both hours and
+          // minutes inside that period (with a per-bot offset) so migrated routines and bots do not
+          // collide on the same minute.
+          const intervalMinutes = Math.max(1, bot.legacy?.activationPeriodMinutes ?? 10);
+          let botHash = 0;
+          for (const character of String(bot.id)) {
+            botHash = (botHash * 31 + character.charCodeAt(0)) % 1_440;
+          }
+          const periodCron = (offsetMinutes) => {
+            if (intervalMinutes === 1) return '* * * * *';
+            if (intervalMinutes < 60) {
+              const minuteOffset = (botHash + offsetMinutes) % intervalMinutes;
+              return minuteOffset === 0
+                ? `*/${intervalMinutes} * * * *`
+                : `${minuteOffset}-59/${intervalMinutes} * * * *`;
+            }
+            if (intervalMinutes < 1_440) {
+              const intervalHours = Math.min(23, Math.max(1, Math.floor(intervalMinutes / 60)));
+              const periodMinutes = intervalHours * 60;
+              const totalMinutes = (botHash + offsetMinutes) % periodMinutes;
+              const hourOffset = Math.floor(totalMinutes / 60) % intervalHours;
+              const minute = totalMinutes % 60;
+              if (intervalHours === 1) return `${minute} * * * *`;
+              return hourOffset === 0
+                ? `${minute} */${intervalHours} * * *`
+                : `${minute} ${hourOffset}-23/${intervalHours} * * *`;
+            }
+            const intervalDays = Math.min(31, Math.max(1, Math.floor(intervalMinutes / 1_440)));
+            const totalMinutes = (botHash + offsetMinutes) % 1_440;
+            const hour = Math.floor(totalMinutes / 60);
+            const minute = totalMinutes % 60;
+            if (intervalDays === 1) return `${minute} ${hour} * * *`;
+            const dayOffset = 1 + (Math.floor((botHash + offsetMinutes) / 1_440) % intervalDays);
+            return dayOffset === 1
+              ? `${minute} ${hour} */${intervalDays} * *`
+              : `${minute} ${hour} ${dayOffset}-31/${intervalDays} * *`;
+          };
+          const periodSpanMinutes = intervalMinutes < 60
+            ? intervalMinutes
+            : intervalMinutes < 1_440
+              ? Math.min(23, Math.max(1, Math.floor(intervalMinutes / 60))) * 60
+              : Math.min(31, Math.max(1, Math.floor(intervalMinutes / 1_440))) * 1_440;
+          const stagger = Math.max(1, Math.floor(periodSpanMinutes / Math.max(1, legacyWorkQueue.length)));
+          const existingIds = new Set(document.routines.map((routine) => routine?.id));
+          legacyWorkQueue.forEach((task, index) => {
+            let id = `legacy-${index + 1}`;
+            while (existingIds.has(id)) id = `legacy-${index + 1}-${existingIds.size + 1}`;
+            existingIds.add(id);
+            document.routines.push({
+              id,
+              name: task.slice(0, MAX_ROUTINE_NAME_LENGTH),
+              cron: periodCron(index * stagger),
+              prompt: task,
+            });
+          });
+          await writeFile(join(dataFolder, ROUTINES_FILE), serializeRoutines(document), { encoding: 'utf8' });
+        }
+        await writeIfMissing(markerPath, `${JSON.stringify({ migratedAt: new Date().toISOString() }, null, 2)}\n`);
+        traceInfo('bots.legacy-migrated', {
+          bot_id: bot.id,
+          instructions_migrated: Boolean(legacyInstructions),
+          work_queue_items: legacyWorkQueue.length,
+        });
+      } catch (error) {
+        traceError('bots.legacy-migration-error', {
+          bot_id: bot.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      this.botFiles.delete(bot.id);
+    }
   }
 
   getSchedulerSnooze(now = Date.now()) {
@@ -370,12 +643,16 @@ export class BotManager {
     this.sendEvent('bots:event', { type, ...payload });
   }
 
-  describeBots() {
-    const bots = listBots();
+  describeBots(options) {
+    const bots = listBots(options);
     return bots.map((bot) => {
       const workingFolder = resolveBotWorkingFolder(bot);
+      const files = this.botFiles.get(bot.id);
+      const routines = this.getBotRoutines(bot);
       return {
         ...bot,
+        legacy: undefined,
+        instructions: files?.instructions ?? '',
         effectiveExecutionMode: bot.executionMode ?? getBotSettings().executionMode,
         resolvedWorkingFolder: workingFolder,
         resolvedDataFolder: resolveBotDataFolder(bot),
@@ -384,6 +661,19 @@ export class BotManager {
         snooze: this.getBotSnooze(bot.id),
         queued: this.activationQueue.has(bot.id),
         priorityQueue: this.describePriorityQueue(bot.id),
+        routines: files
+          ? routines.map((routine) => ({
+            ...routine,
+            nextRunAt: routineNextRunAt(routine)?.toISOString() ?? null,
+          }))
+          : [],
+        routinesErrors: files?.routinesErrors ?? [],
+        instructionsError: files?.instructionsError
+          ? String(files.instructionsError.message ?? files.instructionsError)
+          : null,
+        memoryError: files?.memoryError
+          ? String(files.memoryError.message ?? files.memoryError)
+          : null,
         scheduleState: this.isBotBusy(bot)
           ? 'working'
           : bot.enabled === false
@@ -393,10 +683,10 @@ export class BotManager {
               ? 'outside-window'
               : this.getSchedulerSnooze().active || this.getBotSnooze(bot.id).active
                 ? 'sleep'
-                : this.activationQueue.has(bot.id)
-                  ? 'queued'
-                  : isWorkQueuePaused(bot) && !this.hasWaitingPriorityWork(bot.id)
-                    ? 'sleep'
+                : bot.status === 'paused'
+                  ? 'sleep'
+                  : this.activationQueue.has(bot.id)
+                    ? 'queued'
                     : 'active',
         activationWindowDescription: describeActivationWindow(bot.activationWindow),
       };
@@ -463,21 +753,15 @@ export class BotManager {
       model: config.model,
       reasoningEffort: config?.reasoningEffort ?? null,
       contextSize: config?.contextSize ?? null,
-      activationPeriodMinutes: config?.activationPeriodMinutes ?? 10,
-      activationMode: config?.activationMode ?? 'static',
       executionMode: config?.executionMode ?? null,
       permissionMode: config?.permissionMode ?? 'approve_for_me',
-      maxActivations: config?.maxActivations ?? 10,
       activationWindow: config?.activationWindow ?? {},
-      instructions: config?.instructions ?? '',
-      workQueue: config?.workQueue ?? [],
       priorityAutoContinue: config?.priorityAutoContinue ?? true,
       enabled: config?.enabled ?? true,
-      nextActivationAt: new Date(
-        nextActivationFrom(config?.activationPeriodMinutes ?? 10, Date.now()),
-      ).toISOString(),
     });
     await ensureBotFolders(bot);
+    await this.ensureBotFileWatchers(bot);
+    this.botFiles.delete(bot.id);
     traceInfo('bots.created', { bot_id: bot.id, thread_id: conversation.id });
     this.broadcast('bots:updated');
     return getBot(bot.id);
@@ -487,29 +771,17 @@ export class BotManager {
     const bot = getBot(id);
     if (!bot) throw new Error('Bot not found.');
     if (changes.model !== undefined) assertBotModelAllowed(changes.model);
-    if (changes.workQueueIndex !== undefined) {
-      const workQueue = changes.workQueue === undefined
-        ? bot.workQueue
-        : [...new Set(changes.workQueue.flatMap((item) => {
-          const normalized = String(item ?? '').trim();
-          return normalized ? [normalized] : [];
-        }))];
-      if (
-        !Number.isInteger(changes.workQueueIndex)
-        || changes.workQueueIndex < 0
-        || changes.workQueueIndex >= workQueue.length
-      ) throw new Error('Work queue index is out of range.');
-    }
     const updated = updateBot(id, changes);
     if (changes.enabled === false) {
       this.activationQueue.delete(id);
       this.activating.delete(id);
     }
-    if (changes.workQueueIndex !== undefined) {
-      updateBotScheduler(id, { workQueueIndex: changes.workQueueIndex });
-    }
     if (changes.workingFolder !== undefined) {
-      await ensureBotFolders(updated);
+      // The watchers track the old folder; rebuild them and reload the files from scratch.
+      this.botFileWatchers.get(id)?.();
+      this.botFileWatchers.delete(id);
+      this.botFiles.delete(id);
+      await this.ensureBotFileWatchers(updated);
     }
     if (
       changes.workingFolder !== undefined
@@ -532,6 +804,9 @@ export class BotManager {
     this.botSnoozeUntilRestart.delete(id);
     this.activationQueue.delete(id);
     this.activating.delete(id);
+    this.botFileWatchers.get(id)?.();
+    this.botFileWatchers.delete(id);
+    this.botFiles.delete(id);
     deleteBot(id);
     deleteConversation(bot.conversationId);
     traceInfo('bots.deleted', { bot_id: id });
@@ -559,6 +834,10 @@ export class BotManager {
     this.activating.delete(id);
     const bot = getBot(id);
     if (!bot) throw new Error('Bot not found.');
+    // The reset deletes the data folder; release its watchers first so Windows can remove it.
+    this.botFileWatchers.get(id)?.();
+    this.botFileWatchers.delete(id);
+    this.botFiles.delete(id);
     const conversations = listAllConversations();
     const conversationIds = new Set([bot.conversationId]);
     let addedDescendant = true;
@@ -623,11 +902,11 @@ export class BotManager {
 
     updateBotScheduler(bot.id, {
       status: 'active',
-      idleUntil: 'clear',
-      activationCount: 0,
       activeAssistantMessageId: null,
       snoozeUntil: 'clear',
+      routineRuns: {},
     });
+    setBotRoutineSchedule(bot.id, {});
     clearBotPriorityQueue(bot.id);
     this.continueAfterRun.delete(id);
     this.botSnoozeUntilRestart.delete(id);
@@ -641,30 +920,9 @@ export class BotManager {
   noteUserInteraction(conversationId) {
     const bot = getBotByConversation(conversationId);
     if (!bot) return false;
-    updateBotScheduler(bot.id, {
-      status: 'active',
-      idleUntil: 'clear',
-      activationCount: 0,
-      nextActivationAt: new Date(
-        nextActivationFrom(bot.activationPeriodMinutes, Date.now()),
-      ).toISOString(),
-    });
+    updateBotScheduler(bot.id, { status: 'active' });
     this.broadcast('bots:updated');
     return true;
-  }
-
-  requestBotIdle(conversationId, reason) {
-    const bot = getBotByConversation(conversationId);
-    if (!bot) return { idle: false, message: 'This conversation has no bot.' };
-    updateBotScheduler(bot.id, {
-      idleUntil: new Date(smartIdleUntil(bot.activationPeriodMinutes, Date.now())).toISOString(),
-    });
-    traceInfo('bots.idle-requested', { bot_id: bot.id });
-    this.broadcast('bots:updated');
-    return {
-      idle: true,
-      message: `This bot is now idle until ${new Date(smartIdleUntil(bot.activationPeriodMinutes, Date.now())).toLocaleString()}. The current inference ends after this tool result.`,
-    };
   }
 
   async drainActivationQueue() {
@@ -684,13 +942,24 @@ export class BotManager {
           this.activationQueue.delete(botId);
           continue;
         }
-        if (!isWithinActivationWindow(getBotSettings().activationWindow, new Date())) break;
-        if (this.getSchedulerSnooze().active || this.getBotSnooze(botId).active
-          || !isWithinActivationWindow(bot.activationWindow, new Date())) break;
+        const now = new Date();
+        if (this.getSchedulerSnooze().active || !isWithinActivationWindow(getBotSettings().activationWindow, now)) break;
+        if (this.getBotSnooze(botId).active || !isWithinActivationWindow(bot.activationWindow, now)) continue;
         const running = listBots().filter((item) => (
           this.activating.has(item.id) || this.isBotBusy(item)
         )).length;
         if (running >= getBotSettings().maxConcurrentBots) break;
+        if (options.observedRoutines) {
+          const files = this.botFiles.get(botId);
+          if (!files || (files.routines.length === 0 && files.routinesErrors.length > 0)) continue;
+          const { due } = this.observeBotRoutines(bot, files.routines, now);
+          const scheduledById = new Map(options.dueRoutines.map(({ routine, scheduledFor }) => [routine.id, scheduledFor]));
+          options.dueRoutines = due.filter(({ routine, scheduledFor }) => scheduledById.get(routine.id) === scheduledFor);
+          if (options.dueRoutines.length === 0) {
+            this.activationQueue.delete(botId);
+            continue;
+          }
+        }
         this.activationQueue.delete(botId);
         options.result = await this.activateBot(botId, { ...options, admitted: true });
       }
@@ -700,7 +969,17 @@ export class BotManager {
     }
   }
 
-  async tick() {
+  async tick(options) {
+    if (this.schedulerTick) return this.schedulerTick;
+    this.schedulerTick = this.tickSchedules(options);
+    try {
+      await this.schedulerTick;
+    } finally {
+      this.schedulerTick = null;
+    }
+  }
+
+  async tickSchedules({ now = new Date(), resumed = false } = {}) {
     const bots = listBots();
     for (const bot of bots) {
       if (
@@ -713,53 +992,25 @@ export class BotManager {
     }
     await this.drainActivationQueue();
     const hadSnooze = Boolean(this.schedulerSnoozeUntil || this.schedulerSnoozeUntilRestart);
-    if (this.getSchedulerSnooze().active) return;
-    if (hadSnooze) this.broadcast('bots:snooze', { snooze: this.getSchedulerSnooze() });
-
+    const schedulerSnoozed = this.getSchedulerSnooze().active;
+    if (hadSnooze && !schedulerSnoozed) this.broadcast('bots:snooze', { snooze: this.getSchedulerSnooze() });
     for (const bot of bots) {
       if (!bot.enabled) continue;
+      const files = await this.getBotFiles(bot);
       const currentBot = getBot(bot.id);
-      const hadBotSnooze = Boolean(
-        currentBot.snoozeUntil || this.botSnoozeUntilRestart.has(bot.id),
-      );
-      if (this.getBotSnooze(bot.id).active) continue;
-      if (hadBotSnooze) {
+      if (!currentBot?.enabled || (files.routines.length === 0 && files.routinesErrors.length > 0)) continue;
+      if (currentBot.snoozeUntil || this.botSnoozeUntilRestart.has(bot.id)) {
         this.broadcast('bots:snooze', { botId: bot.id, snooze: this.getBotSnooze(bot.id) });
       }
-      const decision = decideActivation({
-        bot: currentBot,
-        now: Date.now(),
-        isRunning: this.isBotBusy(currentBot),
-        hasPriorityWork: this.hasWaitingPriorityWork(bot.id),
-      });
-      if (decision.action === 'activate') {
-        await this.activateBot(bot.id, { trigger: 'scheduler' });
-      } else if (decision.action === 'wake') {
-        updateBotScheduler(bot.id, {
-          status: 'active',
-          idleUntil: 'clear',
-          activationCount: 0,
-        });
-        await this.activateBot(bot.id, { trigger: 'scheduler' });
-      } else if (decision.reason === 'max-activations') {
-        const idleUntil = new Date(
-          smartIdleUntil(currentBot.activationPeriodMinutes, Date.now()),
-        ).toISOString();
-        updateBotScheduler(bot.id, {
-          status: 'active',
-          idleUntil,
-          activationCount: 0,
-          nextActivationAt: idleUntil,
-        });
-        this.broadcast('bots:updated');
-      } else if (
-        decision.reason === 'outside-window'
-        && decision.nextActivationAt
-        && currentBot.nextActivationAt !== decision.nextActivationAt
-      ) {
-        updateBotScheduler(bot.id, { nextActivationAt: decision.nextActivationAt });
-        this.broadcast('bots:updated');
-      }
+      const { state, due } = this.observeBotRoutines(currentBot, files.routines, now, { resumed });
+      setBotRoutineSchedule(bot.id, state);
+      if (
+        due.length === 0 || schedulerSnoozed || this.getBotSnooze(bot.id).active
+        || currentBot.status === 'paused'
+        || !isWithinActivationWindow(getBotSettings().activationWindow, now)
+        || !isWithinActivationWindow(currentBot.activationWindow, now)
+      ) continue;
+      await this.activateBot(bot.id, { trigger: 'scheduler', dueRoutines: due, observedRoutines: true });
     }
     const scheduleSignature = this.describeBots().map((bot) => `${bot.id}:${bot.scheduleState}`).join('\n');
     if (this.scheduleSignature !== undefined && scheduleSignature !== this.scheduleSignature) {
@@ -847,47 +1098,38 @@ export class BotManager {
     }
   }
 
-  selectActivation(bot, { chained = false } = {}) {
+  selectActivation(bot, { chained = false, dueRoutines = null } = {}) {
     const waiting = listBotPriorityItems(bot.id).filter((item) => !item.claimed);
     const explicit = waiting.find((item) => item.kind === 'activation');
-    if (explicit && explicit.workQueueId !== null) {
-      return { kind: 'work', item: explicit, workQueueId: explicit.workQueueId };
-    }
     const priority = waiting.filter((item) => item.kind !== 'activation');
+    const due = dueRoutines ?? [];
     if (chained) return priority[0] ? { kind: 'priority', item: priority[0] } : null;
-    // Next work item / unfocused Activate now consumes the automatic queue first.
-    // A waiting priority item runs even after a priority activation; the Work queue is only the fallback.
+    // Priority work always outranks routines: a waiting priority item runs first and carries the
+    // due routines in the same activation. An explicit activation reviews the bot's full scope.
     if (explicit) {
-      if (priority.length > 0) return { kind: 'priority', item: priority[0], explicit };
-      return { kind: 'work', item: explicit };
+      if (priority.length > 0) return { kind: 'priority', item: priority[0], explicit, dueRoutines: due };
+      return { kind: 'review', item: explicit, dueRoutines: due };
     }
-    const workAvailable = !isWorkQueuePaused(bot);
-    if (priority.length === 0) return workAvailable ? { kind: 'work' } : null;
-    if (bot.lastActivationKind === 'priority' && workAvailable && bot.workQueue.length > 0) {
-      return { kind: 'work', item: explicit };
-    }
-    return { kind: 'priority', item: priority[0], explicit };
+    if (priority.length > 0) return { kind: 'priority', item: priority[0], dueRoutines: due };
+    return due.length > 0 ? { kind: 'routine', dueRoutines: due } : null;
   }
 
   async activateBot(botId, {
     trigger = 'scheduler',
     force = false,
-    workQueueId,
     admitted = false,
     chained = false,
+    dueRoutines = null,
+    observedRoutines = false,
   } = {}) {
     const bot = this.ensureBotConversation(getBot(botId));
     if (!bot) throw new Error('Bot not found.');
-    if (workQueueId !== undefined && (!Number.isInteger(workQueueId) || workQueueId < 0 || workQueueId >= bot.workQueue.length)) {
-      throw new Error('workQueueId must identify an existing work queue item.');
-    }
     if (force && !admitted) {
       enqueueBotPriorityItem({
         botId: bot.id,
         sourceKey: 'activation',
         kind: 'activation',
-        title: workQueueId === undefined ? '' : bot.workQueue[workQueueId],
-        workQueueId: workQueueId ?? null,
+        title: '',
         front: true,
       });
       this.broadcast('bots:updated');
@@ -896,18 +1138,22 @@ export class BotManager {
     if (this.activating.has(bot.id)) return force ? { queued: true, reason: 'working' } : null;
     if (this.isBotBusy(bot)) {
       if (force) return { queued: true, reason: 'working' };
-      updateBotScheduler(bot.id, {
-        nextActivationAt: new Date(
-          nextActivationFrom(bot.activationPeriodMinutes, Date.now()),
-        ).toISOString(),
-      });
+      const due = (dueRoutines ?? []).filter((entry) => !entry.recovered);
+      const canQueueInChat = Boolean(
+        this.chatRunner?.runs?.has(bot.conversationId)
+        || this.chatRunner?.semaphores?.waitSnapshot(bot.conversationId),
+      );
+      if (due.length > 0 && canQueueInChat) {
+        return this.enqueueRoutinesInChat(bot, due, { trigger });
+      }
+      // The pending occurrence remains in the observed schedule for the next tick.
       return null;
     }
     if (force) {
       this.activationQueue.delete(botId);
     } else if (!admitted) {
       if (!this.activationQueue.has(botId)) {
-        this.activationQueue.set(botId, { trigger, workQueueId, chained });
+        this.activationQueue.set(botId, { trigger, chained, dueRoutines, observedRoutines });
       }
       const request = this.activationQueue.get(botId);
       await this.drainActivationQueue();
@@ -921,7 +1167,7 @@ export class BotManager {
     let claimedExplicit = null;
     try {
       const folders = await ensureBotFolders(bot);
-      const selection = this.selectActivation(bot, { chained });
+      const selection = this.selectActivation(bot, { chained, dueRoutines });
       if (!selection) return null;
       if (selection.item) {
         claimedItem = claimBotPriorityItem(selection.item.id, randomUUID());
@@ -930,17 +1176,20 @@ export class BotManager {
       if (selection.explicit) {
         claimedExplicit = claimBotPriorityItem(selection.explicit.id, randomUUID());
       }
-      const focusWorkQueueId = selection.workQueueId ?? workQueueId;
-      const focusTask = selection.kind === 'work'
-        ? bot.workQueue[focusWorkQueueId ?? bot.workQueueIndex]
-        : null;
+      const due = (selection.dueRoutines ?? []).filter((entry) => selection.kind === 'routine' || !entry.recovered);
       const activationPrompt = [
-        `<bot-activation at="${new Date().toISOString()}" kind="${selection.kind}"${claimedItem
+        `<bot-activation at="${new Date().toISOString()}" kind="${selection.kind}" trigger="${trigger}"${claimedItem
           ? ` queue-item-id="${escapeMarkupText(claimedItem.id)}"`
           : ''}>`,
       ];
-      if (focusTask) {
-        activationPrompt.push(`<focus-task>${escapeMarkupText(focusTask)}</focus-task>`);
+      if (selection.kind === 'routine') {
+        for (const { routine, scheduledFor } of due) {
+          activationPrompt.push(
+            `<routine id="${escapeMarkupText(routine.id)}" name="${escapeMarkupText(routine.name).replaceAll('"', '&quot;')}" scheduled-for="${scheduledFor}">`,
+            routine.prompt,
+            '</routine>',
+          );
+        }
       }
       if (selection.kind === 'priority') {
         activationPrompt.push(
@@ -970,44 +1219,22 @@ export class BotManager {
         project: { path: folders.workingFolder },
       });
       if (claimedItem) completeBotPriorityItem(claimedItem.id);
-      const activatedAt = Date.now();
-      if (selection.kind === 'work') {
-        const activationCount = bot.activationCount + 1;
-        const sleeping = bot.maxActivations > 0 && activationCount >= bot.maxActivations;
-        const currentBot = getBot(bot.id);
-        const workQueueIndex = focusWorkQueueId !== undefined || bot.workQueue.length === 0
-          ? currentBot.workQueueIndex
-          : JSON.stringify(currentBot.workQueue) === JSON.stringify(bot.workQueue)
-            ? (bot.workQueueIndex + 1) % bot.workQueue.length
-            : currentBot.workQueueIndex;
-        const nextActivationAt = new Date(
-          sleeping
-            ? smartIdleUntil(bot.activationPeriodMinutes, activatedAt)
-            : nextActivationFrom(bot.activationPeriodMinutes, activatedAt),
-        ).toISOString();
-        updateBotScheduler(bot.id, {
-          activationCount: sleeping ? 0 : activationCount,
-          workQueueIndex,
-          idleUntil: sleeping ? nextActivationAt : 'clear',
-          nextActivationAt,
-          status: 'active',
-          lastActivationKind: 'work',
-          lastActivationAt: new Date(activatedAt).toISOString(),
-        });
-      } else {
-        // Priority work does not consume the Work queue's activation limit or end idle/pause.
-        updateBotScheduler(bot.id, {
-          nextActivationAt: new Date(
-            nextActivationFrom(bot.activationPeriodMinutes, activatedAt),
-          ).toISOString(),
-          lastActivationKind: 'priority',
-          lastActivationAt: new Date(activatedAt).toISOString(),
-        });
+      const activatedAt = new Date();
+      const currentBot = getBot(bot.id);
+      const routineRuns = { ...currentBot.routineRuns };
+      for (const { routine } of due) {
+        routineRuns[routine.id] = activatedAt.toISOString();
       }
+      updateBotScheduler(bot.id, {
+        status: 'active',
+        lastActivationAt: activatedAt.toISOString(),
+        ...(due.length > 0 ? { routineRuns } : {}),
+      });
       traceInfo('bots.activated', {
         bot_id: bot.id,
         trigger,
         kind: selection.kind,
+        ...(due.length > 0 ? { routine_ids: due.map(({ routine }) => routine.id) } : {}),
         ...(claimedItem ? { queue_item_id: claimedItem.id, queue_item_kind: claimedItem.kind } : {}),
       });
       this.broadcast('bots:updated');
@@ -1016,11 +1243,6 @@ export class BotManager {
       traceError('bots.activation-error', {
         bot_id: bot.id,
         error: error instanceof Error ? error.message : String(error),
-      });
-      updateBotScheduler(bot.id, {
-        nextActivationAt: new Date(
-          nextActivationFrom(bot.activationPeriodMinutes, Date.now()),
-        ).toISOString(),
       });
       this.broadcast('bots:updated');
       return null;
@@ -1032,6 +1254,57 @@ export class BotManager {
         else releaseBotPriorityItem(claimedItem.id);
       }
       if (claimedExplicit) completeBotPriorityItem(claimedExplicit.id);
+      if (this.activating.get(bot.id) === activation) this.activating.delete(bot.id);
+    }
+  }
+
+  async enqueueRoutinesInChat(bot, due, { trigger = 'scheduler' } = {}) {
+    const activation = {};
+    this.activating.set(bot.id, activation);
+    try {
+      const folders = await ensureBotFolders(bot);
+      const queuedIds = [];
+      const queuedAt = new Date().toISOString();
+      const routineRuns = { ...(getBot(bot.id)?.routineRuns ?? bot.routineRuns) };
+      for (const { routine, scheduledFor } of due) {
+        if (this.activating.get(bot.id) !== activation || !getBot(bot.id)) break;
+        const text = [
+          `<bot-activation at="${queuedAt}" kind="routine" trigger="${trigger}">`,
+          `<routine id="${escapeMarkupText(routine.id)}" name="${escapeMarkupText(routine.name).replaceAll('"', '&quot;')}" scheduled-for="${scheduledFor}">`,
+          routine.prompt,
+          '</routine>',
+          '</bot-activation>',
+        ].join('\n');
+        await this.chatRunner?.send({
+          conversationId: bot.conversationId,
+          model: bot.model,
+          reasoningEffort: bot.reasoningEffort,
+          permissionMode: bot.permissionMode,
+          text,
+          fromAgent: true,
+          steer: false,
+          project: { path: folders.workingFolder },
+        });
+        routineRuns[routine.id] = queuedAt;
+        queuedIds.push(routine.id);
+      }
+      if (queuedIds.length === 0) return null;
+      updateBotScheduler(bot.id, { status: 'active', routineRuns });
+      traceInfo('bots.routines-queued', {
+        bot_id: bot.id,
+        trigger,
+        routine_ids: queuedIds,
+      });
+      this.broadcast('bots:updated');
+      return { queued: true, reason: 'working' };
+    } catch (error) {
+      traceError('bots.activation-error', {
+        bot_id: bot.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      this.broadcast('bots:updated');
+      return null;
+    } finally {
       if (this.activating.get(bot.id) === activation) this.activating.delete(bot.id);
     }
   }
@@ -1227,29 +1500,6 @@ export class BotManager {
           return entry;
         },
       },
-      ...(bot.activationMode === 'smart'
-        ? [{
-            name: 'set_bot_idle',
-            description: 'Put this bot to sleep for four activation periods when no useful work remains. This ends the current inference after the tool result.',
-            approval: 'never',
-            canEditFile: false,
-            canPerformDestructiveActions: false,
-            inputSchema: {
-              type: 'object',
-              properties: {
-                reason: { type: 'string', description: 'Short reason why no item is actionable.' },
-              },
-              required: ['reason'],
-              additionalProperties: false,
-            },
-            execute: (input) => {
-              const result = this.requestBotIdle(conversationId, input?.reason);
-              const run = this.chatRunner?.runs?.get(conversationId);
-              if (run && result.idle) run.botIdleRequested = true;
-              return result.message;
-            },
-          }]
-        : []),
     ];
     return { bot, workingFolder, dataFolder, tools };
   }
@@ -1265,12 +1515,10 @@ export class BotManager {
       workingFolder,
       dataFolder,
       workFiles: Object.keys(WORK_FILES),
-      activationMode: bot.activationMode,
       executionMode: bot.executionMode ?? getBotSettings().executionMode,
       permissionMode: bot.permissionMode,
-      activationPeriodMinutes: bot.activationPeriodMinutes,
-      instructions: bot.instructions,
-      workQueue: bot.workQueue,
+      instructions: this.botFiles.get(bot.id)?.instructions ?? '',
+      routines: this.getBotRoutines(bot),
       personality: bot.personality,
       contextSize: bot.contextSize,
       model: bot.model,

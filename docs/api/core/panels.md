@@ -4,6 +4,8 @@ Runtime panels remain declarative. Plugins cannot inject React components, HTML 
 
 ## Built-in desktop Files actions
 
+Chat `:fileref` and `:::avi-file-mention` directives accept workspace-relative paths with or without `./`. The existing confirmation for references outside the workspace still applies.
+
 The desktop preload bridge exposes `files.read`, `files.open`, `files.reveal`, and `files.copyPath` through the existing logical `files:*` handlers. Their payload contains `folderPath`, `filePath`, and optional `allowExternalReference`. Absolute paths and `file://` URLs require `allowExternalReference: true`; relative traversal remains rejected without that opt-in. The desktop requests confirmation before enabling it. `files.reveal` resolves the physical path before selecting the item in the OS file manager. `shell.openTerminal(targetPath)` starts the configured interactive shell with that working directory, not a one-shot command.
 
 Selecting code in a Files preview or diff lets the user add a contextual citation to the chat composer. **Annotate** attaches the selected excerpt and a comment without sending a message or changing the file. Opening a diff reveals its file in the navigation tree when available; otherwise the panel shows it under **Current diff**. The Files and Git Review navigation columns are resizable in split view.
@@ -26,7 +28,7 @@ These desktop operations are not new plugin capabilities or remotely exposed RPC
 
 The desktop panel uses the existing status strip and spinner while action promises and index refreshes are pending, with separate commit/push labels and `aria-busy`. Progress is indeterminate; these IPC methods do not emit progress events.
 
-`plan` with `messageOnly: true` generates exactly one message from staged previews only (128,000-character input limit), without staging or committing. The desktop Generate commits action instead uses the existing side-chat fork and chat-send flow with the selected repository and multi-commit workflow marker.
+`plan` with `messageOnly: true` generates exactly one message from staged previews only (128,000-character input limit), without staging or committing. Generate commits and Generate commits + push use the side-chat fork and chat-send flow with the selected repository and multi-commit workflow marker. Both actions and `plan` prefer the configured auxiliary model and effort. Otherwise they use the current chat model (`model` for `plan`) with its lowest supported reasoning effort, or `null` if unavailable.
 
 File previews with `unstaged: true` compare the working tree against the index; `staged: true` compares the index against HEAD and takes precedence. With neither flag, the legacy combined preview remains available.
 

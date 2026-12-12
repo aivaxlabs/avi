@@ -6,10 +6,12 @@ RPC results are detached JSON values. Timestamps are ISO 8601 strings unless a f
 
 | Type | Values and meaning |
 |---|---|
-| `PermissionMode` | `"read_only"`, `"ask_for_approval"`, `"approve_for_me"`, or `"full_access"`. `read_only` fails every tool call that requires approval instead of asking. |
+| `PermissionMode` | `"read_only"`, `"ask_for_approval"`, `"approve_for_me"`, or `"full_access"`. See the policy and enforcement details below. |
 | `WorkMode` | `"plan"`, `"goal"`, or `null`. |
 | `ConversationType` | `"thread"`, `"side"`, `"subagent"`, `"rubber_duck"`, `"rubber_duck_subject"`, or `"bot"`. `rubber_duck_subject` is the thread where the subject agent answers a Rubber Duck interview. |
 | `GoalStatus` | `"active"`, `"paused"`, `"completed"`, `"blocked"`, `"cancelled"`, or `"discarded"`. |
+
+Permission policies instruct the agent to investigate without mutation in `read_only`; request approval for writes but not reads in `ask_for_approval`; allow safe in-scope writes but request approval for dangerous, destructive, or potentially irreversible actions in `approve_for_me`; and proceed without tool confirmation within scope in `full_access`, making backups when practical. These policies do not change tool approval mechanics: `read_only` fails calls requiring approval instead of prompting, and misclassified writes are not detected. Tool exemptions and other runtime restrictions still apply. See [Tool approvals](../../Advanced%20settings.md#tool-approvals).
 
 ## `Conversation`
 
@@ -78,7 +80,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `stoppedByUser` | boolean | Whether an aborted message resulted from an explicit user Stop action. |
 | `status` | string | Lifecycle state, including `queued`, `steered`, `sent`, `waiting_mcp`, `streaming`, `completed`, `aborted`, or `error`. |
 | `content` | string | Textual content and serialized textual blocks. Markdown directives such as `::secret` remain literal in RPC payloads; hiding values is a client presentation feature. |
-| `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments include `isMcp` and the optional real `mcpServerName`; successful `send_user_message` calls may include `sentAt`, the delivery timestamp. RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. |
+| `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments include `isMcp` and the optional real `mcpServerName`; successful `send_user_message` calls may include `sentAt`, the delivery timestamp. RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. When grouping chat turns for display, treat `provider-continuation` and `harness-meter` as metadata, not as work after the final answer. RPC returns individual messages without Desktop’s **Worked for** and trailer grouping. |
 | `edits` | object[] | Persisted edit history. |
 | `attachments` | `Attachment[]` | Attached media/files/context markers. |
 | `continuations` | object[] | Provider continuation metadata. |

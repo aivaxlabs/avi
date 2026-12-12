@@ -10,6 +10,7 @@ assert.ok(resolvedProfile.startsWith(resolve(tmpdir())));
 process.env.USERPROFILE = resolvedProfile;
 
 let database;
+let manager;
 try {
   database = await import('../src/main/database.js');
   database.setBotSettings({ chatMode: 'complete' });
@@ -95,7 +96,7 @@ try {
     'existing bot data must not be overwritten by workspace files',
   );
 
-  const manager = new BotManager();
+  manager = new BotManager();
   const firstRuntime = manager.getBotRuntimeContext(firstConversation.id);
   assert.equal(firstRuntime.workingFolder, workingFolder);
   assert.equal(firstRuntime.dataFolder, firstDataFolder);
@@ -148,7 +149,7 @@ try {
       return { message: { id: 'assistant-message' } };
     },
   });
-  assert.equal(await manager.activateBot(firstBot.id, { trigger: 'manual' }), true);
+  assert.equal(await manager.activateBot(firstBot.id, { trigger: 'manual', force: true }), true);
   assert.equal(activationRequest.project.path, workingFolder);
   assert.equal(getConversation(firstConversation.id).contextCheckpoint, '');
   assert.equal(getConversation(firstConversation.id).contextTokens, 0);
@@ -209,7 +210,6 @@ try {
       iconSeed: getBot(firstBot.id)?.iconSeed,
       workingFolder: getBot(firstBot.id)?.workingFolder,
       model: getBot(firstBot.id)?.model,
-      activationPeriodMinutes: getBot(firstBot.id)?.activationPeriodMinutes,
       enabled: getBot(firstBot.id)?.enabled,
     },
     {
@@ -217,7 +217,6 @@ try {
       iconSeed: firstBot.iconSeed,
       workingFolder: firstBot.workingFolder,
       model: firstBot.model,
-      activationPeriodMinutes: firstBot.activationPeriodMinutes,
       enabled: firstBot.enabled,
     },
     'full reset must keep the bot configuration',
@@ -264,7 +263,23 @@ try {
 
   console.log('Bot folder tests passed.');
 } finally {
+  manager?.stop();
   database?.closeDatabase();
-  rmSync(resolvedProfile, { recursive: true, force: true });
+  // Windows can hold a handle on freshly written files (indexing/AV) for a while, which makes the
+  // temp-profile removal fail with EPERM even after the process released everything. Retrying
+  // briefly helps; if it still fails, leave the OS temp cleaner to remove it rather than failing
+  // the test over cleanup alone.
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      rmSync(resolvedProfile, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt === 9) {
+        console.warn(`Warning: could not remove temp profile ${resolvedProfile}: ${error?.message ?? error}`);
+        break;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
 }
 process.exit(0);

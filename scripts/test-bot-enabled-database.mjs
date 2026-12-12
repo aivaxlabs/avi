@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,7 +13,7 @@ process.env.USERPROFILE = resolvedProfile;
 let database;
 try {
   database = await import('../src/main/database.js');
-  const { BotManager } = await import('../src/main/bot-manager.js');
+  const { BotManager, resolveBotDataFolder } = await import('../src/main/bot-manager.js');
   const {
     createBot,
     createConversation,
@@ -45,6 +46,51 @@ try {
     permissionMode: 'invalid',
     enabled: false,
   });
+  const naturalBotIds = database.listBots().map((item) => item.id);
+  assert.deepEqual(
+    database.listBots({ displayOrder: true }).map((item) => item.id),
+    naturalBotIds,
+    'default display order matches the scheduler order',
+  );
+
+  const reorderedBotIds = [...naturalBotIds].reverse();
+  assert.deepEqual(database.setBotOrder(reorderedBotIds), reorderedBotIds, 'saving returns the ordered IDs');
+  assert.deepEqual(database.listBots({ displayOrder: true }).map((item) => item.id), reorderedBotIds);
+  assert.deepEqual(database.listBots().map((item) => item.id), naturalBotIds, 'scheduler order is unchanged');
+
+  for (const invalidIds of [
+    [reorderedBotIds[0], reorderedBotIds[0], reorderedBotIds[2]],
+    reorderedBotIds.slice(1),
+    [...reorderedBotIds.slice(0, -1), 'unknown-bot-id'],
+  ]) {
+    assert.throws(() => database.setBotOrder(invalidIds), /botIds must list every bot exactly once\./);
+    assert.deepEqual(
+      database.listBots({ displayOrder: true }).map((item) => item.id),
+      reorderedBotIds,
+      'invalid orders do not change the saved order',
+    );
+  }
+
+  const newBot = createBot({
+    conversationId: createConversation({ model: 'test/model', projectPath: resolvedProfile }).id,
+    name: 'New ordering bot',
+    iconSeed: 'new-ordering-bot',
+    model: 'test/model',
+    enabled: false,
+  });
+  assert.deepEqual(
+    database.listBots({ displayOrder: true }).map((item) => item.id),
+    [...reorderedBotIds, newBot.id],
+    'new bots follow the saved order',
+  );
+  assert.deepEqual(database.setBotOrder([newBot.id, ...reorderedBotIds]), [newBot.id, ...reorderedBotIds]);
+  database.deleteBot(newBot.id);
+  assert.deepEqual(
+    database.listBots({ displayOrder: true }).map((item) => item.id),
+    reorderedBotIds,
+    'deleted bots are omitted from the saved order',
+  );
+
   assert.equal(invalidModeBot.permissionMode, 'approve_for_me', 'invalid creation values use the safe default');
   assert.equal(bot.permissionMode, 'approve_for_me', 'new bots retain the existing approval mode');
   assert.equal(updateBot(bot.id, { permissionMode: 'full_access' }).permissionMode, 'full_access');
@@ -56,19 +102,8 @@ try {
     assert.equal(updateBot(bot.id, { permissionMode }).permissionMode, 'approve_for_me');
   }
   assert.equal(bot.enabled, true, 'new bots are enabled by default');
-  assert.deepEqual(bot.workQueue, [], 'new bots have an empty work queue by default');
-  const configured = updateBot(bot.id, {
-    workQueue: ['  Review releases  ', '', 'Triage failures'],
-  });
-  assert.deepEqual(configured.workQueue, ['Review releases', 'Triage failures']);
-  assert.equal(configured.workQueueIndex, 0, 'editing the work queue restarts the round-robin cycle');
-  assert.deepEqual(getBot(bot.id).workQueue, ['Review releases', 'Triage failures']);
-  updateBotScheduler(bot.id, { workQueueIndex: 1 });
-  assert.equal(
-    updateBot(bot.id, { workQueue: ['Review releases', 'Triage failures'] }).workQueueIndex,
-    1,
-    'saving an unchanged work queue preserves the next task',
-  );
+  assert.deepEqual(bot.routineRuns, {}, 'new bots have no routine run history');
+  assert.equal(bot.legacy.instructions, '', 'legacy migration data is exposed separately');
   assert.equal(updateBot(bot.id, { enabled: false }).enabled, false, 'disabled state is persisted');
   assert.equal(getBot(bot.id).enabled, false, 'disabled state survives a fresh read');
   assert.equal(updateBot(bot.id, { enabled: true }).enabled, true, 'bots can be enabled again');
@@ -82,6 +117,24 @@ try {
       return { message: { id: `message-${activationRequests.length}` } };
     },
   });
+  // Seed a pending occurrence for both bots to exercise per-bot Snooze admission.
+  const currentHour = new Date();
+  currentHour.setMinutes(0, 0, 0);
+  for (const target of [bot, otherBot]) {
+    const dataFolder = join(resolveBotDataFolder(target));
+    await mkdir(dataFolder, { recursive: true });
+    await writeFile(join(dataFolder, 'routines.json'), JSON.stringify({
+      version: 1,
+      routines: [{ id: 'hourly', name: 'Hourly', cron: '0 * * * *', prompt: 'Run the hourly check.' }],
+    }), 'utf8');
+    database.setBotRoutineSchedule(target.id, {
+      observedAt: Date.now(),
+      windowKey: JSON.stringify([database.getBotSettings().activationWindow, getBot(target.id).activationWindow]),
+      routines: { hourly: { cron: '0 * * * *', pending: currentHour.getTime() } },
+    });
+  }
+  manager.botFiles.delete(bot.id);
+  manager.botFiles.delete(otherBot.id);
   const timedBotSnooze = manager.setBotSnooze(bot.id, { durationMinutes: 60 });
   assert.equal(timedBotSnooze.active, true);
   assert.equal(timedBotSnooze.mode, 'until');
@@ -104,17 +157,17 @@ try {
     'timed bot Snooze adds to its active deadline',
   );
 
-  const botQueueIndexBeforeSnooze = getBot(bot.id).workQueueIndex;
+  const botRunsBeforeSnooze = { ...getBot(bot.id).routineRuns };
   await manager.tick();
   assert.deepEqual(
     activationRequests.map((request) => request.conversationId),
     [otherBot.conversationId],
     'bot Snooze blocks only the target bot scheduled activation',
   );
-  assert.equal(
-    getBot(bot.id).workQueueIndex,
-    botQueueIndexBeforeSnooze,
-    'bot Snooze does not advance the target work queue',
+  assert.deepEqual(
+    getBot(bot.id).routineRuns,
+    botRunsBeforeSnooze,
+    'bot Snooze does not record a routine run for the target bot',
   );
   assert.equal(await manager.activateBot(bot.id, { trigger: 'manual', force: true }), true);
   assert.equal(
@@ -145,7 +198,6 @@ try {
   );
 
   activationRequests.length = 0;
-  updateBotScheduler(bot.id, { workQueueIndex: 1 });
   const timedSnooze = manager.setSchedulerSnooze({ durationMinutes: 60 });
   assert.equal(timedSnooze.active, true);
   assert.equal(timedSnooze.mode, 'until');
@@ -158,14 +210,14 @@ try {
     'timed Snooze adds to the active deadline',
   );
 
-  const queueIndexBeforeSnooze = getBot(bot.id).workQueueIndex;
+  const runsBeforeSnooze = { ...getBot(bot.id).routineRuns };
   await manager.tick();
   assert.equal(activationRequests.length, 0, 'Snooze blocks scheduled activations');
-  assert.equal(getBot(bot.id).workQueueIndex, queueIndexBeforeSnooze, 'Snooze does not advance the work queue');
+  assert.deepEqual(getBot(bot.id).routineRuns, runsBeforeSnooze, 'Snooze does not record routine runs');
 
   assert.equal(await manager.activateBot(bot.id, { trigger: 'manual', force: true }), true);
   assert.equal(activationRequests.length, 1, 'manual activation remains available during Snooze');
-  assert.equal(getBot(bot.id).workQueueIndex, 0, 'manual activation keeps the existing queue order');
+  assert.deepEqual(getBot(bot.id).routineRuns, runsBeforeSnooze, 'manual activation does not record routine runs');
 
   const resetTimedSnooze = manager.setSchedulerSnooze({ reset: true });
   assert.deepEqual(resetTimedSnooze, { active: false, mode: null, until: null });
@@ -195,19 +247,44 @@ try {
   database.closeDatabase();
   const legacySchema = new DatabaseSync(join(resolvedProfile, '.aivax', 'aivax.sqlite'));
   legacySchema.exec('ALTER TABLE bots DROP COLUMN permission_mode');
+  legacySchema.exec('ALTER TABLE bots DROP COLUMN routine_runs');
   legacySchema.close();
   database = await import('../src/main/database.js?permission-migration');
   assert.equal(database.getBot(bot.id).permissionMode, 'approve_for_me', 'existing bots migrate to the safe default');
+  assert.deepEqual(database.getBot(bot.id).routineRuns, {}, 'existing bots without routine_runs migrate cleanly');
   assert.equal(database.getBot(bot.id).name, bot.name, 'migration preserves existing configuration');
   database.updateBot(bot.id, { permissionMode: 'full_access' });
+  assert.throws(() => database.setBotSettings({ catchUpMissedRoutines: 'false' }), /true or false/);
+  database.setBotSettings({ catchUpMissedRoutines: true });
   database.closeDatabase();
   database = await import('../src/main/database.js?permission-reopen');
   assert.equal(database.getBot(bot.id).permissionMode, 'full_access', 'reopening preserves an explicit permission choice');
-  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'executionMode', 'maxConcurrentBots']);
+  assert.deepEqual(
+    database.listBots({ displayOrder: true }).map((item) => item.id),
+    reorderedBotIds,
+    'display order survives closing and reopening the database',
+  );
+  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'catchUpMissedRoutines', 'executionMode', 'maxConcurrentBots']);
+  assert.equal(database.getBotSettings().catchUpMissedRoutines, true);
+  assert.equal(database.setBotSettings({ catchUpMissedRoutines: false }).catchUpMissedRoutines, false);
+  assert.equal(Object.hasOwn(database.getBot(bot.id), 'catchUpMissedRoutines'), false);
 
   console.log('Bot enabled, Snooze, and permission migration database tests passed.');
 } finally {
   database?.closeDatabase();
-  rmSync(resolvedProfile, { recursive: true, force: true });
+  // Windows can briefly hold handles on freshly written files (indexing/AV), so the removal
+  // retries before leaving the folder to the OS temp cleaner instead of failing the test.
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      rmSync(resolvedProfile, { recursive: true, force: true });
+      break;
+    } catch (error) {
+      if (attempt === 9) {
+        console.warn(`Warning: could not remove temp profile ${resolvedProfile}: ${error?.message ?? error}`);
+        break;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+    }
+  }
 }
 process.exit(0);

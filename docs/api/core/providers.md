@@ -24,6 +24,14 @@ Capabilities:
 
 The OpenAI Subscription catalog exposed by `avi.providers.models.list()` includes `gpt-6-astra` with `context: { input: 272000, output: 128000 }` and `gpt-6-astra-1m` (GPT-6 Astra (1M)) with `context: { input: 872000, output: 128000 }`. Their IDs are qualified by the provider ID. Both use the remote `modelId: 'gpt-6-astra'`; their `-fast` variants retain the same context limits and use `serviceTier: 'priority'`.
 
+GPT-6.3 Astra is exposed as `gpt-6.3-astra` and `gpt-6.3-astra-1m`, with the same context limits and `-fast` variant behavior. All four entries use the remote `modelId: 'gpt-6.3-astra'`. After `'max'`, their `reasoning` lists expose `'persistent-30min'`, `'persistent-1h'`, `'persistent-2h'`, `'persistent-4h'`, `'persistent-8h'`, `'persistent-12h'`, and `'persistent'` (24 hours, unchanged). Use the exact value as `reasoningEffort`. On the subscription endpoint Avi maps this selection to Codex's `reasoning.effort: 'disabled'` and supplies the current time and turn deadline in developer context. Custom Responses models use `reasoning.experimental.persistent.deadline` and the hosted `clock` tool instead. The fixed efforts and default are unchanged.
+
+Custom models on `interface: 'responses'` opt in by including `'persistent'` in `reasoning`. Other custom interfaces discard that option. An endpoint must support persistent reasoning and hosted `clock` calls. Neither the remote ID nor the display name determines support.
+
+For models discovered through AIVAX, `name` uses the catalog's `displayName` when provided. The model ID sent to inference is unchanged.
+
+For managed AIVAX subscription models, `context.input` is the catalog's total context window minus the effective output budget, leaving 500,000 input tokens in the current catalog. For direct models, `context.output` is that effective output budget. For subscription routers, it is `null` because the server applies the budget of the selected model.
+
 ## Registering a type
 
 ```js

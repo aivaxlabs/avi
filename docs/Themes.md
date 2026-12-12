@@ -4,7 +4,7 @@ Themes change Avi’s local visual appearance only.
 
 ## Choose a color scheme
 
-Open **Settings → Personalization**. Under **Mode**, select a **Color mode**:
+Open **Settings → Personalization → Theme** and select a **Color mode**:
 
 - **System** — the default; follows the operating-system preference in real time;
 - **Light** — keeps Avi in light mode;
@@ -14,7 +14,7 @@ Enable **Transparent sidebar** in the same section to use the active theme’s t
 
 ## Choose a theme
 
-Available themes are:
+Choose a theme card in the **Theme** tab. Available themes are:
 
 - **Axion** — default; neutral surfaces with a vivid green accent;
 - **Monokai** — charcoal surfaces with neon colors;
@@ -30,9 +30,22 @@ Available themes are:
 
 Theme and mode changes are applied immediately and stored in renderer `localStorage` under `aivax.appearance`. Invalid saved values fall back to Axion and System.
 
+## Create a theme
+
+Open **Settings → Personalization → Theme → Create theme**. Name the theme, choose an interface font and accent color, and use **Contrast** to adjust the separation between text, borders, and surfaces. Switch the preview between **Light** and **Dark** without changing Avi’s current color mode. Avi adjusts the accent for readability in each mode.
+
+**Save and apply** installs and selects the theme without restarting. It also appears under **Settings → Plugins**, where you can disable or remove it like other local plugins.
+
 ## Preview and behavior
 
-Theme cards preview the Sidebar, messages, code, and composer. The **Preview** section shows the resolved active combination. When Mode is System, the preview follows the current system scheme.
+Theme cards preview the Sidebar, messages, code, and composer. When **Color mode** is **System**, the cards follow the current system scheme.
+
+To customize the image behind the main chat, open **Settings → Personalization → Background**. Use **Select image**, **Change image**, or **Remove** above the preview. Adjust the image’s blend mode, opacity, and layout in the live preview:
+
+- **Image fit:** **Cover** fills the chat area and may crop the image; **Fit** shows the whole image without cropping; **None** repeats the image at its original size as a pattern.
+- **Image position:** **Centered**, **Right**, or **Left** sets the horizontal alignment. The image stays vertically centered.
+
+Changes apply immediately. Avi stores its own managed copy of the image and remembers the layout. Existing backgrounds default to **Cover** and **Centered**.
 
 The Absolute theme disables the animated empty-chat background. Other themes may display it when WebGPU is available. Missing animation does not affect conversation behavior.
 

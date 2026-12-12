@@ -34,6 +34,10 @@ Unlike `/mcp` and `/rpc` (which strictly allow only `127.0.0.1` / `localhost` `H
 
 New sessions inherit the connected Avi profile's default chat permission mode. Changing the session's model or agent does not reset the saved mode; prompts and commands in threads use that mode.
 
+Session snapshots include the last chat activity as `time.idle` for idle sessions and the shared, persisted read watermark as `time.viewed` once viewed. `POST /api/session/:id/view` accepts the observed `{ "idle": <epoch-ms> }`; an outdated acknowledgement does not mark newer activity as viewed. Viewing a chat in Avi or OpenCode publishes `session.viewed` to connected clients.
+
+Queued and steered prompts are listed in `/api/session/:id/inbox`, not in message history until delivered. Live clients can follow `session.inbox.enqueued`, `session.inbox.delivery.changed`, `session.inbox.delivered`, and `session.inbox.cancelled` as pending prompts change in Avi.
+
 User attachments are returned as OpenCode V2 inline files (`data` in base64, `mime`, `source: { type: 'inline' }`, and `name` when available) in the prompt response, inbox, message history, and `session.inbox.enqueued` events. Avi omits unavailable files, files over 20 MiB, and context markers. Preview support depends on the OpenCode client and file type.
 
 ### Partial parity or unsupported (`501` or read-only stubs)
@@ -43,6 +47,6 @@ User attachments are returned as OpenCode V2 inline files (`data` in base64, `mi
 - **Session move / environment / synthetic / shell / wait / export / import / stats / instructions entries**: unsupported (`501`).
 - **OpenCode-specific subsystems** (worktrees CRUD, managed background `/api/shell`, plugins/integrations/credentials/websearch/voice/generate/artifacts/automations/jobs/space/push/machines/browser-tunnel/plugin RPC): read-only list endpoints return empty collections so the OpenCode UI renders cleanly; mutations return `501`.
 - **Live file watchers** (`/api/experimental/fs/watch`): unsupported (`501`). File writes via `POST /api/experimental/fs/write` are restricted to the server's dedicated temporary upload directory (`paths.tmp`) and capped at 10 MiB locally.
-- **Saved permission ruleset CRUD** (`/api/permission/saved/*`) and inbox delivery reordering (`PATCH /api/session/:id/inbox/:inboxID`): saved list returns `[]`, mutations return `501`.
+- **Saved permission ruleset CRUD** (`/api/permission/saved/*`) and changing inbox delivery from OpenCode (`PATCH /api/session/:id/inbox/:inboxID`): saved list returns `[]`, mutations return `501`.
 - **Costs & detailed VCS base/init:** token counts are reported from Avi usage, while USD `cost` is reported as `0` and `/api/vcs/base` returns `null`.
 - **SSE replay/durability:** `/api/event` is volatile; clients resync via REST after disconnect (same contract as OpenCode).

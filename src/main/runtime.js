@@ -80,8 +80,7 @@ import {
   getBotByConversation,
   getBotSettings,
   getBuiltInPluginState,
-  getBotUsageMessages,
-  getBotUsageConversations,
+  setBotOrder,
   setBotSettings,
   getArchiveStats,
   getAivaxAccessToken,
@@ -207,6 +206,7 @@ import { ModelRouterService } from './model-router.js';
 import { McpManager } from './mcp-manager.js';
 import { clearWorkspaceMentionCache, searchWorkspaceMentions } from './workspace-mentions.js';
 import { PluginManager } from './plugin-manager.js';
+import { createCustomTheme } from './custom-theme-plugin.js';
 import { createPluginDomainApi, registerPluginTool } from './plugin-domain-api.js';
 import { RemoteMcpServer } from './remote-mcp-server.js';
 import { TaskScheduler } from './task-scheduler.js';
@@ -714,6 +714,7 @@ const startBots = inactiveBots ? Promise.resolve() : globalMcpInitialization
   .catch((error) => traceError('bots.start-error', {
   error: error instanceof Error ? error.message : String(error),
   }));
+if (!inactiveBots) powerMonitor.on('resume', () => void botManager.runSchedulerTick({ resumed: true }));
 void startBots.finally(() => botInitialization.resolve());
 void startBots.then(() => botManager.listBotDataByBot()).catch(() => {});
 if (!inactiveBots) void globalMcpInitialization.finally(() => taskScheduler.start());
@@ -1701,6 +1702,7 @@ function registerIpc() {
       providerRegistry.listModels(),
     ),
     pluginCatalog: {
+      stylesheets: pluginManager.getContributions('stylesheets'),
       themes: pluginManager.getContributions('themes'),
       personalities: pluginManager.getContributions('personalities').map(({ instructions, ...personality }) => personality),
     },
@@ -1724,6 +1726,7 @@ function registerIpc() {
     return shell.openExternal(target.href);
   });
   applicationIpc.handle('app:favicon', (_event, url) => getFaviconDataUrl(url));
+  applicationIpc.handle('appearance:create-theme', (_event, draft) => createCustomTheme(pluginManager, draft));
   applicationIpc.handle('appearance:select-background', async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
       defaultPath: homedir(),
@@ -2362,18 +2365,27 @@ function registerIpc() {
   applicationIpc.handle('bots:list', async (_event, payload) => {
     const botDataByBot = payload?.includeData === false ? undefined : await botManager.listBotDataByBot();
     return {
-      bots: botManager.describeBots(),
+      bots: botManager.describeBots({ displayOrder: true }),
       ...(payload?.includeData === false ? {} : { botDataByBot }),
       schedulerSnooze: botManager.getSchedulerSnooze(),
     };
   });
+  applicationIpc.handle('bots:reorder', (_event, payload) => {
+    const botIds = setBotOrder(payload?.botIds);
+    botManager.broadcast('bots:updated');
+    return botIds;
+  });
   applicationIpc.handle('bots:statistics', async (_event, { days = 7 } = {}) => {
-    const { buildBotStatistics } = await import('./bot-statistics.js');
-    return buildBotStatistics({
-      bots: botManager.describeBots(),
-      conversations: getBotUsageConversations(),
-      messages: getBotUsageMessages(days),
-      models: providerRegistry.listModels(),
+    if (![1, 7, 30].includes(days)) throw new Error('Statistics period must be 1, 7, or 30 days.');
+    return runOverviewAggregation({
+      kind: 'bot-statistics',
+      databasePath: profilePaths().database,
+      bots: botManager.describeBots().map(({ id, name, conversationId, scheduleState, running }) => (
+        { id, name, conversationId, scheduleState, running }
+      )),
+      models: providerRegistry.listModels().map(({ id, name, modelId, providerId, pricing }) => (
+        { id, name, modelId, providerId, pricing }
+      )),
       days,
     });
   });
@@ -2395,6 +2407,12 @@ function registerIpc() {
   applicationIpc.handle('bots:update', (_event, payload = {}) => (
     botManager.updateBotConfig(payload.id, payload.changes)
   ));
+  applicationIpc.handle('bots:save-routines', (_event, payload = {}) => (
+    botManager.saveBotRoutines(String(payload?.botId ?? ''), payload?.routines)
+  ));
+  applicationIpc.handle('bots:save-instructions', (_event, payload = {}) => (
+    botManager.saveBotInstructions(String(payload?.botId ?? ''), payload?.instructions)
+  ));
   applicationIpc.handle('bots:delete', (_event, botId) => botManager.deleteBotById(botId));
   applicationIpc.handle('bots:remove-priority-item', (_event, payload = {}) => (
     botManager.removePriorityItem(String(payload.botId ?? ''), payload.itemId)
@@ -2412,7 +2430,6 @@ function registerIpc() {
       : botManager.activateBot(String(payload?.botId ?? ''), {
         trigger: 'manual',
         force: true,
-        workQueueId: payload?.workQueueId ?? undefined,
       })
   ));
   applicationIpc.handle('bots:choose-folder', async () => {
@@ -2532,7 +2549,13 @@ function registerIpc() {
   const pendingOverviews = new Map();
   const inFlightOverviews = new Map();
   const runOverviewAggregation = (payload) => {
-    const key = JSON.stringify({ from: payload.range?.from ?? null, to: payload.range?.to ?? null });
+    const key = JSON.stringify({
+      databasePath: payload.databasePath,
+      kind: payload.kind,
+      days: payload.days,
+      from: payload.range?.from ?? null,
+      to: payload.range?.to ?? null,
+    });
     const inFlight = inFlightOverviews.get(key);
     if (inFlight) return inFlight;
     const task = new Promise((resolve, reject) => {

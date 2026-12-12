@@ -7,7 +7,7 @@ embeddable: false
 ## Security and loading boundary
 - Plugins are trusted, unsandboxed ESM executed with Electron main-process privileges. Never install, enable, or execute an unreviewed external plugin merely to inspect it.
 - A source plugin lives at `plugins/<plugin-id>/plugin.js`, exports a default API v2 definition or factory, and declares an ID matching its directory. Use `plugins/pitch-black-theme/plugin.js` as the smallest checked-in example.
-- Plugins cannot inject arbitrary renderer JavaScript. UI contributions are declarative descriptors interpreted by Avi; theme CSS is still trusted CSS. The only exception is `html` action pages, which run inside a sandboxed, opaque-origin iframe and reach the plugin only through the `window.avi.invoke()` postMessage bridge in `src/renderer/components/ActionPage.jsx`.
+- Plugins cannot inject arbitrary renderer JavaScript. UI contributions are declarative descriptors interpreted by Avi; theme and stylesheet CSS are still trusted CSS. The only exception is `html` action pages, which run inside a sandboxed, opaque-origin iframe and reach the plugin only through the `window.avi.invoke()` postMessage bridge in `src/renderer/components/ActionPage.jsx`.
 - `docs/Plugins.md` and `docs/api/` are the authoritative public contract. Keep them synchronized with `src/main/plugin-api.js`, `src/main/plugin-manager.js`, `src/main/plugin-runtime.js`, `src/main/plugin-domain-api.js`, and runtime wiring.
 
 ## API v2 conventions
@@ -18,7 +18,7 @@ embeddable: false
 - Never expose database rows, ChatRunner, BotManager, Electron objects, credentials, or mutable runtime state as public API values. Use handles and detached snapshots.
 
 ## Contribution conventions
-- Static contribution types are `context`, `mcps`, `tools`, `auxiliaryPanels`, `themes`, `personalities`, and `providers`.
+- Static contribution types are `context`, `mcps`, `tools`, `auxiliaryPanels`, `shortcuts`, `themes`, `stylesheets`, `personalities`, and `providers`.
 - Keep non-function descriptor data JSON-like and use the exact documented shapes. IDs should be lowercase kebab-case and are collision-checked case-insensitively.
 - Keep executable behavior in documented top-level handlers. Do not add arbitrary functions to serializable descriptors or bypass application-controlled tool, provider, panel, and permission handling.
 

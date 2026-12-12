@@ -4,6 +4,10 @@ Plugins can register tools globally or scope them to one thread or bot thread.
 
 The bundled Computer Use tools keep the same names, arguments, and result shapes on Windows, macOS, and Linux. Their platform-specific preparation installs the `get-windows` native addon only on Windows; this packaging detail does not change tool registration or invocation contracts. See [Computer Use preparation](../../Plugins.md#computer-use).
 
+## Built-in chat tools
+
+`read_media_file` accepts optional `read_mode: "native" | "fast" | "high-quality"`. Omit it for the existing native-first behavior. Explicit AIVAX modes require a connected account with Media Descriptions enabled; see [AIVAX Features](../../AIVAX%20Features.md).
+
 ## Registration
 
 ```ts

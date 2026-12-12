@@ -9,10 +9,7 @@ const BOT_CONFIG_PROPERTIES = Object.freeze({
   model: { type: 'string', minLength: 1, description: 'Configured model ID used for every activation.' },
   reasoningEffort: { type: 'string', description: 'Reasoning effort supported by the selected model, or an empty string for its default.' },
   contextSize: { type: 'integer', minimum: 0, description: 'Optional model context-window override, or 0 to use the model default.' },
-  activationPeriodMinutes: { type: 'integer', minimum: 1, description: 'Minutes between automatic activation checks.' },
-  activationMode: { type: 'string', enum: ['static', 'smart'], description: 'Static activates every period; smart can idle when no useful work remains.' },
   executionMode: { type: 'string', enum: ['inherit', 'direct', 'orchestrator'], description: 'Use inherit for the global execution mode.' },
-  maxActivations: { type: 'integer', minimum: 0, description: 'Consecutive activation limit before a cooldown; 0 disables the limit.' },
   activationWindow: {
     type: 'object',
     description: 'Optional local-time schedule window. Empty days means every day.',
@@ -27,24 +24,11 @@ const BOT_CONFIG_PROPERTIES = Object.freeze({
     },
     additionalProperties: false,
   },
-  instructions: { type: 'string', description: 'Responsibilities, priorities, and boundaries injected into every activation.' },
-  workQueue: {
-    type: 'array',
-    description: 'Ordered round-robin tasks. The bot does not activate while this list is empty.',
-    items: { type: 'string', minLength: 1 },
-  },
   priorityAutoContinue: { type: 'boolean', description: 'When true (default), the bot consumes waiting priority-queue items right after each finished run. When false, priority items run only at scheduled activations.' },
   enabled: { type: 'boolean', description: 'Whether automatic scheduling may activate the bot.' },
 });
 
-const BOT_UPDATE_PROPERTIES = Object.freeze({
-  ...BOT_CONFIG_PROPERTIES,
-  workQueueIndex: {
-    type: 'integer',
-    minimum: 0,
-    description: 'Zero-based queue item to run on the next activation.',
-  },
-});
+const BOT_UPDATE_PROPERTIES = BOT_CONFIG_PROPERTIES;
 
 function normalizeBotConfigInput(input) {
   if (Object.prototype.hasOwnProperty.call(input, 'permissionMode')) {
@@ -85,12 +69,8 @@ export const botTools = [
           contextSize: bot.contextSize,
           personality: bot.personality,
           instructions: bot.instructions,
-          workQueue: bot.workQueue,
-          workQueueItems: bot.workQueue.map((task, id) => ({ id, task })),
-          workQueueIndex: bot.workQueueIndex,
           priorityQueue: bot.priorityQueue,
           priorityAutoContinue: bot.priorityAutoContinue,
-          lastActivationKind: bot.lastActivationKind,
           enabled: bot.enabled,
           running: bot.running,
           scheduleState: bot.scheduleState,
@@ -98,12 +78,11 @@ export const botTools = [
           executionMode: bot.executionMode,
           permissionMode: bot.permissionMode,
           effectiveExecutionMode: bot.effectiveExecutionMode,
-          activationMode: bot.activationMode,
-          activationPeriodMinutes: bot.activationPeriodMinutes,
-          maxActivations: bot.maxActivations,
           activationWindow: bot.activationWindow,
           activationWindowDescription: bot.activationWindowDescription,
-          nextActivationAt: bot.nextActivationAt,
+          routines: bot.routines,
+          routinesErrors: bot.routinesErrors,
+          instructionsError: bot.instructionsError,
           thread: bot.conversation,
           workThreads: listAllConversations()
             .filter((thread) => thread.parentConversationId === bot.conversationId)
@@ -214,21 +193,20 @@ export const botTools = [
   },
   {
     name: 'bots_activate',
-    description: 'Activate a bot explicitly. The activation becomes the bot’s next item: it starts immediately when the bot is free, or right after its current run otherwise. Explicit activation ignores every automatic scheduling rule: enabled state, period, idle, individual and global activation hours, Snoozes, activation limit, and FIFO capacity. Without workQueueId, a waiting priority item runs first; otherwise the next Work queue item runs. With an empty work queue and no priority item, the bot reviews its full scope.',
+    description: 'Activate a bot explicitly. The activation starts immediately when the bot is free, or right after its current run otherwise, and runs before any scheduled routine on the next tick. Explicit activation ignores every automatic scheduling rule: enabled state, individual and global activation hours, Snoozes, and FIFO capacity. A waiting priority item runs first; otherwise the bot reviews its full scope.',
     canEditFile: false,
     canPerformDestructiveActions: false,
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', minLength: 1, description: 'Bot ID returned by bots_list or bots_create.' },
-        workQueueId: { type: 'integer', minimum: 0, description: 'Optional zero-based ID from workQueueItems. Overrides the focus for this activation without advancing the recurring queue cursor.' },
       },
       required: ['id'],
       additionalProperties: false,
     },
-    execute: async ({ id, workQueueId }, { botManager }) => {
+    execute: async ({ id }, { botManager }) => {
       if (!botManager) throw new Error('Bot management is not available.');
-      const activated = await botManager.activateBot(id, { trigger: 'agent', force: true, workQueueId });
+      const activated = await botManager.activateBot(id, { trigger: 'agent', force: true });
       return {
         id,
         activated: activated === true,

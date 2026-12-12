@@ -1,12 +1,16 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   Bot,
   BriefcaseBusiness,
   Clock3,
+  Copy,
   Cpu,
   Database,
+  ExternalLink,
   FolderOpen,
   GripVertical,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Save,
@@ -18,14 +22,26 @@ import {
   Eye,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BLOB_COLORS, BLOB_SHAPES, botAvatarState } from '../lib/blob-avatar.js';
 import { classNames } from '../lib/format.js';
+import {
+  cronToSchedule,
+  defaultSchedule,
+  findScheduleConflicts,
+  formatCronPreview,
+  minuteIntervals,
+  scheduleModes,
+  scheduleToCron,
+  spreadConflictingSchedules,
+  weekdayLabels,
+} from '../lib/cron-schedule.js';
 import { BlobAvatar } from './BlobAvatar.jsx';
+import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { LongTextField } from './LongTextField.jsx';
 import { McpSettings } from './McpSettings.jsx';
-import { Overlay } from './Overlay.jsx';
+import { Overlay, Presence } from './Overlay.jsx';
 
 const builtInPersonalities = ['candid', 'cynical', 'friendly', 'pragmatic', 'quirky'];
 const dayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -52,7 +68,6 @@ function timeStringToMinute(value) {
   return hours * 60 + minutes;
 }
 
-const PERIOD_UNIT_MINUTES = { minutes: 1, hours: 60, days: 1440 };
 const PRIORITY_KIND_LABELS = {
   activation: 'Explicit activation',
   mention: 'Mention',
@@ -66,7 +81,10 @@ export function BotSettingsDialog({
   pluginPersonalities = [],
   onClose,
   onSave,
+  onSaveInstructions,
+  onSaveRoutines,
   onChooseFolder,
+  onOpenFile,
   onClearThread,
   onFullReset,
   onRemovePriorityItem,
@@ -78,18 +96,24 @@ export function BotSettingsDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [mcpNavigation, setMcpNavigation] = useState(null);
+  const [openFileMenu, setOpenFileMenu] = useState(null);
+  const fileMenuRef = useRef(null);
+  // BOT.md and routines are edited as drafts and written only with the dialog's Save.
+  const [instructionsDraft, setInstructionsDraft] = useState(() => bot?.instructions ?? '');
+  const [routineDrafts, setRoutineDrafts] = useState(() => (bot?.routines ?? []).map((routine) => ({
+    key: crypto.randomUUID(),
+    id: routine.id,
+    name: routine.name,
+    schedule: cronToSchedule(routine.cron),
+    prompt: routine.prompt,
+    enabled: routine.enabled !== false,
+  })));
   const [queueDrag, setQueueDrag] = useState(null);
   const [scheduleWindowEnabled, setScheduleWindowEnabled] = useState(() => Boolean(
     bot?.activationWindow?.days?.length
     || Number.isInteger(bot?.activationWindow?.startMinute)
     || Number.isInteger(bot?.activationWindow?.endMinute),
   ));
-  const initialPeriodMinutes = Math.max(1, bot?.activationPeriodMinutes ?? 10);
-  const initialPeriodUnit = initialPeriodMinutes % 1440 === 0
-    ? 'days'
-    : initialPeriodMinutes % 60 === 0
-      ? 'hours'
-      : 'minutes';
   const [draft, setDraft] = useState(() => ({
     name: bot?.name ?? '',
     iconSeed: bot?.iconSeed ?? crypto.randomUUID(),
@@ -100,19 +124,12 @@ export function BotSettingsDialog({
     model: bot?.model ?? models[0]?.id ?? '',
     reasoningEffort: bot?.reasoningEffort ?? '',
     contextSize: bot?.contextSize > 0 ? String(bot.contextSize) : '',
-    activationPeriod: initialPeriodMinutes / PERIOD_UNIT_MINUTES[initialPeriodUnit],
-    activationPeriodUnit: initialPeriodUnit,
-    activationMode: bot?.activationMode ?? 'static',
     executionMode: bot?.executionMode ?? '',
     permissionMode: ['read_only', 'full_access'].includes(bot?.permissionMode) ? bot.permissionMode : 'approve_for_me',
     enabled: bot?.enabled !== false,
-    maxActivationsEnabled: (bot?.maxActivations ?? 10) > 0,
-    maxActivations: bot?.maxActivations > 0 ? bot.maxActivations : 10,
     windowDays: bot?.activationWindow?.days ?? [],
     windowStart: minuteToTimeString(bot?.activationWindow?.startMinute),
     windowEnd: minuteToTimeString(bot?.activationWindow?.endMinute),
-    instructions: bot?.instructions ?? '',
-    workQueue: (bot?.workQueue ?? []).map((value) => ({ id: crypto.randomUUID(), value })),
     priorityAutoContinue: bot?.priorityAutoContinue !== false,
   }));
   const priorityQueue = bot?.priorityQueue ?? [];
@@ -120,11 +137,37 @@ export function BotSettingsDialog({
 
   useEffect(() => {
     const closeOnEscape = (event) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key !== 'Escape') return;
+      if (openFileMenu) {
+        setOpenFileMenu(null);
+        return;
+      }
+      onClose();
     };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [onClose]);
+  }, [onClose, openFileMenu]);
+
+  useEffect(() => {
+    if (!openFileMenu) return undefined;
+    const handlePointerDown = (event) => {
+      if (fileMenuRef.current?.contains(event.target)) return;
+      setOpenFileMenu(null);
+    };
+    window.addEventListener('pointerdown', handlePointerDown);
+    return () => window.removeEventListener('pointerdown', handlePointerDown);
+  }, [openFileMenu]);
+
+  const dataFolder = bot?.resolvedDataFolder ?? '';
+  const pathSeparator = dataFolder.includes('\\') ? '\\' : '/';
+  const botMdPath = dataFolder ? `${dataFolder}${pathSeparator}BOT.md` : null;
+  const routinesPath = dataFolder ? `${dataFolder}${pathSeparator}routines.json` : null;
+
+  function copyFilePath(filePath) {
+    setOpenFileMenu(null);
+    if (!filePath) return;
+    void navigator.clipboard?.writeText(filePath).catch(() => {});
+  }
 
   const selectedModel = useMemo(
     () => models.find((model) => model.id === draft.model) ?? null,
@@ -155,14 +198,6 @@ export function BotSettingsDialog({
     setDraft((state) => ({ ...state, ...changes }));
   }
 
-  function moveQueueItem(fromIndex, toIndex) {
-    if (fromIndex === toIndex || toIndex < 0 || toIndex >= draft.workQueue.length) return;
-    const workQueue = [...draft.workQueue];
-    const [item] = workQueue.splice(fromIndex, 1);
-    workQueue.splice(toIndex, 0, item);
-    update({ workQueue });
-  }
-
   async function changePriorityQueue(action) {
     setPriorityError('');
     try {
@@ -188,8 +223,57 @@ export function BotSettingsDialog({
     });
   }
 
+  function updateRoutine(key, changes) {
+    setRoutineDrafts((current) => current.map((item) => (item.key === key ? { ...item, ...changes } : item)));
+  }
+
+  // Resolves a routine draft into the routines.json entry, or the reason it cannot be saved yet.
+  function resolveRoutine(item, index) {
+    let cron;
+    try {
+      cron = scheduleToCron(item.schedule);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+    const name = item.name.trim();
+    const prompt = item.prompt.trim();
+    if (!name) return { error: 'Give the routine a name.' };
+    if (!prompt) return { error: 'Describe what the bot should do.' };
+    return {
+      routine: {
+        // The id is derived from the name for new routines and kept for existing ones.
+        id: item.id ?? `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'routine'}-${index + 1}`,
+        name,
+        cron,
+        prompt,
+        enabled: item.enabled,
+      },
+    };
+  }
+
+  const resolvedRoutines = routineDrafts.map((item, index) => resolveRoutine(item, index));
+  const routineErrors = resolvedRoutines.map((result) => result.error ?? '');
+  const duplicateRoutineIds = new Set(
+    resolvedRoutines.flatMap((result, index) => (
+      result.routine && resolvedRoutines.some((other, otherIndex) => otherIndex !== index && other.routine?.id === result.routine.id)
+        ? [result.routine.id]
+        : []
+    )),
+  );
+  const scheduleConflicts = useMemo(() => findScheduleConflicts(routineDrafts), [routineDrafts]);
+
   async function save() {
     if (!bot) return;
+    // The editor only loads routines Avi could read; saving over an unreadable routines.json would
+    // silently drop the entries it could not load, so the file has to be fixed first.
+    if ((bot.routinesErrors ?? []).length > 0) {
+      setError('routines.json has entries Avi could not read. Open the file and fix them before saving from this window, so they are not discarded.');
+      return;
+    }
+    if (routineErrors.some(Boolean) || duplicateRoutineIds.size > 0) {
+      setError('Fix the highlighted routines before saving.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -203,17 +287,9 @@ export function BotSettingsDialog({
         model: draft.model,
         reasoningEffort: draft.reasoningEffort || null,
         contextSize: draft.contextSize.trim() ? Number(draft.contextSize) : null,
-        activationPeriodMinutes: Math.max(
-          1,
-          Math.round((Number(draft.activationPeriod) || 1) * PERIOD_UNIT_MINUTES[draft.activationPeriodUnit]) || 10,
-        ),
-        activationMode: draft.activationMode,
         executionMode: draft.executionMode || null,
         permissionMode: draft.permissionMode,
         enabled: draft.enabled,
-        maxActivations: draft.maxActivationsEnabled
-          ? Math.max(1, Number(draft.maxActivations) || 10)
-          : 0,
         activationWindow: scheduleWindowEnabled
           ? {
             days: draft.windowDays,
@@ -221,13 +297,12 @@ export function BotSettingsDialog({
             endMinute: timeStringToMinute(draft.windowEnd),
           }
           : { days: [], startMinute: null, endMinute: null },
-        instructions: draft.instructions,
-        workQueue: draft.workQueue.flatMap((item) => {
-          const value = item.value.trim();
-          return value ? [value] : [];
-        }),
         priorityAutoContinue: draft.priorityAutoContinue,
       });
+      if (!bot.instructionsError && instructionsDraft !== (bot.instructions ?? '')) {
+        await onSaveInstructions?.(bot.id, instructionsDraft);
+      }
+      await onSaveRoutines?.(bot.id, resolvedRoutines.map((result) => result.routine));
       onClose();
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : String(nextError));
@@ -427,127 +502,311 @@ export function BotSettingsDialog({
                 <section className="bot-settings-section">
                   <header>
                     <h3>What should it work on?</h3>
-                    <p>Describe its responsibilities, priorities, and boundaries.</p>
+                    <p>Its instructions and recurring routines live as files in its data folder and are reloaded automatically when edited.</p>
                   </header>
-                  <label className="bot-settings-control">
-                    <span>Instructions</span>
-                    <LongTextField
-                      label="Instructions"
-                      language="plaintext"
-                      value={draft.instructions}
-                      placeholder="Review open work, identify gaps, and coordinate tasks that need attention"
-                      onChange={(instructions) => update({ instructions })}
-                      describedBy="bot-instructions-help"
-                    />
-                    <small id="bot-instructions-help">These instructions are included in every activation.</small>
-                  </label>
-                </section>
-                <section className="bot-settings-section">
-                  <header>
-                    <h3>Work queue</h3>
-                    <p>Each activation focuses on the next task, cycling through this list in order.</p>
-                  </header>
-                  {draft.workQueue.length > 0 ? (
-                    <ol className="bot-settings-work-queue">
-                      {draft.workQueue.map((item, index) => (
-                        <li
-                          key={item.id}
-                          className={classNames(
-                            'bot-settings-work-queue-item',
-                            queueDrag?.id === item.id && 'dragging',
-                            queueDrag?.overId === item.id && (queueDrag.after ? 'drop-after' : 'drop-before'),
-                          )}
-                          onDragOver={(event) => {
-                            if (!queueDrag || queueDrag.id === item.id) return;
-                            event.preventDefault();
-                            event.dataTransfer.dropEffect = 'move';
-                            const rect = event.currentTarget.getBoundingClientRect();
-                            const after = event.clientY > rect.top + rect.height / 2;
-                            if (queueDrag.overId !== item.id || queueDrag.after !== after) {
-                              setQueueDrag({ ...queueDrag, overId: item.id, after });
-                            }
-                          }}
-                          onDrop={(event) => {
-                            event.preventDefault();
-                            if (!queueDrag || queueDrag.id === item.id) return;
-                            const fromIndex = draft.workQueue.findIndex((current) => current.id === queueDrag.id);
-                            const targetIndex = index + (queueDrag.after ? 1 : 0);
-                            moveQueueItem(fromIndex, fromIndex < targetIndex ? targetIndex - 1 : targetIndex);
-                            setQueueDrag(null);
-                          }}
-                        >
-                          <button
-                            className="bot-settings-work-queue-grip"
-                            type="button"
-                            draggable
-                            title="Drag or use the arrow keys to reorder"
-                            aria-label={`Reorder work queue item ${index + 1}`}
-                            onKeyDown={(event) => {
-                              if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-                              event.preventDefault();
-                              moveQueueItem(index, index + (event.key === 'ArrowUp' ? -1 : 1));
-                            }}
-                            onDragStart={(event) => {
-                              const row = event.currentTarget.closest('li');
-                              event.dataTransfer.effectAllowed = 'move';
-                              event.dataTransfer.setData('text/plain', item.id);
-                              event.dataTransfer.setDragImage(row, 16, 16);
-                              setQueueDrag({ id: item.id, overId: null, after: false });
-                            }}
-                            onDragEnd={() => setQueueDrag(null)}
-                          >
-                            <GripVertical size={14} aria-hidden="true" />
-                          </button>
-                          <span className="bot-settings-work-queue-index" aria-hidden="true">{index + 1}</span>
-                          <textarea
-                            className="input"
-                            rows={1}
-                            value={item.value}
-                            placeholder="Describe a recurring task"
-                            aria-label={`Work queue item ${index + 1}`}
-                            onChange={(event) => update({
-                              workQueue: draft.workQueue.map((current, itemIndex) => (
-                                itemIndex === index
-                                  ? { ...current, value: event.target.value }
-                                  : current
-                              )),
-                            })}
+                  <div className="bot-settings-files">
+                    <div className="bot-settings-file-row">
+                      <div className="bot-settings-file-info">
+                        <strong>BOT.md</strong>
+                        <small>Responsibilities, priorities, and boundaries, included in every activation. The bot can edit this file itself.</small>
+                        {bot?.instructionsError && (
+                          <small className="bot-settings-error" role="alert">{bot.instructionsError}</small>
+                        )}
+                      </div>
+                      <div className="bot-settings-file-actions" ref={openFileMenu === 'bot-md' ? fileMenuRef : null}>
+                        <span className="button-group">
+                          <LongTextField
+                            label="BOT.md"
+                            language="markdown"
+                            value={instructionsDraft}
+                            placeholder="Describe this bot's responsibilities, priorities, and boundaries"
+                            disabled={Boolean(bot?.instructionsError)}
+                            onChange={setInstructionsDraft}
                           />
                           <button
-                            className="bot-settings-work-queue-remove"
+                            className="button"
                             type="button"
-                            title="Remove task"
-                            aria-label={`Remove work queue item ${index + 1}`}
-                            onClick={() => update({
-                              workQueue: draft.workQueue.filter((_, itemIndex) => itemIndex !== index),
-                            })}
+                            aria-label="BOT.md actions"
+                            aria-haspopup="menu"
+                            aria-expanded={openFileMenu === 'bot-md'}
+                            disabled={!botMdPath}
+                            onClick={() => setOpenFileMenu((current) => (current === 'bot-md' ? null : 'bot-md'))}
                           >
-                            <Trash2 size={14} aria-hidden="true" />
+                            <MoreHorizontal size={14} aria-hidden="true" />
                           </button>
-                        </li>
-                      ))}
-                    </ol>
-                  ) : (
-                    <p className="bot-settings-work-queue-empty">
-                      No recurring tasks. Each activation reviews the bot's full scope.
-                    </p>
+                        </span>
+                        <Presence when={openFileMenu === 'bot-md'}>{() => (
+                          <DropdownMenu className="bot-settings-file-menu" role="menu">
+                            <DropdownMenuItem
+                              icon={<ExternalLink size={14} aria-hidden="true" />}
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenFileMenu(null);
+                                onOpenFile?.(botMdPath);
+                              }}
+                            >
+                              Open file
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              icon={<Copy size={14} aria-hidden="true" />}
+                              role="menuitem"
+                              onClick={() => copyFilePath(botMdPath)}
+                            >
+                              Copy path
+                            </DropdownMenuItem>
+                          </DropdownMenu>
+                        )}</Presence>
+                      </div>
+                    </div>
+                    <div className="bot-settings-file-row">
+                      <div className="bot-settings-file-info">
+                        <strong>routines.json</strong>
+                        <small>Recurring routines, each with its own schedule. You can edit them here or in the file; Avi validates and reloads it on save.</small>
+                        {(bot?.routinesErrors ?? []).map((error, errorIndex) => (
+                          <small key={errorIndex} className="bot-settings-error" role="alert">{error}</small>
+                        ))}
+                      </div>
+                      <div className="bot-settings-file-actions" ref={openFileMenu === 'routines' ? fileMenuRef : null}>
+                        <button
+                          className="button bot-settings-file-menu-trigger"
+                          type="button"
+                          aria-label="routines.json actions"
+                          aria-haspopup="menu"
+                          aria-expanded={openFileMenu === 'routines'}
+                          disabled={!routinesPath}
+                          onClick={() => setOpenFileMenu((current) => (current === 'routines' ? null : 'routines'))}
+                        >
+                          <MoreHorizontal size={14} aria-hidden="true" />
+                        </button>
+                        <Presence when={openFileMenu === 'routines'}>{() => (
+                          <DropdownMenu className="bot-settings-file-menu" role="menu">
+                            <DropdownMenuItem
+                              icon={<ExternalLink size={14} aria-hidden="true" />}
+                              role="menuitem"
+                              onClick={() => {
+                                setOpenFileMenu(null);
+                                onOpenFile?.(routinesPath);
+                              }}
+                            >
+                              Open file
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              icon={<Copy size={14} aria-hidden="true" />}
+                              role="menuitem"
+                              onClick={() => copyFilePath(routinesPath)}
+                            >
+                              Copy path
+                            </DropdownMenuItem>
+                          </DropdownMenu>
+                        )}</Presence>
+                      </div>
+                    </div>
+                  </div>
+                  {scheduleConflicts.keys.size > 0 && (
+                    <div className="bot-settings-routine-conflict" role="status">
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>
+                        {scheduleConflicts.keys.size} routines are scheduled for the same activation time.
+                      </span>
+                      <button
+                        className="button small"
+                        type="button"
+                        onClick={() => setRoutineDrafts((current) => spreadConflictingSchedules(current))}
+                      >
+                        Spread schedules
+                      </button>
+                    </div>
                   )}
-                  <button
-                    className="button bot-settings-work-queue-add"
-                    type="button"
-                    onClick={() => update({
-                      workQueue: [...draft.workQueue, { id: crypto.randomUUID(), value: '' }],
+                  <ol className="bot-settings-routines">
+                    {routineDrafts.map((item, index) => {
+                      const error = routineErrors[index]
+                        || (duplicateRoutineIds.has(resolvedRoutines[index].routine?.id) ? 'Two routines share the same name. Rename one of them.' : '');
+                      const hasConflict = scheduleConflicts.keys.has(item.key);
+                      const mode = item.schedule.mode;
+                      return (
+                        <li key={item.key} className={classNames('bot-settings-routine', hasConflict && 'conflict')}>
+                          <div className="bot-settings-routine-head">
+                            <label className="bot-settings-control grow">
+                              <span>Name</span>
+                              <input className="input"
+                                type="text"
+                                value={item.name}
+                                maxLength={80}
+                                aria-invalid={Boolean(error && !item.name.trim())}
+                                aria-label={`Routine ${index + 1} name`}
+                                placeholder="Triage inbox"
+                                onChange={(event) => updateRoutine(item.key, { name: event.target.value })}
+                              />
+                            </label>
+                            <label className="bot-settings-toggle bot-settings-routine-enabled">
+                              <span>
+                                <strong>Enabled</strong>
+                              </span>
+                              <input className="toggle"
+                                type="checkbox"
+                                checked={item.enabled}
+                                aria-label={`Enable routine ${index + 1}`}
+                                onChange={(event) => updateRoutine(item.key, { enabled: event.target.checked })}
+                              />
+                            </label>
+                            <button
+                              className="icon-button tiny"
+                              type="button"
+                              title="Remove routine"
+                              aria-label={`Remove routine ${index + 1}`}
+                              onClick={() => setRoutineDrafts((current) => current.filter((entry) => entry.key !== item.key))}
+                            >
+                              <Trash2 size={14} aria-hidden="true" />
+                            </button>
+                          </div>
+                          <div className="bot-settings-routine-schedule">
+                            <label className="bot-settings-control">
+                              <span>Repeat</span>
+                              <select className="select"
+                                aria-label={`Routine ${index + 1} repeat`}
+                                value={mode}
+                                onChange={(event) => updateRoutine(item.key, {
+                                  schedule: { ...item.schedule, mode: event.target.value },
+                                })}
+                              >
+                                {scheduleModes.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                              </select>
+                            </label>
+                            {mode === 'minutes' && (
+                              <label className="bot-settings-control">
+                                <span>Interval</span>
+                                <select className="select"
+                                  aria-label={`Routine ${index + 1} interval`}
+                                  value={item.schedule.interval}
+                                  onChange={(event) => updateRoutine(item.key, {
+                                    schedule: { ...item.schedule, interval: Number(event.target.value) },
+                                  })}
+                                >
+                                  {minuteIntervals.map((value) => <option key={value} value={value}>Every {value === 1 ? 'minute' : `${value} minutes`}</option>)}
+                                </select>
+                              </label>
+                            )}
+                            {mode === 'hourly' && (
+                              <label className="bot-settings-control">
+                                <span>Minute</span>
+                                <input className="input" type="number" min={0} max={59}
+                                  aria-label={`Routine ${index + 1} minute`}
+                                  value={item.schedule.minute}
+                                  onChange={(event) => updateRoutine(item.key, {
+                                    schedule: { ...item.schedule, minute: event.target.value },
+                                  })}
+                                />
+                              </label>
+                            )}
+                            {mode === 'weekly' && (
+                              <div className="bot-settings-control bot-settings-routine-days">
+                                <span>Days</span>
+                                <div className="bot-settings-days" role="group" aria-label={`Routine ${index + 1} weekdays`}>
+                                  {weekdayLabels.map((label, day) => (
+                                    <button
+                                      key={label}
+                                      type="button"
+                                      className={classNames('bot-settings-day', item.schedule.weekdays.includes(day) && 'active')}
+                                      aria-pressed={item.schedule.weekdays.includes(day)}
+                                      onClick={() => updateRoutine(item.key, {
+                                        schedule: {
+                                          ...item.schedule,
+                                          weekdays: item.schedule.weekdays.includes(day)
+                                            ? item.schedule.weekdays.filter((value) => value !== day)
+                                            : [...item.schedule.weekdays, day],
+                                        },
+                                      })}
+                                    >
+                                      {label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                            {mode === 'monthly' && (
+                              <label className="bot-settings-control">
+                                <span>Day of month</span>
+                                <input className="input" type="number" min={1} max={31}
+                                  aria-label={`Routine ${index + 1} day of month`}
+                                  value={item.schedule.day}
+                                  onChange={(event) => updateRoutine(item.key, {
+                                    schedule: { ...item.schedule, day: event.target.value },
+                                  })}
+                                />
+                              </label>
+                            )}
+                            {['daily', 'weekly', 'monthly'].includes(mode) && (
+                              <label className="bot-settings-control">
+                                <span>Time</span>
+                                <input className="input" type="time"
+                                  aria-label={`Routine ${index + 1} time`}
+                                  value={item.schedule.time}
+                                  onChange={(event) => updateRoutine(item.key, {
+                                    schedule: { ...item.schedule, time: event.target.value },
+                                  })}
+                                />
+                              </label>
+                            )}
+                            {mode === 'advanced' && (() => {
+                              const cronPreview = formatCronPreview(item.schedule.cron);
+                              return (
+                                <label className="bot-settings-control grow">
+                                  <span className="bot-settings-control-label">
+                                    <span>Cron expression</span>
+                                    {cronPreview && (
+                                      <small className={classNames('bot-settings-cron-preview', !cronPreview.valid && 'invalid')}>
+                                        {cronPreview.text}
+                                      </small>
+                                    )}
+                                  </span>
+                                  <input className="input" type="text" spellCheck={false} placeholder="0 9 * * 1-5"
+                                    aria-invalid={Boolean((error && mode === 'advanced') || (cronPreview && !cronPreview.valid))}
+                                    aria-label={`Routine ${index + 1} cron expression`}
+                                    value={item.schedule.cron}
+                                    onChange={(event) => updateRoutine(item.key, {
+                                      schedule: { ...item.schedule, cron: event.target.value },
+                                    })}
+                                  />
+                                </label>
+                              );
+                            })()}
+                          </div>
+                          <label className="bot-settings-control">
+                            <span>Prompt</span>
+                            <LongTextField
+                              label={`Routine ${index + 1} prompt`}
+                              language="plaintext"
+                              value={item.prompt}
+                              placeholder="Describe what the bot should do when this routine runs"
+                              onChange={(prompt) => updateRoutine(item.key, { prompt })}
+                            />
+                          </label>
+                          {error && <small className="bot-settings-error" role="alert">{error}</small>}
+                        </li>
+                      );
                     })}
+                  </ol>
+                  <button
+                    className="button"
+                    type="button"
+                    onClick={() => setRoutineDrafts((current) => [...current, {
+                      key: crypto.randomUUID(),
+                      id: null,
+                      name: '',
+                      schedule: { ...defaultSchedule, weekdays: [...defaultSchedule.weekdays] },
+                      prompt: '',
+                      enabled: true,
+                    }])}
                   >
                     <Plus size={14} aria-hidden="true" />
-                    Add task
+                    Add routine
                   </button>
-                  <small className="bot-settings-hint">Add tasks to cycle through a specific focus on each activation.</small>
+                  <small className="bot-settings-hint">Routines are saved to routines.json when you save this bot. They run in your local time.</small>
                 </section>
                 <section className="bot-settings-section">
                   <header>
                     <h3>Priority queue</h3>
-                    <p>Filled automatically by mentions, sub-agent reports, prompts from other threads, and explicit activations. Scheduled activations alternate between this queue and the Work queue.</p>
+                    <p>Filled automatically by mentions, sub-agent reports, prompts from other threads, and explicit activations. Priority items run at the next activation, whichever schedule triggers it.</p>
                   </header>
                   {priorityQueue.length > 0 ? (
                     <ol className="bot-settings-work-queue">
@@ -810,43 +1069,6 @@ export function BotSettingsDialog({
 
                 <section className="bot-settings-section">
                   <header>
-                    <h3>How often should it check for work?</h3>
-                    <p>Avi activates the bot at this interval while it is awake.</p>
-                  </header>
-                  <label className="bot-settings-control bot-settings-period">
-                    <span>Every</span>
-                    <span className="bot-settings-number-unit">
-                      <input className="input"
-                        type="number"
-                        min={1}
-                        value={draft.activationPeriod}
-                        onChange={(event) => update({ activationPeriod: event.target.value })}
-                      />
-                      <select className="select"
-                        aria-label="Activation period unit"
-                        value={draft.activationPeriodUnit}
-                        onChange={(event) => {
-                          const nextUnit = event.target.value;
-                          const minutes = (Number(draft.activationPeriod) || 1)
-                            * PERIOD_UNIT_MINUTES[draft.activationPeriodUnit];
-                          update({
-                            activationPeriodUnit: nextUnit,
-                            activationPeriod: Math.max(1, Math.round(minutes / PERIOD_UNIT_MINUTES[nextUnit])),
-                          });
-                        }}
-                      >
-                        {Object.keys(PERIOD_UNIT_MINUTES).map((unit) => (
-                          <option key={unit} value={unit}>
-                            {Number(draft.activationPeriod) === 1 ? unit.slice(0, -1) : unit}
-                          </option>
-                        ))}
-                      </select>
-                    </span>
-                  </label>
-                </section>
-
-                <section className="bot-settings-section">
-                  <header>
                     <h3>Tool permissions</h3>
                     <p>Read-only blocks every change and allows only reads and searches. Full access skips tool approvals, including destructive actions. Changes apply to new turns after saving.</p>
                   </header>
@@ -854,7 +1076,7 @@ export function BotSettingsDialog({
                     <legend className="sr-only">Permission mode</legend>
                     {[
                       { id: 'read_only', label: 'Read-only', description: 'Only read and search; never modify', icon: Eye },
-                      { id: 'approve_for_me', label: 'Approve for me', description: 'Ask only before destructive actions', icon: ShieldCheck },
+                      { id: 'approve_for_me', label: 'Approve for me', description: 'Allow safe writes; ask before risky actions', icon: ShieldCheck },
                       { id: 'full_access', label: 'Full access', description: 'Run tool calls without approval', icon: ShieldOff },
                     ].map(({ id, label, description, icon: Icon }) => (
                       <label key={id} className={classNames('bot-settings-choice', draft.permissionMode === id && 'active')}>
@@ -876,8 +1098,8 @@ export function BotSettingsDialog({
 
                 <section className="bot-settings-section">
                   <header>
-                    <h3>How should it pause?</h3>
-                    <p>Choose whether the bot follows the interval strictly or can idle intelligently.</p>
+                    <h3>How should it run?</h3>
+                    <p>Routines in routines.json decide when the bot activates. Execution mode still controls how it works while running.</p>
                   </header>
                   <label className="settings-field settings-field-wide">
                     <span>Execution mode</span>
@@ -887,55 +1109,6 @@ export function BotSettingsDialog({
                       <option value="direct">Direct</option>
                     </select>
                   </label>
-                  <fieldset className="bot-settings-choices">
-                    <legend className="sr-only">Activation mode</legend>
-                    <label className={classNames('bot-settings-choice', draft.activationMode === 'static' && 'active')}>
-                      <input
-                        type="radio"
-                        name="bot-activation-mode"
-                        checked={draft.activationMode === 'static'}
-                        onChange={() => update({ activationMode: 'static' })}
-                      />
-                      <span>
-                        <strong>Always on schedule</strong>
-                        <small>Runs at every interval while allowed.</small>
-                      </span>
-                    </label>
-                    <label className={classNames('bot-settings-choice', draft.activationMode === 'smart' && 'active')}>
-                      <input
-                        type="radio"
-                        name="bot-activation-mode"
-                        checked={draft.activationMode === 'smart'}
-                        onChange={() => update({ activationMode: 'smart' })}
-                      />
-                      <span>
-                        <strong>Pause when idle</strong>
-                        <small>Can skip four intervals when there is no relevant work.</small>
-                      </span>
-                    </label>
-                  </fieldset>
-                  <label className="bot-settings-toggle">
-                    <span>
-                      <strong>Pause after repeated activations</strong>
-                      <small>Pauses for four activation periods, then resumes automatically.</small>
-                    </span>
-                    <input className="toggle"
-                      type="checkbox"
-                      checked={draft.maxActivationsEnabled}
-                      onChange={(event) => update({ maxActivationsEnabled: event.target.checked })}
-                    />
-                  </label>
-                  {draft.maxActivationsEnabled && (
-                    <label className="bot-settings-control bot-settings-inline-detail">
-                      <span>Activations before sleep</span>
-                      <input className="input"
-                        type="number"
-                        min={1}
-                        value={draft.maxActivations}
-                        onChange={(event) => update({ maxActivations: event.target.value })}
-                      />
-                    </label>
-                  )}
                 </section>
 
                 <section className="bot-settings-section">

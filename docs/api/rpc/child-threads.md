@@ -82,4 +82,4 @@ Available on both sockets.
 
 **Result:** `Conversation[]` containing non-archived Rubber Duck sessions and their interview threads (`conversationType: "rubber_duck_subject"`) in the subject's recursive Rubber Duck tree, ordered by creation time.
 
-RPC can list these sessions but does not create them. Creation is performed through Avi's orchestration tools.
+RPC can list these sessions but does not create them. Avi's `invoke_rubber_duck` tool starts a read-only review of a proposal, decision, or completed work and accepts a focus for the interview. See [Rubber Duck reviews](../../Sub-agents.md#rubber-duck-reviews) for the review criteria.

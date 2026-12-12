@@ -133,6 +133,8 @@ The client must answer with a final `RES`; Avi treats the literal bytes `OK` as 
 
 `models:list` is available on the global socket and returns `{ models, lastModel, defaultModels, messageDeliveryMode }`: the provider model catalog used by Avi's model picker and `chat:send`, the last selected model, the current default-model preferences, and the authoritative `"queue"` or `"steer"` Message delivery mode from Avi settings. Remote composers use that mode for Enter and the opposite mode for Ctrl+Enter.
 
+`defaultModels.intelligence.levels` lists saved slider positions from left to right as `{ id, modelId, reasoningEffort }`. Reordering preserves each level's `id`. A `null` effort means the model default (medium when supported, otherwise the first supported effort or none). An empty array means no slider is configured.
+
 `defaultModels.rules` is additive to the existing `defaultModels` object and has the shape `[{ modelId, role, instructions }]`. `role` is one of `main`, `bot`, `subagent`, or `all`; an empty configuration is `[]`. `modelId` may identify a concrete model or a virtual router. Existing Desktop model-settings status/save operations are unchanged; there is no new RPC endpoint for rules. Save validation rejects malformed entries, blank model IDs or instructions, unsupported roles, and duplicate `(modelId, role)` pairs. Unavailable model IDs are retained and reported as warnings.
 
 ## Remote server status

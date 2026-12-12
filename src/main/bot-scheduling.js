@@ -1,4 +1,3 @@
-const MINUTE_MS = 60_000;
 const DAY_LABELS = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
 
 export function isWithinActivationWindow(window, date) {
@@ -57,16 +56,6 @@ export function nextWindowOpening(window, from) {
   return candidate.getTime();
 }
 
-export function nextActivationFrom(periodMinutes, fromTime) {
-  const period = Math.max(1, Number(periodMinutes) || 10);
-  return fromTime + period * MINUTE_MS;
-}
-
-export function smartIdleUntil(periodMinutes, fromTime) {
-  const period = Math.max(1, Number(periodMinutes) || 10);
-  return fromTime + period * 4 * MINUTE_MS;
-}
-
 export function describeActivationWindow(window) {
   const source = window ?? {};
   const days = Array.isArray(source.days) ? source.days.map(Number).sort((a, b) => a - b) : [];
@@ -83,52 +72,4 @@ export function describeActivationWindow(window) {
         ? `until ${minuteLabel(endMinute)}`
         : 'any time';
   return `${dayLabel}, ${timeLabel}`;
-}
-
-// Reasons that pause only the user's Work queue. Waiting priority items still activate the bot.
-export const WORK_QUEUE_PAUSE_REASONS = Object.freeze(new Set(['paused', 'idle', 'max-activations']));
-
-export function decideActivation({ bot, now = Date.now(), isRunning = false, hasPriorityWork = false }) {
-  if (!bot) return { action: 'skip', reason: 'missing-bot' };
-  if (bot.enabled === false) return { action: 'skip', reason: 'disabled' };
-  if (bot.status === 'paused' && !hasPriorityWork) return { action: 'skip', reason: 'paused' };
-  if (isRunning) return { action: 'skip', reason: 'running' };
-  if (!hasPriorityWork && bot.idleUntil && new Date(bot.idleUntil).getTime() > now) {
-    return { action: 'skip', reason: 'idle' };
-  }
-  if (!isWithinActivationWindow(bot.activationWindow, new Date(now))) {
-    return {
-      action: 'skip',
-      reason: 'outside-window',
-      nextActivationAt: new Date(nextWindowOpening(bot.activationWindow, now)).toISOString(),
-    };
-  }
-  if (!hasPriorityWork) {
-    if (bot.status === 'sleeping' && !bot.idleUntil) {
-      return { action: 'wake', reason: 'sleep-complete' };
-    }
-    if (
-      Number.isInteger(bot.maxActivations)
-      && bot.maxActivations > 0
-      && bot.activationCount >= bot.maxActivations
-    ) {
-      return bot.idleUntil
-        ? { action: 'wake', reason: 'sleep-complete' }
-        : { action: 'sleep', reason: 'max-activations' };
-    }
-    if (bot.status === 'sleeping') return { action: 'wake', reason: 'sleep-complete' };
-  }
-  const scheduledAt = bot.nextActivationAt ? new Date(bot.nextActivationAt).getTime() : null;
-  // Idle and activation-limit sleeps push nextActivationAt forward; priority work keeps the regular period.
-  const dueAt = hasPriorityWork && bot.lastActivationAt
-    ? Math.min(scheduledAt ?? Infinity, nextActivationFrom(bot.activationPeriodMinutes, new Date(bot.lastActivationAt).getTime()))
-    : scheduledAt;
-  if (dueAt !== null && dueAt > now) {
-    return { action: 'skip', reason: 'not-due' };
-  }
-  return { action: 'activate' };
-}
-
-export function isWorkQueuePaused(bot, now = Date.now()) {
-  return WORK_QUEUE_PAUSE_REASONS.has(decideActivation({ bot, now }).reason);
 }

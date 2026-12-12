@@ -3,6 +3,14 @@
 ## [Canary]
 
 ### Added
+- **Missed bot routines** — opt in under **Settings → Bots → Activation settings → Catch up on missed routines** to recover eligible routines missed while Avi was closed or suspended, once per routine. Occurrences scheduled outside the bot or global activation window are skipped even when the option is off; eligible pending work still waits for current admission rules.
+- **OpenAI Subscription models** — added GPT-6.3 Astra in standard and 1M-context versions, both with Fast variants.
+- **Persistent reasoning** — choose a deadline from 30 minutes to 24 hours under **Effort → Persistent** on GPT-6.3 Astra. Compatible custom Responses API models can enable the 24-hour option in the model editor. Tool calls and automatic compaction do not request extra time.
+- **Merry Christmas** — the optional plugin adds a snowy village to New chat, behind your wallpaper. On wide chats the village stays beside your messages, with soft lights below the composer and holly along the bottom.
+- **Theme creator** — design a theme with a custom font, accent, and contrast, preview light and dark modes, and save it as a local plugin.
+- **Chat background layout** — choose how the image fills or tiles the chat and align it to the center, right, or left.
+- **Reorder bots** — drag rows in the sidebar’s Bots list. The grab cursor appears only while dragging. Avi remembers the display order for each profile without changing activation priority.
+- **Media reading modes** — `read_media_file` can require native input, fast extraction, or a high-quality AIVAX description.
 - **Question inactivity timeout** — configure 30 seconds, 2 minutes (default), 10 minutes, or Never under **Settings → Tuning** for new chat and Quick Chat questions. Activity inside the question card resets the timer; Plan-mode questions remain indefinite.
 - **Focused bot chat** — timestamp dividers mark each local day and the first unread message using the system clock format. When both coincide, only one divider appears.
 - **Files annotations** — select text in a file preview or diff and use **Annotate** to add the excerpt and your comment to the chat composer.
@@ -11,15 +19,43 @@
 - **Code Map** — `/init` creates `AGENTS.CodeMap.md` for projects with code. It maps architecture, source layout, build, tests, deployment, and agent context. When the map expires (30 days by default), the agent is prompted to suggest refreshing it.
 
 ### Changed
+- **Model slider** — edit models and reasoning efforts side by side, drag rows to reorder levels, and see duplicate or incomplete selections before saving.
+- **Git Review** — generating commit messages or commits now uses the configured auxiliary model, or the current chat model at its lowest supported reasoning effort.
+- **Removed the Context-reflection tools experiment.** Manual quick compression remains available.
+- **Bot routines replace the Work queue** — bots are now activated by routines in a `routines.json` file in the bot's data folder, each with its own cron schedule. Avi validates and reloads the file automatically when it changes. The Work queue, the activation period, the pause behavior, and the activation limit are removed. On first start, existing instructions move to `BOT.md` and each former Work queue task becomes a routine on the previous period, staggered across hours and minutes (with a per-bot offset) so routines do not fire on the same minute. The **Work** tab now lets you edit `BOT.md` in place from a split button with **Open file** and **Copy path** actions, access `routines.json` from a compact actions menu, and create, edit, pause, and remove routines written to `routines.json` when you save the bot, with a live human-readable schedule and next-activation preview for advanced cron expressions plus a conflict warning with a **Spread schedules** action. When a routine comes due while its bot is already working, the scheduler queues it in the bot's chat queue instead of waiting for a later tick. Occurrences scheduled outside the activation windows are skipped; eligible occurrences can wait for admission. The RPC adds `bots:save-routines` and `bots:save-instructions`. See [Bots](docs/Bots.md).
+- **Personalization** — settings are grouped into **Personality**, **Theme**, and **Background** tabs. The **Theme** tab includes color mode and sidebar transparency.
+- **Desktop updates** — the Settings button in the Activity Bar is highlighted in green when an update is available.
 - **Late agent messages** — sub-agent reports and cross-thread messages that arrive after the final answer now appear collapsed below a separator, and **Copy** includes them after the answer, separated by a horizontal rule.
 - **Linked workspace instructions** — directory symlinks and junctions directly under a workspace now act as instruction roots. Eligible instructions and Code Maps are included automatically without opening each linked project as its own workspace. When the same directory is also reachable through an ordinary child directory, Avi lists its root instructions under the direct link.
+- Full chat uses a shorter base prompt that summarizes available chat directives and encourages concise private reasoning without changing reply style. Full directive rules and examples remain in the built-in rich-chat skill.
 - In full chat, status questions no longer tell the agent to stop authorized work. Feedback that identifies a mismatch with the agreed result directs the agent to correct and verify it.
+- **Rubber Duck reviews** — assess proposals, decisions, and completed work against the request, with explicit checks for overengineering, missed reuse, and unsupported assumptions. Reports distinguish evidence from recommendations and suggest simpler options when they meet the same need.
 
 ### Fixed
+- **Bot statistics** — opening and refreshing statistics now runs in the background without blocking the window on history scans or pricing calculations.
+- **Remote control** — settings now open without crashing when an HTTPS tunnel is saved for OpenCode.
+- **Chat background picker** — image actions now sit above the preview and stay inside the settings card in narrow windows.
+- **AIVAX model names** — Avi shows the catalog’s official display names, including for subscription models and Pareto routers.
+- **AIVAX subscription models** — Avi keeps the 500,000-token input budget separate from the effective output cap and lets AIVAX set the cap for subscription routers.
+- **Chat scroll after agent reports** — an automatic follow-up no longer jumps away from the current reading position.
+- **Message trailers** — late agent messages and the assistant’s follow-up replies no longer replace the final answer when usage metrics are recorded.
+- **Chat file references** — file links and excerpts accept workspace-relative paths with or without `./`.
+- **Permission descriptions** — the composer and bot settings now distinguish read-only investigation, approval for writes, and approval for risky actions; the getting-started and RPC references clarify the policies and their enforcement limits.
 - **Composer picker** — arrow-key navigation scrolls the list to keep the highlighted item visible without moving focus out of the composer.
+- **Model picker while editing a message** — the menu stays above the folder and usage bar so **Advanced** remains clickable.
 - **File panels** — opening a diff highlights the selected file in Files, and Git Review aligns folder and file icons at the same tree depth. Both panels use consistent code typography and diff colors.
 - **Remote chat permissions** — new threads created through OpenCode, Avi Workspace, or the RPC API start with the profile’s default permission mode.
+- **OpenCode chat sync** — the sidebar shares Avi’s read state, and queued or steered prompts appear as pending instead of appearing as already sent.
 - **On-demand memory guidance** — agents no longer assume that a `MEMORY.md` marked `embeddable: false` is already in the prompt.
+- **Bot database migration** — existing profiles without the `routine_runs` column now migrate it on startup instead of failing to launch.
+- **Bot routine delete button** — the remove icon button in **Bot Settings → Work** no longer inherits form button padding that hid its trash icon.
+
+### Docs
+- Clarify how Avi uses the output limits supplied by the AIVAX subscription model catalog.
+
+### Tests
+- `test-bot-routines` covers routine validation, eligible downtime recovery, and skipped out-of-window occurrences; `test-bot-legacy-migration` covers the one-time Work queue migration and the validated `routines.json` write; `test-bot-enabled-database` covers migrating an existing `bots` table missing `routine_runs`.
+- Cover the AIVAX subscription output limit from catalog discovery through the Chat Completions request body.
 
 ## [0.15.0] — 2026-12-01
 

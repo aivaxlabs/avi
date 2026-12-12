@@ -30,6 +30,8 @@ export default ({ apiVersion, definePlugin }) => definePlugin({
 
 The definition supports `apiVersion`, optional `minApiVersion`, `id`, `name`, `version`, optional `description`, `capabilities`, `activate`, `deactivate`, optional boolean `requiresRestart`, `contributions`, and declarative `settings`. The factory argument exposes `apiVersion` (current) and `minApiVersion` (oldest supported). See [API version compatibility](../../Plugins.md#api-version-compatibility).
 
+Static `contributions.stylesheets` entries have the shape `{ id, css }`. They apply trusted CSS to the main Desktop window independently of the active theme, require no capability, and cannot inject renderer JavaScript. Changes take effect through the normal plugin window reload flow. See [Stylesheets](../../Plugins.md#stylesheets).
+
 ## Runtime namespaces
 
 `activate(avi)` receives:
@@ -94,7 +96,7 @@ Capabilities provide a stable contract, auditability, and UI transparency. They 
 
 ## Existing contributions
 
-The v2 definition still accepts the validated contribution arrays `context`, `mcps`, `tools`, `auxiliaryPanels`, `themes`, `personalities`, and `providers`. Runtime registration in `activate()` is preferred when the resource needs dynamic scope or cleanup.
+The v2 definition still accepts the validated contribution arrays `context`, `mcps`, `tools`, `auxiliaryPanels`, `themes`, [static stylesheets](../../Plugins.md#stylesheets), `personalities`, and `providers`. The built-in [Merry Christmas](../../Plugins.md#merry-christmas) plugin uses `stylesheets` to render its village behind custom chat backgrounds without changing appearance preferences or requesting capabilities. Runtime registration in `activate()` is preferred when the resource needs dynamic scope or cleanup. Desktop users select theme and personality contributions in the **Theme** and **Personality** tabs under **Settings → Personalization**, respectively. The [chat background image and layout](../../Themes.md#preview-and-behavior) are local appearance preferences. Users manage the image above the preview in **Settings → Personalization → Background**; it is not part of a theme contribution. The [desktop theme creator](../../Themes.md#create-a-theme) produces the existing v2 `themes` contribution format without requesting plugin capabilities; creating a theme is a local Settings action, not an RPC method.
 
 ## Declarative settings
 

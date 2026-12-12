@@ -1,6 +1,6 @@
 ---
 name: create-bot
-description: Create and configure an autonomous bot with a working folder, model, schedule, instructions, and a verified first activation.
+description: Create and configure an autonomous bot with a working folder, model, routines, instructions, and a verified first activation.
 ---
 # Create a bot
 
@@ -9,14 +9,15 @@ Create the smallest bot configuration that can reliably own the requested respon
 ## Procedure
 
 1. **Inspect existing bots.** Call `bots_list` before creating anything. Avoid duplicate responsibilities and reuse an existing bot when an update is sufficient.
-2. **Establish the purpose.** Determine the bot's recurring responsibility, expected outcomes, boundaries, and working folder from the conversation and available project context. Ask only when a wrong assumption would materially change the bot.
-3. **Choose the runtime.** Select a configured model appropriate for the recurring work, a supported reasoning effort, and either `smart` activation for idle-aware work or `static` activation for every-period execution.
-4. **Choose the schedule.** Set a positive activation period, an optional local-time window, and a consecutive activation limit when unbounded repeated work would be wasteful. Keep the bot disabled initially only when setup is incomplete or the user requests it.
-5. **Write focused instructions.** Describe responsibilities, priorities, completion signals, delegation expectations, and explicit boundaries. Do not duplicate general instructions. Put durable bot-only workspace rules in `BOTS.md` at the appropriate global, workspace, or nested scope.
+2. **Establish the purpose.** Determine the bot's recurring responsibilities, expected outcomes, boundaries, and working folder from the conversation and available project context. Ask only when a wrong assumption would materially change the bot.
+3. **Choose the runtime.** Select a configured model appropriate for the recurring work and a supported reasoning effort.
+4. **Choose the schedule.** Write one routine per recurring responsibility in the bot's `routines.json`, each with its own cron expression; use the activation window in `bots_create`/`bots_update` to restrict when the bot may run at all. Keep the bot disabled initially only when setup is incomplete or the user requests it.
+5. **Write focused instructions.** Put responsibilities, priorities, completion signals, delegation expectations, and explicit boundaries in the bot's `BOT.md`. Do not duplicate general instructions. Put durable bot-only workspace rules in `BOTS.md` at the appropriate global, workspace, or nested scope.
 6. **Create the bot.** Call `bots_create` with the agreed configuration. Use an absolute working folder when the bot manages a project; omit it only when a dedicated isolated bot folder is appropriate.
-7. **Validate configuration.** Call `bots_list` and verify the returned bot ID, main thread, resolved folders, model, schedule, enabled state, and instructions.
-8. **Activate when ready.** Call `bots_activate` for a first run when the user requested an immediately usable bot. This explicit activation ignores automatic scheduling rules, including a disabled state, but does not duplicate an already-running activation.
-9. **Report the result.** Provide the bot ID, main thread ID, working and data folders, model, schedule, activation result, and any remaining setup or unverified behavior.
+7. **Add routines.** Write `routines.json` in the bot's data folder (returned by `bots_list` as `dataFolder`) with a `version: 1` document; each routine needs a unique `id`, a short `name`, a five-field `cron`, and a `prompt`. Avi validates and reloads the file automatically.
+8. **Validate configuration.** Call `bots_list` and verify the returned bot ID, main thread, resolved folders, model, routines with their next run times, enabled state, and that `routinesErrors` is empty.
+9. **Activate when ready.** Call `bots_activate` for a first run when the user requested an immediately usable bot. This explicit activation ignores automatic scheduling rules, including a disabled state, but does not duplicate an already-running activation.
+10. **Report the result.** Provide the bot ID, main thread ID, working and data folders, model, routines, activation result, and any remaining setup or unverified behavior.
 
 ## Safety
 

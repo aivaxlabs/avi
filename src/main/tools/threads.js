@@ -573,7 +573,7 @@ export const threadActionTools = [
   },
   {
     name: 'invoke_rubber_duck',
-    description: 'Fork the current thread into a read-only Rubber Duck judgment session. A supervision model interviews the subject agent and returns a report that must only be presented to the user with the discussed points and a proposed execution plan; do not act on the report automatically.',
+    description: 'Fork the current thread into a read-only Rubber Duck review of a proposal, decision, or completed work. A supervision model interviews the subject agent about scope, proportionality, reuse, assumptions, and evidence. Present the findings and proposed next steps to the user; do not act on the report automatically.',
     approval: 'never',
     canEditFile: false,
     canPerformDestructiveActions: false,
@@ -603,7 +603,7 @@ export const threadActionTools = [
       return [
         `<rubber_duck_report thread_id="${result.rubberDuck.id}" action="present_only">`,
         'Do not implement, edit, retry, or otherwise act on this report automatically.',
-        'Present the conversation and material points to the user, then propose an execution plan and wait for the user’s direction.',
+        'Present the material findings and any next steps they justify, then wait for the user’s direction.',
         '',
         result.report,
         '</rubber_duck_report>',
@@ -622,7 +622,7 @@ export const threadActionTools = [
         question: {
           type: 'string',
           minLength: 1,
-          description: 'One focused question about the subject agent’s execution, reasoning, assumptions, blockers, or validation.',
+          description: 'One focused question about the proposal or work under review, its rationale, or the evidence behind it.',
         },
       },
       required: ['question'],

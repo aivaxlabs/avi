@@ -31,7 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { createPortal } from 'react-dom';
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import aviIconUrl from '../../../assets/icon/avi.png';
 import { botAvatarState } from '../lib/blob-avatar.js';
 import { conversationStatus } from '../lib/conversation-status.js';
@@ -72,6 +72,7 @@ export const Sidebar = memo(function Sidebar({
   onSelectBot,
   onBotSettings,
   onDeleteBot,
+  onReorderBots,
   onActivateBot,
   onSnoozeBot,
   onSnoozeBots,
@@ -92,6 +93,48 @@ export const Sidebar = memo(function Sidebar({
   onToggleCollapsed,
   homePath,
 }) {
+  const [draggedBotId, setDraggedBotId] = useState(null);
+  const [botDropIndex, setBotDropIndex] = useState(null);
+  const [botOrderSaving, setBotOrderSaving] = useState(false);
+  const canReorderBots = Boolean(onReorderBots) && bots.length > 1 && !botOrderSaving;
+
+  const clearBotDrag = useCallback(() => {
+    setDraggedBotId(null);
+    setBotDropIndex(null);
+  }, []);
+
+  const moveBot = useCallback(async (sourceIndex, insertionIndex) => {
+    if (!canReorderBots) return;
+    const destinationIndex = insertionIndex > sourceIndex ? insertionIndex - 1 : insertionIndex;
+    if (
+      sourceIndex < 0
+      || destinationIndex < 0
+      || destinationIndex >= bots.length
+      || destinationIndex === sourceIndex
+    ) return;
+
+    const botIds = bots.map((bot) => bot.id);
+    const [movedId] = botIds.splice(sourceIndex, 1);
+    botIds.splice(destinationIndex, 0, movedId);
+    setBotOrderSaving(true);
+    try {
+      await onReorderBots(botIds);
+    } finally {
+      setBotOrderSaving(false);
+    }
+  }, [bots, canReorderBots, onReorderBots]);
+
+  const draggedBotIndex = draggedBotId === null ? -1 : bots.findIndex((bot) => bot.id === draggedBotId);
+  const previewBotDrop = useCallback((insertionIndex) => {
+    const unchanged = insertionIndex === draggedBotIndex || insertionIndex === draggedBotIndex + 1;
+    setBotDropIndex(unchanged ? null : insertionIndex);
+  }, [draggedBotIndex]);
+  const dropBot = useCallback((botId, insertionIndex) => {
+    if (draggedBotIndex < 0 || botId !== draggedBotId) return;
+    clearBotDrag();
+    void moveBot(draggedBotIndex, insertionIndex);
+  }, [clearBotDrag, draggedBotId, draggedBotIndex, moveBot]);
+
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [filterMenuPosition, setFilterMenuPosition] = useState(null);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
@@ -590,8 +633,8 @@ export const Sidebar = memo(function Sidebar({
         </DropdownMenu>,
         document.body,
       )}</Presence>
-      <div className="sidebar-bots">
-        {bots.map((bot) => (
+      <div className="sidebar-bots" aria-busy={botOrderSaving || undefined}>
+        {bots.map((bot, index) => (
           <BotItem
             key={bot.id}
             bot={bot}
@@ -601,6 +644,17 @@ export const Sidebar = memo(function Sidebar({
             onActivate={onActivateBot}
             onSnooze={onSnoozeBot}
             onDelete={onDeleteBot}
+            index={index}
+            canReorder={canReorderBots}
+            dragActive={draggedBotIndex >= 0}
+            dragging={index === draggedBotIndex}
+            dropBefore={botDropIndex === index}
+            dropAfter={index === bots.length - 1 && botDropIndex === bots.length}
+            onDragBot={setDraggedBotId}
+            onDragEnd={clearBotDrag}
+            onPreviewDrop={previewBotDrop}
+            onDropBot={dropBot}
+            onMove={moveBot}
           />
         ))}
       </div>
@@ -1008,6 +1062,13 @@ export const Sidebar = memo(function Sidebar({
   );
 });
 
+const botDragType = 'application/x-avi-bot';
+
+function botInsertionIndex(event, index) {
+  const { top, height } = event.currentTarget.getBoundingClientRect();
+  return event.clientY < top + height / 2 ? index : index + 1;
+}
+
 const BotItem = memo(function BotItem({
   bot,
   active,
@@ -1016,10 +1077,20 @@ const BotItem = memo(function BotItem({
   onActivate,
   onSnooze,
   onDelete,
+  index,
+  canReorder,
+  dragActive,
+  dragging,
+  dropBefore,
+  dropAfter,
+  onDragBot,
+  onDragEnd,
+  onPreviewDrop,
+  onDropBot,
+  onMove,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState(null);
-  const [activateMenuOpen, setActivateMenuOpen] = useState(false);
   const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const itemRef = useRef(null);
@@ -1033,9 +1104,7 @@ const BotItem = memo(function BotItem({
     };
     const closeOnEscape = (event) => {
       if (event.key !== 'Escape') return;
-      if (activateMenuOpen) {
-        setActivateMenuOpen(false);
-      } else if (snoozeMenuOpen) {
+      if (snoozeMenuOpen) {
         setSnoozeMenuOpen(false);
       } else {
         setMenuOpen(false);
@@ -1051,7 +1120,7 @@ const BotItem = memo(function BotItem({
       window.removeEventListener('pointerdown', close);
       window.removeEventListener('keydown', closeOnEscape);
     };
-  }, [activateMenuOpen, bot.snooze?.mode, menuOpen, snoozeMenuOpen]);
+  }, [bot.snooze?.mode, menuOpen, snoozeMenuOpen]);
 
   function toggleMenu(sourceEvent) {
     const rect = sourceEvent?.currentTarget?.getBoundingClientRect?.();
@@ -1059,7 +1128,6 @@ const BotItem = memo(function BotItem({
       top: Math.min(rect.bottom + 4, window.innerHeight - 150),
       left: Math.min(rect.right - 150, window.innerWidth - 160),
     } : { top: 100, left: 100 });
-    setActivateMenuOpen(false);
     setSnoozeMenuOpen(false);
     setMenuOpen((value) => !value);
   }
@@ -1090,6 +1158,9 @@ const BotItem = memo(function BotItem({
       className={classNames(
         'conversation-item',
         'bot-item',
+        dragging && 'bot-dragging',
+        dropBefore && 'bot-drop-before',
+        dropAfter && 'bot-drop-after',
         bot.enabled === false && 'disabled',
         active && 'active',
         menuOpen && 'menu-open',
@@ -1100,16 +1171,43 @@ const BotItem = memo(function BotItem({
           top: Math.max(8, Math.min(event.clientY, window.innerHeight - 150)),
           left: Math.max(8, Math.min(event.clientX, window.innerWidth - 160)),
         });
-        setActivateMenuOpen(false);
         setSnoozeMenuOpen(false);
         setMenuOpen(true);
+      }}
+      onDragOver={(event) => {
+        if (!dragActive || !event.dataTransfer.types.includes(botDragType)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        onPreviewDrop(botInsertionIndex(event, index));
+      }}
+      onDragLeave={(event) => {
+        if (dragActive && !event.currentTarget.contains(event.relatedTarget)) onPreviewDrop(null);
+      }}
+      onDrop={(event) => {
+        const botId = event.dataTransfer.getData(botDragType);
+        if (!dragActive || !botId) return;
+        event.preventDefault();
+        onDropBot(botId, botInsertionIndex(event, index));
       }}
     >
       <button
         className="conversation-main"
         type="button"
+        draggable={canReorder}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData(botDragType, bot.id);
+          onDragBot(bot.id);
+        }}
+        onDragEnd={onDragEnd}
         onClick={() => onSelect(bot.conversationId)}
-        title={bot.name}
+        onKeyDown={(event) => {
+          if (!canReorder || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+          event.preventDefault();
+          void onMove(index, event.key === 'ArrowUp' ? index - 1 : index + 2);
+        }}
+        aria-keyshortcuts={canReorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+        title={canReorder ? `${bot.name} — Drag to reorder (Alt+Up/Down)` : bot.name}
       >
         <span className="bot-avatar" aria-hidden="true">
           <BlobAvatar name={bot.id} shape={bot.avatarShape} color={bot.avatarColor} state={botAvatarState(bot)} size={22} fps={6} />
@@ -1157,60 +1255,15 @@ const BotItem = memo(function BotItem({
           }}>
             Bot settings
           </DropdownMenuItem>
-          {bot.workQueue?.length > 0 ? (
-            <div className="bot-submenu-holder">
-              <DropdownMenuItem
-                className="bot-submenu-trigger"
-                icon={<Play size={14} />}
-                aria-haspopup="menu"
-                aria-expanded={activateMenuOpen}
-                onClick={() => {
-                  setSnoozeMenuOpen(false);
-                  setActivateMenuOpen((open) => !open);
-                }}
-              >
-                <>
-                  <span>Activate now</span>
-                  <ChevronRight size={13} />
-                </>
-              </DropdownMenuItem>
-              <Presence when={activateMenuOpen}>{() => (
-                <DropdownMenu className="bot-submenu bot-work-queue-menu" submenu role="menu" aria-label={`Activate ${bot.name}`}>
-                  <DropdownMenuItem role="menuitem" onClick={() => {
-                    setMenuOpen(false);
-                    onActivate(bot.id);
-                  }}>
-                    Next work item
-                  </DropdownMenuItem>
-                  <hr className="dropdown-menu-divider" />
-                  {bot.workQueue.map((workItem, index) => (
-                    <DropdownMenuItem
-                      key={workItem}
-                      active={index === bot.workQueueIndex}
-                      role="menuitem"
-                      title={workItem}
-                      onClick={() => {
-                        setMenuOpen(false);
-                        onActivate(bot.id, index);
-                      }}
-                    >
-                      {workItem}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenu>
-              )}</Presence>
-            </div>
-          ) : (
-            <DropdownMenuItem
-              icon={<Play size={14} />}
-              onClick={() => {
-                setMenuOpen(false);
-                onActivate(bot.id);
-              }}
-            >
-              Activate now
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem
+            icon={<Play size={14} />}
+            onClick={() => {
+              setMenuOpen(false);
+              onActivate(bot.id);
+            }}
+          >
+            Activate now
+          </DropdownMenuItem>
           <div className="bot-submenu-holder">
             <DropdownMenuItem
               className="bot-submenu-trigger"
@@ -1218,7 +1271,6 @@ const BotItem = memo(function BotItem({
               aria-haspopup="menu"
               aria-expanded={snoozeMenuOpen}
               onClick={() => {
-                setActivateMenuOpen(false);
                 setSnoozeMenuOpen((open) => !open);
               }}
             >

@@ -27,23 +27,29 @@ try {
     },
   });
   const bots = [];
+  // Scheduled activations now come only from due routines; pass one explicitly as the tick would.
+  const dueRoutine = () => [{
+    routine: { id: 'minute', name: 'Minute', cron: '* * * * *', prompt: 'Work', enabled: true },
+    scheduledFor: new Date().toISOString(),
+  }];
+  const scheduled = (botId) => manager.activateBot(botId, { trigger: 'scheduler', dueRoutines: dueRoutine() });
   for (let index = 0; index < 3; index += 1) {
-    bots.push(await manager.createBotFromConfig({ name: `Bot ${index}`, model: 'test:model', workQueue: ['Work'], workingFolder: join(process.env.USERPROFILE, 'work') }));
+    bots.push(await manager.createBotFromConfig({ name: `Bot ${index}`, model: 'test:model', workingFolder: join(process.env.USERPROFILE, 'work') }));
   }
   const outside = { days: [(new Date().getDay() + 1) % 7], startMinute: null, endMinute: null };
   database.setBotSettings({ maxConcurrentBots: 1, activationWindow: outside });
-  await manager.activateBot(bots[0].id);
+  await scheduled(bots[0].id);
   assert.equal(requests.length, 0);
   assert.equal(database.getMessages(bots[0].conversationId).length, 0);
   assert.equal(manager.describeBots()[0].scheduleState, 'outside-window');
   assert.equal(manager.describeBots()[0].running, false);
-  assert.equal(database.getBot(bots[0].id).activationCount, 0);
+  assert.deepEqual(database.getBot(bots[0].id).routineRuns, {}, 'a deferred activation records no routine run');
   database.setBotSettings({ activationWindow: null });
   await manager.drainActivationQueue();
   assert.equal(requests.length, 1);
-  await manager.activateBot(bots[1].id);
-  await manager.activateBot(bots[2].id);
-  await manager.activateBot(bots[1].id);
+  await scheduled(bots[1].id);
+  await scheduled(bots[2].id);
+  await scheduled(bots[1].id);
   assert.equal(manager.activationQueue.size, 2);
   assert.equal(manager.describeBots()[1].scheduleState, 'queued');
   assert.equal(manager.describeBots()[1].running, false);
@@ -64,7 +70,7 @@ try {
   await manager.tick();
   assert.equal(resumed[0].conversationId, bots[0].conversationId);
   assert.equal(requests.length, 3);
-  assert.equal(database.getBot(bots[0].id).activationCount, 1);
+  assert.equal(database.getBot(bots[0].id).activeAssistantMessageId, 'existing-response');
   assert.throws(() => database.setBotSettings({ maxConcurrentBots: 0 }));
   assert.throws(() => database.setBotSettings({ activationWindow: { days: [8] } }));
   assert.throws(() => database.setBotSettings({ activationWindow: { days: [], startMinute: 600, endMinute: 600 } }));
@@ -74,12 +80,10 @@ try {
   assert.equal(manager.describeBots().find((bot) => bot.id === bots[1].id).effectiveExecutionMode, 'direct');
   database.updateBot(bots[1].id, { executionMode: null });
   assert.equal(manager.describeBots().find((bot) => bot.id === bots[1].id).effectiveExecutionMode, 'orchestrator');
-  await manager.activateBot(bots[1].id);
+  await scheduled(bots[1].id);
   assert.equal(manager.activationQueue.has(bots[1].id), true);
   await manager.updateBotConfig(bots[1].id, { enabled: false });
   assert.equal(manager.activationQueue.has(bots[1].id), false);
-  assert.equal(database.getBotUsageMessages(7).length, 0);
-  assert.ok(database.getBotUsageConversations().some((item) => item.id === bots[0].conversationId));
 
   database.setBotSettings({ activationWindow: null, maxConcurrentBots: 3 });
   for (const bot of bots) {
@@ -137,16 +141,12 @@ try {
   assert.equal(recreatedThread.conversationType, 'bot');
   assert.equal(recreatedThread.isBot, true);
   assert.equal(database.getBotByConversation(recreatedThread.id).id, bots[1].id);
-  const repliesBefore = requests.length;
-  await manager.replyToPendency(bots[1].id, 'missing-pendency').catch(() => {});
   assert.equal(database.getBot(bots[1].id).conversationId, recreated.conversationId);
-  assert.equal(requests.length, repliesBefore);
 
   const pendencyRequests = requests.length;
   const activationBot = await manager.createBotFromConfig({
     name: 'Activation context',
     model: 'test:model',
-    workQueue: ['Work'],
     workingFolder: join(process.env.USERPROFILE, 'work'),
   });
   const previousTurn = database.insertMessage({
@@ -170,20 +170,39 @@ try {
   const explicitBot = await manager.createBotFromConfig({
     name: 'Explicit activation',
     model: 'test:model',
-    workQueue: ['Work'],
     workingFolder: join(process.env.USERPROFILE, 'work'),
     activationWindow: outside,
   });
   database.setBotSettings({ activationWindow: outside, maxConcurrentBots: 1 });
   manager.setSchedulerSnooze({ untilRestart: true });
   manager.setBotSnooze(explicitBot.id, { untilRestart: true });
-  await manager.activateBot(explicitBot.id);
+  await manager.activateBot(explicitBot.id, { trigger: 'scheduler', dueRoutines: dueRoutine() });
   assert.equal(manager.activationQueue.has(explicitBot.id), true);
   await manager.updateBotConfig(explicitBot.id, { enabled: false });
   const explicitRequests = requests.length;
   assert.equal(await manager.activateBot(explicitBot.id, { trigger: 'manual', force: true }), true);
   assert.equal(requests.length, explicitRequests + 1);
   assert.equal(requests.at(-1).conversationId, explicitBot.conversationId);
+
+  // A due routine while the bot's main conversation is actively running queues into the chat.
+  await manager.updateBotConfig(explicitBot.id, { enabled: true });
+  manager.chatRunner.runs.set(explicitBot.conversationId, {});
+  const requestsBeforeBusyRoutine = requests.length;
+  const queuedRoutineResult = await manager.activateBot(explicitBot.id, {
+    trigger: 'scheduler',
+    dueRoutines: [{
+      routine: { id: 'follow-up', name: 'Follow up', cron: '0 * * * *', prompt: 'Check status', enabled: true },
+      scheduledFor: new Date().toISOString(),
+    }],
+  });
+  assert.deepEqual(queuedRoutineResult, { queued: true, reason: 'working' });
+  assert.equal(requests.length, requestsBeforeBusyRoutine + 1, 'due routine enters the active chat queue');
+  assert.equal(requests.at(-1).conversationId, explicitBot.conversationId);
+  assert.equal(requests.at(-1).steer, false);
+  assert.equal(requests.at(-1).fromAgent, true);
+  assert.match(requests.at(-1).text, /id="follow-up"/);
+  assert.ok(database.getBot(explicitBot.id).routineRuns['follow-up'], 'queued routine records its run so ticks do not duplicate it');
+  manager.chatRunner.runs.delete(explicitBot.conversationId);
   assert.equal(manager.activationQueue.has(explicitBot.id), false);
   manager.setSchedulerSnooze({ reset: true });
 

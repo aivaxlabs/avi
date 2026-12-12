@@ -63,6 +63,12 @@ Bot integrations read bot Activity through `bot.activity.list()`. Bot create/upd
 
 Built-in sources are distributed in `resources/built-in-plugins/` (`built-in-plugins/` in development). Avi reads `.avi-plugin.json` metadata without importing disabled code. Enablement is stored in the user's `~/.aivax/aivax.sqlite` database (`session_values`, key `builtInPluginState`), outside the installation directory, so replacing the installation preserves the preference. On first use, Avi imports the legacy `plugins/.avi-built-in-state.json` if present, preserving enabled and disabled choices; the legacy file is left untouched and ignored once database state exists. Missing legacy state starts with all built-ins disabled. Invalid or unreadable legacy state is reported without marking migration complete, allowing a retry after the file is repaired. Database failures are surfaced instead of silently resetting saved preferences. Managed context and plugin storage remain under the ordinary plugin directory. Built-in IDs are reserved and cannot be removed or overwritten through sideloading.
 
+### Merry Christmas
+
+Enable **Merry Christmas** under **Settings → Plugins** and choose **Reload window** when prompted. **New chat** shows a snowy village in daylight or moonlight to match your theme. The village sits behind your custom background. Your image keeps its size, position, opacity and blend mode.
+
+During a conversation, the village fits into the lower-left margin and disappears when there is no room beside the messages. Holly lines the bottom of the chat and snowfall moves to the edges. Snow rests on the composer and small lights twinkle below it. With reduced motion enabled, snow stops falling and the lights stay warm white.
+
 ### Browser MCP
 
 Controls a dedicated browser window through the [`@cypherpotato/browser-mcp`](https://www.npmjs.com/package/@cypherpotato/browser-mcp) package, which is not distributed with Avi. The first time the plugin is active, it installs the latest version into `~/.aivax/browser-mcp` in the background with npm, bun or pnpm, whichever is available; this needs network access and can take a few minutes. Restart Avi after that first installation: Avi connects the server once at startup, before the download has finished. Later starts reuse the installation; delete the folder to install the latest version again.
@@ -125,6 +131,7 @@ contributions: {
   auxiliaryPanels: [],
   shortcuts: [],
   themes: [],
+  stylesheets: [],
   personalities: [],
   providers: [],
 }
@@ -187,6 +194,12 @@ Plugins with the `actionPages.register` capability can add full pages to the Act
 
 A theme is `{ id, name, tagline, css, emptyChatBackground? }`. Theme CSS should define `--background-transparent-0` through `--background-transparent-5` as translucent counterparts of its six background surfaces; Avi uses those tokens for the transparent Sidebar. Themes may also set the `--control-*` tokens listed in [Themes](./Themes.md) to retune buttons, dropdowns, toggles, and fields; prefer them over selectors that target individual controls. Theme CSS is trusted global presentation input and must be reviewed for remote URLs, overlays, unreadable states, and overly broad selectors.
 
+The [desktop theme creator](./Themes.md#create-a-theme) generates a standard API v2 plugin with a single static theme contribution and no capabilities. Saving applies that theme in the current window immediately. The generated plugin can be managed like a sideloaded theme.
+
+### Stylesheets
+
+A static stylesheet is `{ id, css }`, where `css` is trusted CSS applied to the main Desktop window independently of the selected theme. Declare it in `contributions.stylesheets`; no capability is required. It cannot inject renderer JavaScript. Stylesheet changes follow the normal plugin window reload flow.
+
 ### Personalities
 
 A personality is `{ id, name, description, instructions }`. Instructions become model context when selected but do not grant tools, permissions, or runtime authority.
@@ -235,7 +248,7 @@ export default ({ definePlugin }) => definePlugin({
 
 Enable, disable, install, update, and removal apply immediately in the running process. Enabling or installing imports and activates the plugin; disabling, updating, or removing deactivates the loaded version first, running its `onDeactivate()` handlers, `deactivate(reason)`, and tracked disposables. Managed MCP servers and keyboard shortcuts are refreshed at once.
 
-The interface reads themes, personalities, auxiliary panels, and provider types when the window loads. When a change affects them, **Settings → Plugins** shows **Reload window**, which reloads only the window; running threads, approvals, and questions are kept.
+The interface reads themes, stylesheets, personalities, auxiliary panels, and provider types when the window loads. When a change affects them, **Settings → Plugins** shows **Reload window**, which reloads only the window; running threads, approvals, and questions are kept.
 
 **Restart Avi** is suggested only when:
 

@@ -55,7 +55,7 @@ function matchesDay(cron, date) {
 }
 
 // Returns the first local-time occurrence strictly after `from`, or null when none exists within five years.
-export function nextCronOccurrence(expression, from = new Date()) {
+export function nextCronOccurrence(expression, from = new Date(), { through, weekdays, minutesByHour } = {}) {
   const cron = typeof expression === 'string' ? parseCron(expression) : expression;
   const date = new Date(from);
   date.setSeconds(0, 0);
@@ -63,16 +63,17 @@ export function nextCronOccurrence(expression, from = new Date()) {
   const limit = new Date(date);
   limit.setFullYear(limit.getFullYear() + MAX_SEARCH_YEARS);
 
-  while (date <= limit) {
+  while (date <= limit && (through === undefined || date <= through)) {
     if (!cron.months.has(date.getMonth() + 1)) {
       date.setMonth(date.getMonth() + 1, 1);
       date.setHours(0, 0, 0, 0);
-    } else if (!matchesDay(cron, date)) {
+    } else if (!matchesDay(cron, date) || (weekdays && !weekdays.has(date.getDay()))) {
       date.setDate(date.getDate() + 1);
       date.setHours(0, 0, 0, 0);
-    } else if (!cron.hours.has(date.getHours())) {
+    } else if (!cron.hours.has(date.getHours()) || (minutesByHour && !minutesByHour.has(date.getHours()))) {
       date.setHours(date.getHours() + 1, 0, 0, 0);
-    } else if (!cron.minutes.has(date.getMinutes())) {
+    } else if (!cron.minutes.has(date.getMinutes())
+      || (minutesByHour && !minutesByHour.get(date.getHours()).has(date.getMinutes()))) {
       date.setMinutes(date.getMinutes() + 1, 0, 0);
     } else {
       return date;

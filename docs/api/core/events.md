@@ -69,6 +69,10 @@ scheduler.recurring-job.changed
 
 Unknown internal chat event types are exposed under `chat.<normalized-type>` so observers can log them without changing execution.
 
+`run.state.changed` also covers automatic follow-ups, such as replies to sub-agent reports. A run starting does not imply that the user sent a message or that the transcript jumps to the end.
+
+`message.updated` includes `data.previousStatus: 'queued'` when an existing queued message is promoted to steer. `message.deleted` includes `data.wasPending: true` when the deleted message was queued or steered. Both fields are optional.
+
 ### Conceptual work events
 
 `thread.tasks.changed` uses this payload:

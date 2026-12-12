@@ -18,18 +18,20 @@ function messageTokens(message) {
   return { inputTokens, cachedInputTokens, outputTokens, reasoningTokens, totalTokens };
 }
 
-function costForMessage(message, model, models) {
+function pricingTiers(model, models) {
   const pricing = model?.pricing && typeof model.pricing === 'object'
     ? model
     : rankAivaxPricingModels(model?.modelId ?? model?.id ?? model, models, model?.providerId)[0] ?? null;
-  const tiers = Array.isArray(pricing?.pricing)
+  return Array.isArray(pricing?.pricing)
     ? [...pricing.pricing].sort(
       (left, right) => finiteNumber(right.tokenThreshold) - finiteNumber(left.tokenThreshold),
     )
     : pricing?.pricing && typeof pricing.pricing === 'object'
       ? [pricing.pricing]
       : [];
-  const tokens = messageTokens(message);
+}
+
+function costForMessage(tokens, tiers) {
   const tier = tiers.find((item) => tokens.inputTokens >= finiteNumber(item.tokenThreshold));
   const inputRate = tier?.inputPerMillionTokens;
   const cachedRate = tier?.cachedInputPerMillionTokens;
@@ -103,9 +105,7 @@ function emptyTotals() {
   };
 }
 
-function addMessage(totals, message, model, models) {
-  const tokens = messageTokens(message);
-  const pricing = costForMessage(message, model, models);
+function addMessage(totals, tokens, pricing) {
   totals.responses += 1;
   totals.inputTokens += tokens.inputTokens;
   totals.cachedInputTokens += tokens.cachedInputTokens;
@@ -177,6 +177,7 @@ export function buildBotStatistics({
     bots: [],
   }));
   const timelineByDate = new Map(timeline.map((bucket) => [bucket.date, bucket]));
+  const tiersByModel = new Map();
   const countedConversationIds = new Set();
   const countedMessageKeys = new Set();
   const rows = bots.map((bot) => {
@@ -194,15 +195,18 @@ export function buildBotStatistics({
         if (countedMessageKeys.has(messageKey)
           || !inRange(message.createdAt) || message.role === 'user' || message.role === 'system' || message.hidden) continue;
         countedMessageKeys.add(messageKey);
-        const conversation = conversationById.get(conversationId);
-        const model = models.find((item) => item?.id === (message.model ?? conversation?.model))
-          ?? message.model ?? conversation?.model;
-        addMessage(totals, message, model, models);
+        const modelId = message.model ?? conversationById.get(conversationId)?.model;
+        if (!tiersByModel.has(modelId)) {
+          const model = models.find((item) => item?.id === modelId) ?? modelId;
+          tiersByModel.set(modelId, pricingTiers(model, models));
+        }
+        const tokens = messageTokens(message);
+        const cost = costForMessage(tokens, tiersByModel.get(modelId));
+        addMessage(totals, tokens, cost);
         const bucket = timelineByDate.get(new Date(normalizeTime(message.createdAt)).toISOString().slice(0, 10));
         if (bucket) {
           bucket.usageMessages += 1;
-          bucket.tokens += messageTokens(message).totalTokens;
-          const cost = costForMessage(message, model, models);
+          bucket.tokens += tokens.totalTokens;
           if (cost.priced) bucket.cost = (bucket.cost ?? 0) + cost.cost;
           bucket.pricedResponses += cost.priced ? 1 : 0;
           bucket.unpricedResponses += cost.priced ? 0 : 1;
@@ -215,7 +219,7 @@ export function buildBotStatistics({
             pricedResponses: 0,
             unpricedResponses: 0,
           };
-          botUsage.tokens += messageTokens(message).totalTokens;
+          botUsage.tokens += tokens.totalTokens;
           botUsage.responses += 1;
           if (cost.priced) botUsage.cost = (botUsage.cost ?? 0) + cost.cost;
           botUsage.pricedResponses += cost.priced ? 1 : 0;

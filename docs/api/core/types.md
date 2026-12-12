@@ -212,37 +212,29 @@ interface BotSnapshot {
   model: string;
   reasoningEffort: string | null;
   contextSize: number | null;
-  activationPeriodMinutes: number;
-  activationMode: 'static' | 'smart';
-  permissionMode: 'read_only' | 'approve_for_me' | 'full_access';
-  maxActivations: number;
   activationWindow: {
     days: number[];
     startMinute?: number;
     endMinute?: number;
   };
-  instructions: string;
-  workQueue: string[];
-  /** Zero-based index of the task selected by the next activation. */
-  workQueueIndex: number;
+  permissionMode: 'read_only' | 'approve_for_me' | 'full_access';
   enabled: boolean;
-  status: 'active' | 'sleeping' | 'paused';
-  nextActivationAt: string | null;
-  idleUntil: string | null;
-  activationCount: number;
+  status: 'active' | 'paused';
   activeAssistantMessageId: string | null;
   /** Unread important bot messages; cleared when the conversation is viewed. */
   importantUnreadCount: number;
   /** Continue with the next priority queue item after a finished run. */
   priorityAutoContinue: boolean;
-  lastActivationKind: 'work' | 'priority' | null;
+  /** Recover eligible routines missed during downtime; defaults to false. */
+  /** Last run time per routine ID, keyed from routines.json. */
+  routineRuns: Record<string, string>;
   lastActivationAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 ```
 
-`activationWindow.days` uses `0` (Sunday) through `6` (Saturday); minutes are counted from midnight. `workQueue` is processed round-robin in array order. Empty queues activate without a recurring focus task. Updating the queue resets `workQueueIndex` to `0`, while updating `workQueueIndex` selects the item used by the next activation.
+`activationWindow.days` uses `0` (Sunday) through `6` (Saturday); minutes are counted from midnight. Instructions live in `BOT.md` and recurring work in `routines.json` in the bot data folder; neither is a snapshot field.
 
 ### BotActivityEntry
 

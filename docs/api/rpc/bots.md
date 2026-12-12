@@ -4,15 +4,17 @@ Bot methods are available only on the global `WS /rpc` endpoint. Scalar bot IDs 
 
 ## Global activation settings and statistics
 
-- `bots:settings` (no payload): returns `{ maxConcurrentBots, executionMode, activationWindow }` from the existing `botSettings` preferences.
-- `bots:save-settings`: accepts partial settings. `maxConcurrentBots` is an integer 1–128; `executionMode` is `direct` or `orchestrator`; `activationWindow` is null or `{ days: number[], startMinute: number | null, endMinute: number | null }`. Days are 0–6, minutes 0–1439, equal bounds are invalid. Returns normalized settings and reevaluates pending activations without interrupting work.
-- `bots:statistics`: accepts `{ days: 1 | 7 | 30 }` (default 7). Returns `{ days, from, to, totals, bots, timeline }`. Bot rows include `id`, `name`, `conversationId`, `descendants`, `scheduleState`, `running`, and `totals`. Totals include tokens, input/cached/output/reasoning tokens, responses, createdThreads, cost, pricedResponses and unpricedResponses. Timeline entries contain UTC date, usageMessages, tokens, cost and per-bot consumption. Costs are null for incomplete pricing; timestamps describe response usage, not activation duration. Archived descendants with retained messages are included.
+- `bots:settings` (no payload): returns `{ maxConcurrentBots, executionMode, activationWindow, catchUpMissedRoutines }` from the existing `botSettings` preferences.
+- `bots:save-settings`: accepts partial settings. `maxConcurrentBots` is an integer 1–128; `executionMode` is `direct` or `orchestrator`; `activationWindow` is null or `{ days: number[], startMinute: number | null, endMinute: number | null }`. Days are 0–6, minutes 0–1439, equal bounds are invalid. `catchUpMissedRoutines` is a global boolean and defaults to `false`. Returns normalized settings and reevaluates pending activations without interrupting work.
+- `bots:statistics`: accepts `{ days: 1 | 7 | 30 }` (default 7). Returns `{ days, from, to, totals, bots, timeline }`. Concurrent requests for the same profile and period share one background calculation. Bot rows include `id`, `name`, `conversationId`, `descendants`, `scheduleState`, `running`, and `totals`. Totals include tokens, input/cached/output/reasoning tokens, responses, createdThreads, cost, pricedResponses and unpricedResponses. Timeline entries contain UTC date, usageMessages, tokens, cost and per-bot consumption. Costs are null for incomplete pricing; timestamps describe response usage, not activation duration. Archived descendants with retained messages are included.
 
 `bots:list` additionally exposes `queued`, `effectiveExecutionMode`, `importantUnreadCount` (unread important messages), and distinct `scheduleState` values `queued` and `outside-window`. These are activation admission states, not model inference. `bots:activate` can return `{ queued: true, reason }` instead of true when deferred; null means it did not start. Requests are deduplicated and do not create assistant placeholders until admitted. Global restrictions never gate existing work or restart resumptions. Pending requests are in-memory and do not survive restart.
 
 Bot conversations always receive `send_user_message({ content: [{ type: 'text', text } | { type: 'file', file }], important? })`, `send_user_reaction({ emoji, quote? })`, and `send_user_prompt({ questions })` (the `ask_question` schema) instead of `ask_question`, request protected tool approvals through the regular `permission-request` event, and user messages sent with `chat:send` to a running bot are steered and interrupt the active run immediately.
 
 Bot create/update accepts `executionMode: "direct" | "orchestrator" | null`; null inherits the global default. It also accepts `permissionMode: "read_only" | "approve_for_me" | "full_access"`; `read_only` blocks every tool call that requires approval instead of prompting; new/migrated bots and invalid values default to `approve_for_me`, and omitted update fields preserve the stored value. Full access skips automatic tool approvals, including destructive tools, for new activations, restart resumptions, and bot-composer messages. Existing turns are unchanged; generic `chat:send`/`chat:retry` retain their per-call permission contract.
+
+The global `catchUpMissedRoutines` setting applies to all bots. When enabled, eligible occurrences missed while Avi was closed or suspended are recovered once per routine. Occurrences outside the bot or global activation window at their original scheduled time are skipped even with catch-up off. Eligible pending occurrences can wait for admission, which still checks the current windows, Snooze, FIFO order, and capacity. Schedules not yet observed by Avi have no known downtime history to recover.
 
 ## Bot response types
 
@@ -39,22 +41,14 @@ The stored bot record returned by `bots:create` and `bots:update`.
 | `model` | string | Configured model ID. |
 | `reasoningEffort` | string \| null | Provider-specific reasoning effort. |
 | `contextSize` | number \| null | Context-window override. |
-| `activationPeriodMinutes` | number | Minutes between activation checks; at least 1. |
-| `activationMode` | `"static"` \| `"smart"` | Periodic activation strategy. |
 | `permissionMode` | `"read_only"` \| `"approve_for_me"` \| `"full_access"` | Persisted tool approval mode; defaults to `"approve_for_me"`. |
-| `maxActivations` | number | Consecutive activation limit; 0 disables the limit. |
 | `activationWindow` | object | Local-time schedule window. `days` contains unique weekday numbers from 0 (Sunday) through 6; `startMinute` and `endMinute` are nullable minutes from midnight. |
-| `instructions` | string | Responsibilities and boundaries injected into activations. |
-| `workQueue` | string[] | Ordered round-robin activation tasks. |
-| `workQueueIndex` | number | Current work-queue position. |
-| `enabled` | boolean | Whether scheduling may activate the bot. |
-| `status` | `"active"` \| `"sleeping"` \| `"paused"` | Persisted scheduler status. |
-| `nextActivationAt` | ISO 8601 string \| null | Next scheduled activation. |
-| `idleUntil` | ISO 8601 string \| null | Smart-mode idle deadline. |
+| `enabled` | boolean | Whether routines may activate the bot. |
+| `status` | `"active"` \| `"paused"` | Persisted scheduler status. |
 | `snoozeUntil` | ISO 8601 string \| null | Per-bot timed snooze deadline. |
 | `activeAssistantMessageId` | string \| null | Active run's assistant message ID. |
 | `priorityAutoContinue` | boolean | Whether a finished run immediately continues with the next priority queue item. Defaults to `true`. |
-| `lastActivationKind` | `"work"` \| `"priority"` \| null | Kind of the latest activation, used to alternate between both queues. |
+| `routineRuns` | `Record<string, ISO 8601 string>` | Last run time per routine ID. |
 | `lastActivationAt` | ISO 8601 string \| null | Start time of the latest activation. |
 | `createdAt` | ISO 8601 string | Creation time. |
 | `updatedAt` | ISO 8601 string | Last update time. |
@@ -77,7 +71,7 @@ The stored bot record returned by `bots:create` and `bots:update`.
 
 ### `PriorityQueueItem`
 
-Work generated by Avi for a bot, separate from its user-defined Work queue. Mentions, sub-agent reports, prompts from other threads, and explicit activations enter this queue instead of interrupting the bot; messages from the same origin merge into one waiting item.
+Work generated by Avi for a bot, separate from its routines. Mentions, sub-agent reports, prompts from other threads, and explicit activations enter this queue instead of interrupting the bot; messages from the same origin merge into one waiting item.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -86,14 +80,13 @@ Work generated by Avi for a bot, separate from its user-defined Work queue. Ment
 | `sourceKey` | string | Origin used to merge items, such as `thread:<id>` or `activation`. |
 | `kind` | `"activation"` \| `"mention"` \| `"subagent"` \| `"thread"` | Item type. `activation` is an explicit activation and always runs first. |
 | `title` | string | Display title. |
-| `workQueueId` | number \| null | Work queue item selected by an explicit activation. |
 | `position` | number | Ordering key; lower runs first. |
 | `claimed` | boolean | Whether an activation is starting with this item; claimed items cannot be removed or reordered. |
 | `messageCount` | number | Number of merged messages. |
 | `createdAt` | ISO 8601 string | Creation time. |
 | `updatedAt` | ISO 8601 string | Last merge or reorder time. |
 
-The scheduler alternates between both queues: after a Work queue activation, the next waiting priority item runs, and vice versa. Paused, idle, and activation-limited bots stop only their Work queue; waiting priority items still activate them. Disabled bots and activation windows still apply. When `priorityAutoContinue` is `true`, a run that finishes without a user Stop is followed by the next priority item, subject to global capacity. Priority activations do not advance `workQueueIndex` or count toward `maxActivations`. Items persist across restarts.
+Priority items always run before routines: the next activation of any kind delivers the first waiting item. Paused bots stop their routines; waiting priority items still activate them when `priorityAutoContinue` applies. Disabled bots and activation windows still apply. When `priorityAutoContinue` is `true`, a run that finishes without a user Stop is followed by the next priority item, subject to global capacity. Items persist across restarts.
 
 ### `ActivityEntry`
 
@@ -132,6 +125,61 @@ Missing files represent empty Activity with no error. Legacy `work-items.json`, 
 | `schedulerSnooze` | [`SnoozeState`](#snoozestate) | Global scheduler snooze state. |
 
 The method returns an empty collection/state rather than throwing when no bots exist. Bot directories load with CPU-count-bounded parallelism (`Math.max(1, availableParallelism())`) in stable bot order, per-bot failures return `[]`, and one bot's failure does not affect the others. A file that keeps the same modification time, size, and inode since the last `bots:list` is returned from memory instead of being read and validated again.
+
+## `bots:reorder`
+
+Saves the bot display order for the current profile. This is the order returned by `bots:list` and shown in the desktop Bots list; it does not affect activation or queue order. By default, bots are displayed in creation order. Newly created bots are appended and deleted bots are omitted.
+
+### Params
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `botIds` | array of strings | Yes | Every current bot ID exactly once, in the desired display order. |
+
+### Result
+
+The saved array of bot IDs. An incomplete list, duplicate ID, or unknown ID is rejected without changing the order; fetch `bots:list` again if the bot list has changed.
+
+## `bots:save-routines`
+
+Replaces the routine list of one bot's `routines.json`. This is what the desktop routine editor calls. Validation runs before anything is written: one invalid routine rejects the whole request and leaves the previous file untouched. Fields the method does not know are kept, both at the top level of the document and inside each routine, so the bot's own edits to other fields survive.
+
+### Params
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `botId` | string | Yes | Bot ID. |
+| `routines` | array of `Routine` | Yes | The complete routine list, in order. Each entry takes `id`, `name`, `cron`, `prompt`, and `enabled`. |
+
+### Result
+
+The updated [`BotSnapshot`](#botsnapshot) of the bot.
+
+### Errors
+
+- `Bot not found.`
+- `routines must be an array.`
+- One `routines.json: ...` message per invalid routine, such as an invalid cron expression or a duplicate ID.
+
+## `bots:save-instructions`
+
+Replaces the contents of one bot's `BOT.md` instructions file atomically and reloads the cached instructions.
+
+### Params
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `botId` | string | Yes | Bot ID. |
+| `instructions` | string | Yes | Full Markdown content to write to `BOT.md`. |
+
+### Result
+
+The updated [`BotSnapshot`](#botsnapshot) of the bot.
+
+### Errors
+
+- `Bot not found.`
+- `instructions must be a string.`
 
 ## `bots:snooze`
 
@@ -190,14 +238,9 @@ Creates a bot and its main thread.
 | `model` | string | Yes | Model ID. There is no default. Fusion router IDs are rejected. |
 | `reasoningEffort` | string \| null | No | Provider-specific reasoning effort. |
 | `contextSize` | number \| null | No | Context-window override. |
-| `activationPeriodMinutes` | number | No | Minutes between checks. Defaults to 10 and must be at least 1. |
-| `activationMode` | `"static"` \| `"smart"` | No | Defaults to `"static"`. |
 | `permissionMode` | `"read_only"` \| `"approve_for_me"` \| `"full_access"` | No | Defaults to `"approve_for_me"`; invalid values use the default. |
-| `maxActivations` | number | No | Consecutive activation limit. Defaults to 10; 0 disables it. |
 | `activationWindow` | object | No | Local-time schedule `{ days?, startMinute?, endMinute? }`. Weekdays are 0–6 and minutes are 0–1439 or `null`. |
-| `instructions` | string | No | Responsibilities, priorities, and boundaries. |
-| `workQueue` | string[] | No | Ordered activation tasks. Defaults to `[]`. |
-| `enabled` | boolean | No | Whether scheduling may activate the bot. Defaults to `true`. |
+| `enabled` | boolean | No | Whether routines may activate the bot. Defaults to `true`. |
 
 ### Result
 
@@ -225,7 +268,7 @@ Partially updates a bot. Changes to `workingFolder`, `model`, or `name` are sync
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | Yes | Bot ID. |
-| `changes` | object | Yes | Partial object using `bots:create` configuration fields. It may also contain `status`, `enabled`, `priorityAutoContinue`, and `workQueueIndex`, the zero-based queue item to run next. |
+| `changes` | object | Yes | Partial object using `bots:create` configuration fields. It may also contain `status`, `enabled`, and `priorityAutoContinue`. Instructions and routines are not configuration fields: they live in `BOT.md` and `routines.json` in the bot data folder. |
 
 ### Result
 
@@ -234,7 +277,6 @@ Updated [`BotRecord`](#botrecord).
 ### Errors
 
 - `Bot not found.`
-- `Work queue index is out of range.` when `workQueueIndex` does not identify an item in the effective queue.
 
 ## `bots:delete`
 
@@ -292,7 +334,7 @@ Performs a destructive bot reset: stops descendant work, clears pending approval
 
 ## `bots:activate`
 
-Adds an explicit activation at the front of the priority queue and starts it immediately, bypassing enabled, individual and global activation-window, Snooze, period, idle, activation-limit, and FIFO capacity checks. When the bot is working, the activation starts right after the current run. Repeated requests merge into one item. Without `workQueueId`, a waiting priority item runs first, even if the previous activation was also priority; the next Work queue item runs only when no priority item is waiting. It does not start a duplicate run. With `workQueueId`, it runs that Work queue item. If it fails to start, the item is discarded.
+Adds an explicit activation at the front of the priority queue and starts it immediately, bypassing enabled, individual and global activation-window, Snooze, routine schedule, and FIFO capacity checks. When the bot is working, the activation starts right after the current run. Repeated requests merge into one item. A waiting priority item runs first; otherwise the bot reviews its full scope. It does not start a duplicate run. If it fails to start, the item is discarded.
 
 ### Params
 
@@ -301,7 +343,6 @@ Adds an explicit activation at the front of the priority queue and starts it imm
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `botId` | string | Yes | Bot ID. |
-| `workQueueId` | integer | No | Zero-based Work queue item to focus. |
 
 ### Result
 

@@ -17,7 +17,7 @@ The installation method is an explicit administrative action: finish active work
 | `status` | string | `idle`, `checking`, `available`, `downloading`, `installing`, or `error`. |
 | `currentVersion` | string | Running application version. |
 | `latestVersion` | string or null | Version found in the release check. |
-| `available` | boolean | A newer release is available. |
+| `available` | boolean | A newer release is available. Avi Desktop uses this flag to highlight the **Settings** button in green. |
 | `supported` | boolean | This installation supports in-app installation. |
 | `unsupportedReason` | string or null | Why in-app installation is unavailable. |
 | `progress` | number or null | Download percentage, when known. |

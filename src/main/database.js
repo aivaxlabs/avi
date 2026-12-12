@@ -407,6 +407,8 @@ db.exec(`
     work_queue_index INTEGER NOT NULL DEFAULT 0,
     active_assistant_message_id TEXT,
     snooze_until TEXT,
+    routine_runs TEXT NOT NULL DEFAULT '{}',
+    routine_schedule TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
@@ -706,6 +708,12 @@ if (!botColumns.some((column) => column.name === 'avatar_color')) {
 if (!botColumns.some((column) => column.name === 'important_unread_count')) {
   db.exec('ALTER TABLE bots ADD COLUMN important_unread_count INTEGER NOT NULL DEFAULT 0');
 }
+if (!botColumns.some((column) => column.name === 'routine_runs')) {
+  db.exec("ALTER TABLE bots ADD COLUMN routine_runs TEXT NOT NULL DEFAULT '{}'");
+}
+if (!botColumns.some((column) => column.name === 'routine_schedule')) {
+  db.exec("ALTER TABLE bots ADD COLUMN routine_schedule TEXT NOT NULL DEFAULT '{}'");
+}
 const conversationColumns = db.prepare("PRAGMA table_info('conversations')").all();
 
 if (!conversationColumns.some((column) => column.name === 'project_path')) {
@@ -992,7 +1000,9 @@ const statements = {
     WHERE id = ?
   `),
   markConversationAttentionSeen: db.prepare(`
-    UPDATE conversations SET attention_seen_at = ? WHERE id = ?
+    UPDATE conversations SET attention_seen_at = @seenAt
+    WHERE id = @id AND deleted_at IS NULL
+      AND (attention_seen_at IS NULL OR attention_seen_at < @seenAt)
   `),
   incrementBotImportantUnread: db.prepare(`
     UPDATE bots SET important_unread_count = important_unread_count + 1 WHERE conversation_id = ?
@@ -1263,17 +1273,17 @@ const statements = {
   insertBot: db.prepare(`
     INSERT INTO bots (
       id, conversation_id, name, icon_seed, avatar_shape, avatar_color, personality, working_folder, model,
-      reasoning_effort, context_size, activation_period_minutes, activation_mode, execution_mode, permission_mode,
-      max_activations, activation_window, instructions, work_queue, priority_auto_continue, enabled, status,
-      next_activation_at, idle_until, activation_count, work_queue_index,
-      active_assistant_message_id, snooze_until, created_at, updated_at
+      reasoning_effort, context_size, activation_window, execution_mode, permission_mode,
+      priority_auto_continue, enabled, status,
+      next_activation_at, idle_until, activation_count,
+      active_assistant_message_id, snooze_until, routine_runs, created_at, updated_at
     )
     VALUES (
       @id, @conversationId, @name, @iconSeed, @avatarShape, @avatarColor, @personality, @workingFolder, @model,
-      @reasoningEffort, @contextSize, @activationPeriodMinutes, @activationMode, @executionMode, @permissionMode,
-      @maxActivations, @activationWindow, @instructions, @workQueue, @priorityAutoContinue, @enabled, @status,
-      @nextActivationAt, @idleUntil, @activationCount, @workQueueIndex,
-      @activeAssistantMessageId, @snoozeUntil, @createdAt, @updatedAt
+      @reasoningEffort, @contextSize, @activationWindow, @executionMode, @permissionMode,
+      @priorityAutoContinue, @enabled, @status,
+      @nextActivationAt, @idleUntil, @activationCount,
+      @activeAssistantMessageId, @snoozeUntil, @routineRuns, @createdAt, @updatedAt
     )
   `),
   updateBot: db.prepare(`
@@ -1287,16 +1297,11 @@ const statements = {
         model = COALESCE(@model, model),
         reasoning_effort = CASE WHEN @reasoningEffortChanged = 1 THEN @reasoningEffort ELSE reasoning_effort END,
         context_size = CASE WHEN @contextSizeChanged = 1 THEN @contextSize ELSE context_size END,
-        activation_period_minutes = COALESCE(@activationPeriodMinutes, activation_period_minutes),
-        activation_mode = COALESCE(@activationMode, activation_mode),
         execution_mode = CASE WHEN @executionModeChanged = 1 THEN @executionMode ELSE execution_mode END,
         permission_mode = COALESCE(@permissionMode, permission_mode),
-        max_activations = COALESCE(@maxActivations, max_activations),
         activation_window = COALESCE(@activationWindow, activation_window),
-        instructions = COALESCE(@instructions, instructions),
-        work_queue = COALESCE(@workQueue, work_queue),
-        work_queue_index = CASE WHEN @workQueueChanged = 1 THEN 0 ELSE work_queue_index END,
         priority_auto_continue = COALESCE(@priorityAutoContinue, priority_auto_continue),
+        routine_schedule = CASE WHEN @resetRoutineSchedule = 1 THEN '{}' ELSE routine_schedule END,
         enabled = COALESCE(@enabled, enabled),
         status = COALESCE(@status, status),
         updated_at = @updatedAt
@@ -1305,13 +1310,7 @@ const statements = {
   updateBotScheduler: db.prepare(`
     UPDATE bots
     SET status = COALESCE(@status, status),
-        next_activation_at = COALESCE(@nextActivationAt, next_activation_at),
-        idle_until = CASE
-          WHEN @idleUntilChanged = 1 THEN @idleUntil
-          ELSE idle_until
-        END,
-        activation_count = COALESCE(@activationCount, activation_count),
-        work_queue_index = COALESCE(@workQueueIndex, work_queue_index),
+        routine_runs = COALESCE(@routineRuns, routine_runs),
         active_assistant_message_id = CASE
           WHEN @activeAssistantMessageIdChanged = 1 THEN @activeAssistantMessageId
           ELSE active_assistant_message_id
@@ -1320,11 +1319,12 @@ const statements = {
           WHEN @snoozeUntilChanged = 1 THEN @snoozeUntil
           ELSE snooze_until
         END,
-        last_activation_kind = COALESCE(@lastActivationKind, last_activation_kind),
         last_activation_at = COALESCE(@lastActivationAt, last_activation_at),
         updated_at = @updatedAt
     WHERE id = @id
   `),
+  getBotRoutineSchedule: db.prepare('SELECT routine_schedule FROM bots WHERE id = ?'),
+  setBotRoutineSchedule: db.prepare('UPDATE bots SET routine_schedule = ? WHERE id = ?'),
   getBot: db.prepare('SELECT * FROM bots WHERE id = ?'),
   getBotByConversation: db.prepare('SELECT * FROM bots WHERE conversation_id = ?'),
   listBots: db.prepare('SELECT * FROM bots ORDER BY created_at ASC'),
@@ -1343,15 +1343,15 @@ const statements = {
   `),
   insertBotPriorityItem: db.prepare(`
     INSERT INTO bot_priority_queue (
-      id, bot_id, source_key, kind, title, entries, work_queue_id, position, claimed_by, created_at, updated_at
+      id, bot_id, source_key, kind, title, entries, position, claimed_by, created_at, updated_at
     )
     VALUES (
-      @id, @botId, @sourceKey, @kind, @title, @entries, @workQueueId, @position, NULL, @createdAt, @updatedAt
+      @id, @botId, @sourceKey, @kind, @title, @entries, @position, NULL, @createdAt, @updatedAt
     )
   `),
   updateBotPriorityItem: db.prepare(`
     UPDATE bot_priority_queue
-    SET title = @title, entries = @entries, work_queue_id = @workQueueId, position = @position, updated_at = @updatedAt
+    SET title = @title, entries = @entries, position = @position, updated_at = @updatedAt
     WHERE id = @id
   `),
   claimBotPriorityItem: db.prepare(`
@@ -1539,6 +1539,7 @@ const statements = {
         updated_at = @updatedAt
     WHERE id = @id
   `),
+  updateMessageContinuations: db.prepare('UPDATE messages SET continuations = ? WHERE id = ?'),
   deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
   listMessagesFrom: db.prepare(`
     SELECT id FROM messages
@@ -1889,36 +1890,6 @@ export function setDesktopSettings(value) {
   return settings;
 }
 
-export function getBotUsageConversations() {
-  return db.prepare('SELECT id, parent_conversation_id, model, created_at FROM conversations').all().map((row) => ({
-    id: row.id,
-    parentConversationId: row.parent_conversation_id,
-    model: row.model,
-    createdAt: row.created_at,
-  }));
-}
-
-export function getBotUsageMessages(days) {
-  if (![1, 7, 30].includes(days)) throw new Error('Statistics period must be 1, 7, or 30 days.');
-  return db.prepare(`
-    WITH RECURSIVE bot_threads(id) AS (
-      SELECT conversation_id FROM bots
-      UNION
-      SELECT c.id FROM conversations c JOIN bot_threads parent ON c.parent_conversation_id = parent.id
-    )
-    SELECT m.id, m.conversation_id, m.model, m.usage, m.created_at
-    FROM messages m JOIN bot_threads t ON t.id = m.conversation_id
-    WHERE m.role = 'assistant' AND m.hidden = 0 AND m.created_at >= ?
-  `).all(new Date(Date.now() - days * 86_400_000).toISOString()).map((row) => ({
-    id: row.id,
-    conversationId: row.conversation_id,
-    model: row.model,
-    role: 'assistant',
-    usage: JSON.parse(row.usage || '{}'),
-    createdAt: row.created_at,
-  }));
-}
-
 export function getBotSettings() {
   return normalizeBotSettings(readJson('botSettings'));
 }
@@ -1932,9 +1903,13 @@ export function setBotSettings(value) {
 function normalizeBotSettings(value) {
   const {
     maxConcurrentBots = 2,
+    catchUpMissedRoutines = false,
     executionMode = 'orchestrator',
     activationWindow = null,
   } = value ?? {};
+  if (typeof catchUpMissedRoutines !== 'boolean') {
+    throw new Error('Catch up on missed routines must be true or false.');
+  }
   if (!Number.isInteger(maxConcurrentBots) || maxConcurrentBots < 1 || maxConcurrentBots > 128) {
     throw new Error('Simultaneous activations must be an integer from 1 to 128.');
   }
@@ -1955,6 +1930,7 @@ function normalizeBotSettings(value) {
   }
   return {
     maxConcurrentBots,
+    catchUpMissedRoutines,
     executionMode,
     activationWindow: activationWindow === null ? null : normalizeActivationWindow(activationWindow),
   };
@@ -2520,8 +2496,8 @@ export function listConversations({ limit = -1 } = {}) {
   return statements.listConversations.all(limit).map(mapConversation);
 }
 
-export function markConversationAttentionSeen(id) {
-  statements.markConversationAttentionSeen.run(timestamp(), id);
+export function markConversationAttentionSeen(id, seenAt = timestamp()) {
+  return statements.markConversationAttentionSeen.run({ id, seenAt }).changes > 0;
 }
 
 export function incrementBotImportantUnread(conversationId) {
@@ -2601,7 +2577,6 @@ export function clearConversationMessages(conversationId, { resetState = false }
   return getConversation(conversationId);
 }
 
-const botActivationModes = Object.freeze(['static', 'smart']);
 const botPermissionModes = Object.freeze(['read_only', 'approve_for_me', 'full_access']);
 
 function normalizeActivationWindow(window) {
@@ -2632,8 +2607,26 @@ function normalizeWorkQueue(queue) {
   });
 }
 
+function normalizeRoutineRuns(value) {
+  const source = typeof value === 'string' ? parse(value, {}) : (value ?? {});
+  const runs = {};
+  for (const [routineId, lastRunAt] of Object.entries(source)) {
+    if (typeof lastRunAt === 'string' && Number.isFinite(Date.parse(lastRunAt))) runs[routineId] = lastRunAt;
+  }
+  return runs;
+}
+
+// Values from the retired columns, exposed only so the one-time legacy migration can move them to
+// BOT.md and routines.json. Nothing else may read them.
+function mapBotLegacy(row) {
+  return {
+    instructions: row.instructions || '',
+    workQueue: normalizeWorkQueue(row.work_queue),
+    activationPeriodMinutes: Math.max(1, Number(row.activation_period_minutes) || 10),
+  };
+}
+
 function mapBot(row) {
-  const workQueue = normalizeWorkQueue(row.work_queue);
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -2646,28 +2639,18 @@ function mapBot(row) {
     model: row.model,
     reasoningEffort: row.reasoning_effort || null,
     contextSize: row.context_size === null ? null : (Number(row.context_size) || 0),
-    activationPeriodMinutes: Math.max(1, Number(row.activation_period_minutes) || 10),
-    activationMode: botActivationModes.includes(row.activation_mode) ? row.activation_mode : 'static',
-    maxActivations: Math.max(0, Number(row.max_activations) || 0),
     activationWindow: normalizeActivationWindow(row.activation_window),
     executionMode: row.execution_mode || null,
     permissionMode: botPermissionModes.includes(row.permission_mode) ? row.permission_mode : 'approve_for_me',
-    instructions: row.instructions || '',
-    workQueue,
-    workQueueIndex: workQueue.length > 0
-      ? Math.max(0, Number(row.work_queue_index) || 0) % workQueue.length
-      : 0,
     priorityAutoContinue: row.priority_auto_continue !== 0,
-    lastActivationKind: ['priority', 'work'].includes(row.last_activation_kind) ? row.last_activation_kind : null,
     lastActivationAt: row.last_activation_at || null,
     enabled: row.enabled !== 0,
-    status: ['active', 'sleeping', 'paused'].includes(row.status) ? row.status : 'active',
-    nextActivationAt: row.next_activation_at || null,
-    idleUntil: row.idle_until || null,
-    activationCount: Math.max(0, Number(row.activation_count) || 0),
+    status: row.status === 'paused' ? 'paused' : 'active',
     activeAssistantMessageId: row.active_assistant_message_id || null,
-    importantUnreadCount: Math.max(0, Number(row.important_unread_count) || 0),
     snoozeUntil: row.snooze_until || null,
+    routineRuns: normalizeRoutineRuns(row.routine_runs),
+    importantUnreadCount: Math.max(0, Number(row.important_unread_count) || 0),
+    legacy: mapBotLegacy(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -2684,18 +2667,12 @@ export function createBot({
   model,
   reasoningEffort = null,
   contextSize = null,
-  activationPeriodMinutes = 10,
-  activationMode = 'static',
   executionMode = null,
   permissionMode = 'approve_for_me',
-  maxActivations = 10,
   activationWindow = {},
-  instructions = '',
-  workQueue = [],
   priorityAutoContinue = true,
   enabled = true,
   status = 'active',
-  nextActivationAt = null,
 }) {
   const now = timestamp();
   if (executionMode !== null && !['direct', 'orchestrator'].includes(executionMode)) {
@@ -2713,23 +2690,18 @@ export function createBot({
     model,
     reasoningEffort,
     contextSize,
-    activationPeriodMinutes: Math.max(1, Number(activationPeriodMinutes) || 10),
-    activationMode: botActivationModes.includes(activationMode) ? activationMode : 'static',
+    activationWindow: stringify(normalizeActivationWindow(activationWindow)),
     executionMode,
     permissionMode: botPermissionModes.includes(permissionMode) ? permissionMode : 'approve_for_me',
-    maxActivations: Math.max(0, Number(maxActivations) || 0),
-    activationWindow: stringify(normalizeActivationWindow(activationWindow)),
-    instructions: String(instructions ?? ''),
-    workQueue: stringify(normalizeWorkQueue(workQueue)),
     priorityAutoContinue: priorityAutoContinue === false ? 0 : 1,
     enabled: enabled ? 1 : 0,
-    status: ['active', 'sleeping', 'paused'].includes(status) ? status : 'active',
-    nextActivationAt,
+    status: status === 'paused' ? 'paused' : 'active',
+    nextActivationAt: null,
     idleUntil: null,
     activationCount: 0,
-    workQueueIndex: 0,
     activeAssistantMessageId: null,
     snoozeUntil: null,
+    routineRuns: '{}',
     createdAt: now,
     updatedAt: now,
   });
@@ -2737,16 +2709,14 @@ export function createBot({
 }
 
 export function updateBot(id, changes = {}) {
+  const previous = getBot(id);
+  const activationWindow = changes.activationWindow === undefined
+    ? null
+    : stringify(normalizeActivationWindow(changes.activationWindow));
   if (changes.executionMode != null && !['direct', 'orchestrator'].includes(changes.executionMode)) {
     throw new Error('Bot execution mode must be direct, orchestrator, or null.');
   }
   const changed = (key) => (Object.prototype.hasOwnProperty.call(changes, key) ? 1 : 0);
-  const currentBot = getBot(id);
-  const workQueue = changes.workQueue === undefined
-    ? null
-    : normalizeWorkQueue(changes.workQueue);
-  const workQueueChanged = workQueue !== null
-    && JSON.stringify(workQueue) !== JSON.stringify(currentBot?.workQueue ?? []);
   statements.updateBot.run({
     id,
     name: changes.name ?? null,
@@ -2764,20 +2734,16 @@ export function updateBot(id, changes = {}) {
     reasoningEffortChanged: changed('reasoningEffort'),
     contextSize: changes.contextSize ?? null,
     contextSizeChanged: changed('contextSize'),
-    activationPeriodMinutes: changes.activationPeriodMinutes ?? null,
-    activationMode: changes.activationMode ?? null,
     executionMode: changes.executionMode ?? null,
     executionModeChanged: changed('executionMode'),
     permissionMode: changes.permissionMode === undefined
       ? null
       : botPermissionModes.includes(changes.permissionMode) ? changes.permissionMode : 'approve_for_me',
-    maxActivations: changes.maxActivations ?? null,
-    activationWindow: changes.activationWindow === undefined
-      ? null
-      : stringify(normalizeActivationWindow(changes.activationWindow)),
-    instructions: changes.instructions ?? null,
-    workQueue: workQueue === null ? null : stringify(workQueue),
-    workQueueChanged: workQueueChanged ? 1 : 0,
+    activationWindow,
+    resetRoutineSchedule: Number(Boolean(previous && (
+      (changes.enabled !== undefined && changes.enabled !== previous.enabled)
+      || (changes.workingFolder !== undefined && changes.workingFolder !== previous.workingFolder)
+    ))),
     priorityAutoContinue: changes.priorityAutoContinue === undefined
       ? null
       : (changes.priorityAutoContinue ? 1 : 0),
@@ -2788,15 +2754,18 @@ export function updateBot(id, changes = {}) {
   return getBot(id);
 }
 
+export function getBotRoutineSchedule(id) {
+  return parse(statements.getBotRoutineSchedule.get(id)?.routine_schedule, {});
+}
+
+export function setBotRoutineSchedule(id, schedule) {
+  statements.setBotRoutineSchedule.run(stringify(schedule), id);
+}
+
 export function updateBotScheduler(id, changes = {}) {
   statements.updateBotScheduler.run({
     id,
     status: changes.status ?? null,
-    nextActivationAt: changes.nextActivationAt ?? null,
-    idleUntil: changes.idleUntil === 'clear' ? null : (changes.idleUntil ?? null),
-    idleUntilChanged: Object.prototype.hasOwnProperty.call(changes, 'idleUntil') ? 1 : 0,
-    activationCount: changes.activationCount ?? null,
-    workQueueIndex: changes.workQueueIndex ?? null,
     activeAssistantMessageId: changes.activeAssistantMessageId ?? null,
     activeAssistantMessageIdChanged: Object.prototype.hasOwnProperty.call(
       changes,
@@ -2804,8 +2773,8 @@ export function updateBotScheduler(id, changes = {}) {
     ) ? 1 : 0,
     snoozeUntil: changes.snoozeUntil === 'clear' ? null : (changes.snoozeUntil ?? null),
     snoozeUntilChanged: Object.prototype.hasOwnProperty.call(changes, 'snoozeUntil') ? 1 : 0,
-    lastActivationKind: changes.lastActivationKind ?? null,
     lastActivationAt: changes.lastActivationAt ?? null,
+    routineRuns: changes.routineRuns === undefined ? null : stringify(changes.routineRuns),
     updatedAt: timestamp(),
   });
   return getBot(id);
@@ -2819,7 +2788,6 @@ function mapBotPriorityItem(row) {
     kind: row.kind,
     title: row.title,
     entries: parse(row.entries, []),
-    workQueueId: row.work_queue_id ?? null,
     position: row.position,
     claimed: Boolean(row.claimed_by),
     createdAt: row.created_at,
@@ -2856,7 +2824,6 @@ export function enqueueBotPriorityItem({
   kind,
   title = '',
   entry = null,
-  workQueueId = null,
   front = false,
 }) {
   const id = inImmediateTransaction(() => {
@@ -2869,7 +2836,6 @@ export function enqueueBotPriorityItem({
         id: existing.id,
         title: title || existing.title,
         entries: stringify([...parse(existing.entries, []), ...(entry ? [entry] : [])]),
-        workQueueId: workQueueId ?? existing.work_queue_id,
         position: front ? frontPosition : existing.position,
         updatedAt: now,
       });
@@ -2883,7 +2849,6 @@ export function enqueueBotPriorityItem({
       kind,
       title,
       entries: stringify(entry ? [entry] : []),
-      workQueueId,
       position: front ? frontPosition : (bounds.max_position ?? -1) + 1,
       createdAt: now,
       updatedAt: now,
@@ -2917,7 +2882,6 @@ export function releaseBotPriorityItem(id) {
       id: open.id,
       title: open.title,
       entries: stringify([...parse(row.entries, []), ...parse(open.entries, [])]),
-      workQueueId: open.work_queue_id,
       position: Math.min(row.position, open.position),
       updatedAt: timestamp(),
     });
@@ -2972,8 +2936,37 @@ export function setBotConversation(id, conversationId) {
   return getBot(id);
 }
 
-export function listBots() {
-  return statements.listBots.all().map(mapBot);
+export function listBots({ displayOrder = false } = {}) {
+  const bots = statements.listBots.all().map(mapBot);
+  if (!displayOrder) return bots;
+
+  const savedOrder = readJson('botDisplayOrder');
+  if (!Array.isArray(savedOrder)) return bots;
+
+  const remainingBots = new Map(bots.map((bot) => [bot.id, bot]));
+  const orderedBots = [];
+  for (const botId of savedOrder) {
+    const bot = remainingBots.get(botId);
+    if (!bot) continue;
+    orderedBots.push(bot);
+    remainingBots.delete(botId);
+  }
+  return [...orderedBots, ...remainingBots.values()];
+}
+
+export function setBotOrder(botIds) {
+  const existingIds = new Set(listBots().map((bot) => bot.id));
+  if (
+    !Array.isArray(botIds)
+    || botIds.length !== existingIds.size
+    || new Set(botIds).size !== botIds.length
+    || botIds.some((botId) => !existingIds.has(botId))
+  ) {
+    throw new Error('botIds must list every bot exactly once.');
+  }
+
+  writeJson('botDisplayOrder', botIds);
+  return botIds;
 }
 
 export function deleteBot(id) {
@@ -3318,6 +3311,12 @@ export function updateMessage(id, patch, { touch = true } = {}) {
     touchConversation(message.conversationId);
   }
   return message;
+}
+
+export function updateMessageContinuations(id, continuations) {
+  // 2026-12-07: Suggestions are auxiliary metadata, not new chat activity for the read watermark.
+  statements.updateMessageContinuations.run(stringify(continuations), id);
+  return getMessage(id);
 }
 
 export function messageSnapshot(conversationId, patch) {
@@ -3755,8 +3754,8 @@ function childThreadContext(conversation) {
         `thread_id: ${conversation.id}`,
         `rubber_duck_thread_id: ${conversation.parent_conversation_id}`,
         `subject_thread_id: ${rubberDuck?.parent_conversation_id ?? 'Unknown'}`,
-        'You are the agent that executed the work in the forked subject-thread history of this conversation.',
-        'A Rubber Duck supervisor is interviewing you to judge that execution. Each <rubber_duck_question> message is a supervisor question, not a user request or a new task.',
+        'You are the agent whose work or proposal appears in the forked subject-thread history. Distinguish what was proposed from what was done.',
+        'A Rubber Duck supervisor is interviewing you about that work or proposal. Each <rubber_duck_question> message is a supervisor question, not a user request or a new task.',
         'Answer each question directly, truthfully, and concisely. You may use the available tools to inspect files, diffs, history, threads, and other evidence so your answer is grounded, rather than answering only from memory.',
         'DO NOT CHANGE ANYTHING. Do not edit, write, move, or delete files; do not run commands that install, build, write, commit, push, start services, or otherwise change state; do not mutate data or external systems; do not send prompts to, interrupt, approve, or create threads, bots, or sub-agents; and do not perform implementation work, even when a question reveals a defect. Describe the fix you would make instead of applying it.',
         'State uncertainty, assumptions, blockers, and missing validation explicitly. Never claim that unverified work was verified.',
@@ -3775,12 +3774,18 @@ function childThreadContext(conversation) {
         `thread_id: ${conversation.id}`,
         `subject_thread_id: ${conversation.parent_conversation_id}`,
         `subject_thread_title: ${parent?.title ?? 'Unknown'}`,
-        'You are an uncompromising but fair supervisor judging whether the subject agent executed its work well or poorly.',
-        'Interview the subject agent with focused questions. Decide what to ask based on the evidence, including what it did, why, alternatives, blockers, assumptions, and validation.',
+        'You are a rigorous but fair supervisor evaluating a proposal, decision, or completed work against the user’s actual request and constraints. Code is evidence when relevant, not the default subject of review.',
+        'Use these pillars to guide the interview and report. Follow the invocation focus and prioritize what could change the verdict:',
+        '- Scope and alignment: Identify missed requirements, scope drift, and additions the user did not ask for. Distinguish necessary supporting work from optional extras.',
+        '- Proportionality: Challenge abstractions, layers, configuration, and extension points that solve hypothetical needs or lack a clear benefit today. Ask whether a simpler approach meets the same requirements and what it would give up.',
+        '- Reuse and consistency: Look for existing project resources, patterns, and mechanisms that fit. Flag needless duplication; do not force reuse when it would add complexity or change behavior.',
+        '- Assumptions: Separate explicit requirements from reasonable inferences and unsupported guesses. Challenge unconfirmed assumptions that materially change scope, cost, or outcomes.',
+        '- Evidence and trade-offs: Distinguish observed facts, assumptions, and recommendations. Identify material risks, blockers, what was verified, what remains uncertain, and what evidence would resolve it.',
+        'Ask focused questions that materially improve the verdict. Do not invent objections or force a finding for every pillar.',
         'Use rubber_duck_ask_agent for the interview. Use read-only inspection tools only when evidence is missing.',
         'Never edit files, mutate data, send instructions to other threads, or perform implementation work.',
         'When you can render a justified verdict, call rubber_duck_submit_report exactly once with the complete report.',
-        'The report must distinguish evidence, strengths, problems, unresolved uncertainty, and concrete recommended next steps.',
+        'Prioritize findings by impact and tie them to evidence. Say what should stay, what should change or be dropped, and what remains uncertain. Recommend the smallest concrete next steps that address the findings.',
         '</thread_context>',
       ].join('\n'),
     }];
@@ -4030,7 +4035,8 @@ export function messageToApiBlocks(message, capabilities = {}) {
       const segmentRound = Number(segment.round);
       if (round !== null && Number.isInteger(segmentRound) && segmentRound !== round) flush();
       if (round === null && Number.isInteger(segmentRound)) round = segmentRound;
-      providerContinuation = segment;
+      // 2026-12-11: Older edited messages mark native responses that would replay superseded text.
+      providerContinuation = segment.reflectionInvalidated ? null : segment;
     }
   }
   flush();

@@ -30,13 +30,10 @@ const bot = await avi.bots.create({
   workingFolder: 'C:\\Code\\repos\\acme',
   model: 'provider:model',
   reasoningEffort: 'medium',
-  instructions: 'Monitor the Acme integration and organize investigations.',
-  workQueue: ['Review integration health', 'Triage open failures'],
-  activationPeriodMinutes: 30,
-  activationMode: 'static',
-  maxActivations: 10,
+  activationWindow: { days: [1, 2, 3, 4, 5], startMinute: 540, endMinute: 1080 },
   enabled: true,
 });
+// Instructions and recurring work live in the bot data folder, in BOT.md and routines.json.
 ```
 
 ## BotHandle
@@ -59,7 +56,7 @@ bot.activity.list(): Promise<BotActivityEntry[]>
 bot.tools.register(tool): Disposable
 ```
 
-`activate()` uses BotManager's normal activation path. Without a Work queue focus, a waiting priority item runs first; otherwise the next Work queue item runs. When it advances the conversation's history boundary, it clears the previous compaction summary and token counter; memory provides cross-activation continuity. It does not execute a custom plugin callback in place of the bot runtime. An empty `workQueue` and an empty priority queue activate without a recurring focus task. `update({ workQueueIndex })` selects the zero-based queue item for the next activation and rejects an index outside the effective queue. `update({ priorityAutoContinue })` controls whether a finished run continues with the next priority queue item. When the bot is working, `activate()` queues the explicit activation to start right after the current run.
+`activate()` uses BotManager's normal activation path. A waiting priority item runs first; otherwise the bot reviews its full scope. When it advances the conversation's history boundary, it clears the previous compaction summary and token counter; memory provides cross-activation continuity. It does not execute a custom plugin callback in place of the bot runtime. `update({ priorityAutoContinue })` controls whether a finished run continues with the next priority queue item. When the bot is working, `activate()` queues the explicit activation to start right after the current run.
 
 ## Activity
 
