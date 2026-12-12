@@ -2,7 +2,9 @@
 
 Remote Control exposes authenticated MCP, RPC, and OpenCode V2 APIs on a loopback-only local server. To reach Avi over the network, run your own HTTPS tunnel to the local port and manage it yourself; there is no built-in WAN bridge. This is an experimental integration surface, not remote desktop control.
 
-For OpenCode V2 mobile clients, use **Settings → Remote control → OpenCode**. QR pairing requires a direct HTTPS tunnel that exposes the Avi port at the tunnel origin root so `/api/*` and `/auth/connect/*` reach Avi; native QR readers reject URLs containing a `/opencode` path prefix. Local loopback remains available for desktop manual testing.
+For OpenCode V2 mobile clients, use **Settings → Remote control → OpenCode**. To enable **Generate pairing code**, start the local server and make sure at least one Remote API key is active. QR pairing requires a direct HTTPS tunnel that exposes the Avi port at the tunnel origin root so `/api/*` and `/auth/connect/*` reach Avi; native QR readers reject URLs containing a `/opencode` path prefix. Local loopback remains available for desktop manual testing.
+
+Avi shares its conversation read state with compatible OpenCode V2 clients. Queued and steered prompts appear as pending until delivered; changes made in Avi are reflected in clients that support the V2 inbox.
 
 ## Enable the server
 

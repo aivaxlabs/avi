@@ -86,7 +86,19 @@ See [Default models](Default%20models.md) for model inheritance and Small/Medium
 
 **Settings → Tuning → Orchestration** accepts 1–128 concurrent sub-agents and defaults to 128. Although the UI label says “per thread,” the current implementation counts running sub-agents globally across the Avi process.
 
-**Rubber Duck max turns** in the same section bounds each rubber-duck analysis. A running analysis appears as its own inspectable child thread in the auxiliary Sub-agents panel, and its critique is reported back to the conversation without automatic follow-up work.
+### Rubber Duck reviews
+
+Use `/rubber-duck` to challenge a proposal, decision, or completed work. The supervisor interviews the agent using five pillars:
+
+- **Scope and alignment:** What did the user ask for? What was missed or added without need?
+- **Proportionality:** Is the complexity justified by a current need? Would a simpler option meet the same requirements?
+- **Reuse and consistency:** What already exists that fits? Does the proposal duplicate a mechanism or force reuse where it does not fit?
+- **Assumptions:** What did the user state, what did the agent infer, and which unconfirmed assumptions could change the outcome?
+- **Evidence and trade-offs:** What was verified, which risks matter, and what remains uncertain? The review separates observations from assumptions and recommendations.
+
+You can give the review a specific focus. It prioritizes findings by impact and suggests what to keep, simplify, or verify; it does not need to find a problem under every pillar. Code can provide evidence, but this is not an automatic code audit.
+
+**Settings → Tuning → Orchestration → Rubber Duck max turns** bounds each review. A running review appears as its own inspectable child thread in the auxiliary Sub-agents panel. The critique returns to the conversation without automatic follow-up work.
 
 The supervisor's questions are answered by the subject agent in a separate interview thread (`rubber_duck_subject`) that also appears in the Sub-agents panel. That thread starts from the subject thread's history and runs as a normal chat with the subject's model, instructions, skills, MCP servers, and tools, so it can inspect files, diffs, and threads before answering. Its context states that a Rubber Duck supervisor is interviewing it and that it must not change anything: no edits, state-changing commands, data mutations, or thread coordination. Tool approvals still follow the permission mode of the conversation that invoked the Rubber Duck. Each Rubber Duck reuses one interview thread, so later answers build on earlier ones.
 

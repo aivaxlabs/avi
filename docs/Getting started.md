@@ -48,14 +48,14 @@ Use instructions for durable rules, workflows for reusable procedures, skills fo
 Before sending a message, review:
 
 - **Model** and **Reasoning effort**;
-- **Read-only** — run reads, searches, and queries without approval and block every call that would create, modify, or delete anything;
-- **Ask for approval** — ask before every tool call;
-- **Approve for me** — ask when a call is marked as requiring approval;
-- **Full access** — run tool calls without an approval card;
+- **Read-only** — investigate with reads, searches, and queries without changing state;
+- **Ask for approval** — ask before writes, not reads;
+- **Approve for me** — allow safe writes within the requested scope and ask before dangerous, destructive, or potentially irreversible actions;
+- **Full access** — run tool calls within the requested scope without tool confirmation; make a backup when practical;
 - Normal, Plan, Goal, and Ultra modes;
 - attachments, audio, and the selected folder.
 
-Start with **Approve for me**. Full access does not override higher-level runtime restrictions such as Plan mode.
+Start with **Approve for me**. These are agent policies; approval decisions depend on tool classification and applicable exemptions, and Read-only does not detect misclassified writes. Full access does not override higher-level runtime restrictions such as Plan mode. See [Tool approvals](Advanced%20settings.md#tool-approvals).
 
 Type `/` for Avi actions and workflows, or `$` for skills. Built-in commands include `/plan`, `/goal`, `/ultra`, `/model`, `/effort`, `/compress`, `/quick-compress`, `/optimize-prompt`, `/translate-prompt`, `/side`, `/usage`, `/mcp`, and `/reset-context`. These are desktop interceptor commands: the composer handles them locally instead of invoking a workflow. They are not sent to Avi Workspace's command picker; skills and ordinary workflows remain available there.
 

@@ -55,46 +55,17 @@ function menuItem(text, root) {
   const actionsButton = await waitFor(() => q('.bot-item .icon-button'), 'bot actions button');
   click(actionsButton);
   const parentMenu = await waitFor(() => q('.dropdown-menu.fixed'), 'bot menu');
-  const activateTrigger = menuItem('Activate now', parentMenu);
-  check('Activate now exposes a submenu', activateTrigger?.getAttribute('aria-haspopup') === 'menu');
-  click(activateTrigger);
-
-  const queueMenu = await waitFor(() => q('.bot-work-queue-menu'), 'work queue submenu');
-  const labels = qa('.dropdown-menu-item', queueMenu).map((item) => item.textContent.trim());
-  check('submenu keeps the requested item order', JSON.stringify(labels) === JSON.stringify([
-    'Next work item',
-    'Review the next release',
-    'Triage failures that need immediate attention across the entire workspace',
-    'Update documentation',
-  ]), JSON.stringify(labels));
-  check('submenu separates the default action from queue items', Boolean(q('.dropdown-menu-divider', queueMenu)));
-  check('current queue item is marked active', menuItem(
-    'Triage failures that need immediate attention across the entire workspace',
-    queueMenu,
-  )?.classList.contains('active'));
-  check('long queue item retains its full title', menuItem(
-    'Triage failures that need immediate attention across the entire workspace',
-    queueMenu,
-  )?.title === 'Triage failures that need immediate attention across the entire workspace');
-
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const activateItem = menuItem('Activate now', parentMenu);
+  check('Activate now is a direct action', Boolean(activateItem) && activateItem.getAttribute('aria-haspopup') !== 'menu');
+  click(activateItem);
   await sleep(50);
-  check('Escape closes the nested menu first', !q('.bot-work-queue-menu:not([data-closing])') && Boolean(q('.dropdown-menu.fixed:not([data-closing])')));
-
-  click(menuItem('Activate now', q('.dropdown-menu.fixed')));
-  click(menuItem('Next work item', await waitFor(() => q('.bot-work-queue-menu'), 'reopened submenu')));
-  await sleep(50);
-  check('Next work item preserves the current order', JSON.stringify(window.__harness.activationCalls[0]) === JSON.stringify({ botId: 'bot-1' }));
+  check('Activate now triggers a plain activation', JSON.stringify(window.__harness.activationCalls[0]) === JSON.stringify({ botId: 'bot-1' }));
 
   click(actionsButton);
-  click(menuItem('Activate now', await waitFor(() => q('.dropdown-menu.fixed'), 'reopened bot menu')));
-  const reopenedQueue = await waitFor(() => q('.bot-work-queue-menu'), 'reopened work queue');
-  click(menuItem('Update documentation', reopenedQueue));
-  await sleep(50);
-  check('selected item changes the next execution position', JSON.stringify(window.__harness.activationCalls[1]) === JSON.stringify({
-    botId: 'bot-1',
-    workQueueIndex: 2,
-  }), JSON.stringify(window.__harness.activationCalls));
+  const reopenedMenu = await waitFor(() => q('.dropdown-menu.fixed'), 'reopened bot menu');
+  const labels = qa('.dropdown-menu-item', reopenedMenu).map((item) => item.textContent.trim());
+  check('bot menu lists settings, activation and Snooze', ['Bot settings', 'Activate now', 'Snooze'].every((label) => labels.includes(label)), JSON.stringify(labels));
+  check('retired work queue submenu is gone', !q('.bot-work-queue-menu'));
 
   return results;
 })()
@@ -107,8 +78,8 @@ if (process.env.CHAT_APP_SIDEBAR_BOT_MENU_TEST !== '1') {
 
 const botStyles = readFileSync(new URL('../src/styles/components/bots.xcss', import.meta.url), 'utf8');
 const dropdownStyles = readFileSync(new URL('../src/styles/components/dropdown-menu.xcss', import.meta.url), 'utf8');
-if (!/\.bot-work-queue-menu\s*{[\s\S]*?width:\s*220px;[\s\S]*?overflow-y:\s*auto;/.test(botStyles)) {
-  throw new Error('The work queue submenu must have a bounded scrollable width.');
+if (/bot-work-queue-menu/.test(botStyles)) {
+  throw new Error('The retired work queue submenu style must be removed.');
 }
 if (!/text-overflow:\s*ellipsis;/.test(dropdownStyles)) {
   throw new Error('Dropdown menu items must truncate long work items with ellipsis.');

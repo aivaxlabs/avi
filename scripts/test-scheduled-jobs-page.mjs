@@ -2,7 +2,15 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { parseCron } from '../src/shared/cron.js';
-import { cronToSchedule, defaultSchedule, describeCron, scheduleToCron } from '../src/renderer/lib/cron-schedule.js';
+import {
+  cronToSchedule,
+  defaultSchedule,
+  describeCron,
+  findScheduleConflicts,
+  formatCronPreview,
+  scheduleToCron,
+  spreadConflictingSchedules,
+} from '../src/renderer/lib/cron-schedule.js';
 
 const presets = [
   [{ mode: 'minutes', interval: 1 }, '* * * * *', 'Every minute'],
@@ -29,6 +37,25 @@ for (const cron of ['0 9 * * 1-5', '*/7 * * * *', '0 */2 * * *', '0 9 1 1 *', '0
 }
 assert.deepEqual(cronToSchedule('0 8 * * 7,1').weekdays, [0, 1]);
 assert.equal(describeCron('0 9 * * 1-5'), 'Custom (0 9 * * 1-5)');
+const previewNow = new Date(2026, 11, 10, 19, 33, 0);
+const everyTwelvePreview = formatCronPreview('*/12 * * * *', previewNow);
+assert.equal(everyTwelvePreview.valid, true);
+assert.match(everyTwelvePreview.text, /^Every 12 minutes - Next activation /);
+const everyFourHoursPreview = formatCronPreview('30 */4 * * *', previewNow);
+assert.equal(everyFourHoursPreview.valid, true);
+assert.match(everyFourHoursPreview.text, /^Every 4 hours at :30 - Next activation /);
+const invalidPreview = formatCronPreview('not a cron', previewNow);
+assert.equal(invalidPreview.valid, false);
+assert.match(invalidPreview.text, /five fields/);
+assert.equal(formatCronPreview('', previewNow), null);
+const conflictingRoutines = [1, 2, 3, 4].map((index) => ({
+  key: `r-${index}`,
+  enabled: true,
+  schedule: cronToSchedule('30 */4 * * *'),
+}));
+assert.equal(findScheduleConflicts(conflictingRoutines, previewNow).keys.size, 4);
+const spreadRoutines = spreadConflictingSchedules(conflictingRoutines, previewNow);
+assert.equal(findScheduleConflicts(spreadRoutines, previewNow).keys.size, 0, 'spreading resolves all schedule conflicts');
 assert.equal(scheduleToCron({ ...defaultSchedule, mode: 'advanced', cron: '  0  9 * * 1-5 ' }), '0 9 * * 1-5');
 assert.throws(() => scheduleToCron({ ...defaultSchedule, mode: 'weekly', weekdays: [] }), /weekday/);
 assert.throws(() => scheduleToCron({ ...defaultSchedule, mode: 'hourly', minute: 60 }), /minute/);

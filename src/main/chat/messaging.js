@@ -24,6 +24,7 @@ import {
   updateConversation,
   updateGoal as updateGoalRecord,
   updateMessage,
+  updateMessageContinuations,
 } from '../database.js';
 import { normalizeAttachmentsForModel } from '../files.js';
 import {
@@ -303,7 +304,7 @@ export const messagingMethods = {
     pendingContinuationGeneration?.controller.abort('new-message');
     this.continuationGenerations.delete(conversation.id);
     for (const messageId of getMessageIdsWithContinuations(conversation.id)) {
-      const clearedMessage = updateMessage(messageId, { continuations: [] });
+      const clearedMessage = updateMessageContinuations(messageId, []);
       this.emit(conversation.id, { type: 'message', message: clearedMessage });
     }
     const activeGoal = getGoalForConversation(conversation.id);
@@ -614,11 +615,13 @@ export const messagingMethods = {
       await Promise.allSettled(activeRuns.map((run) => run.completion));
       for (const id of conversationIds) this.pausedQueues.delete(id);
 
+      const pendingIds = new Set(getPendingMessages(conversationId).map((message) => message.id));
       const deletedMessageIds = deleteMessagesFrom(conversationId, messageId);
       for (const deletedMessageId of deletedMessageIds) {
         this.emit(conversationId, {
           type: 'message-delete',
           messageId: deletedMessageId,
+          ...(pendingIds.has(deletedMessageId) ? { wasPending: true } : {}),
         });
       }
       this.emit(conversationId, queueOrderEvent(pendingOrder([])));
@@ -693,7 +696,7 @@ export const messagingMethods = {
     }
 
     deleteMessage(messageId);
-    this.emit(conversationId, { type: 'message-delete', messageId });
+    this.emit(conversationId, { type: 'message-delete', messageId, wasPending: true });
     const remainingItems = run?.queue ?? this.getQueuedItems(conversationId, getConversation(conversationId)?.model);
     const order = persistPendingOrder(conversationId, remainingItems);
     this.emit(conversationId, queueOrderEvent(order));
@@ -746,7 +749,7 @@ export const messagingMethods = {
       pending.steer.push(promotedItem);
       const steeredMessage = updateMessage(steerMessageId, { status: 'steered' });
       if (steeredMessage) {
-        this.emit(conversationId, { type: 'message', message: steeredMessage });
+        this.emit(conversationId, { type: 'message', message: steeredMessage, previousStatus: 'queued' });
       }
     }
 

@@ -2,12 +2,6 @@ import React, { useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Sidebar } from '../../src/renderer/components/Sidebar.jsx';
 
-const workQueue = [
-  'Review the next release',
-  'Triage failures that need immediate attention across the entire workspace',
-  'Update documentation',
-];
-
 function TestApp() {
   const activationCalls = useRef([]);
 
@@ -24,8 +18,8 @@ function TestApp() {
         enabled: true,
         running: false,
         scheduleState: 'active',
-        workQueue,
-        workQueueIndex: 1,
+        routines: [{ id: 'triage', name: 'Triage failures', cron: '0 9 * * 1-5', prompt: 'Triage.', enabled: true }],
+        routinesErrors: [],
       }]}
       models={[]}
       selectedId={null}
@@ -46,7 +40,7 @@ function TestApp() {
       onSelectBot={() => {}}
       onBotSettings={() => {}}
       onDeleteBot={() => {}}
-      onActivateBot={(botId, workQueueIndex) => activationCalls.current.push({ botId, workQueueIndex })}
+      onActivateBot={(botId) => activationCalls.current.push({ botId })}
       onSnoozeBot={() => {}}
       onSearch={() => {}}
       onOpenOrchestration={() => {}}

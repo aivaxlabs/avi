@@ -4,7 +4,7 @@ Installed Avi builds check the latest stable [GitHub release](https://github.com
 
 ## Install an update
 
-1. An update indicator appears on **Settings** when a newer release is found.
+1. The **Settings** button in the Activity Bar is highlighted in green and shows an update indicator when a newer release is found.
 2. Open **Settings → General**. The green update banner shows the available version.
 3. Finish active work, then select **Install update**. Avi downloads the file matching its platform and architecture and shows download progress.
 4. Avi closes when installation starts. The installer or update helper reopens Avi after replacing the application.

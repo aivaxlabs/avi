@@ -67,7 +67,10 @@ try {
     'Rubber Duck 2',
   ]);
   assert.equal(getMessages(first.conversation.id).at(-1).content, '<rubber-duck-source-end />');
-  assert.match(toModelMessages(first.conversation.id)[0].content, /thread_type: rubber_duck/);
+  const supervisorContext = toModelMessages(first.conversation.id)[0];
+  assert.equal(supervisorContext.role, 'system');
+  assert.match(supervisorContext.content, /thread_type: rubber_duck/);
+  assert.match(supervisorContext.content, /Use these pillars to guide the interview and report/);
   const nested = forkConversation(first.conversation.id, {
     rubberDuck: true,
     rubberDuckContext: 'Judge the first judgment.',

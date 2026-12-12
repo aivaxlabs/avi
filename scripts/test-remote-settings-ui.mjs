@@ -16,6 +16,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { RemoteSettings } from '/src/renderer/components/RemoteSettings.jsx';
 import '/src/renderer/styles.css';
+window.localStorage.setItem('avi.remote.opencodeCustomUrl', 'https://tunnel.example.test');
 window.__calls = [];
 const keys = [
   { id: 'k1', label: 'Workspace', value: 'ws9k2m', createdAt: new Date('2026-01-01T12:00:00Z').getTime(), expiresAt: null },
@@ -78,6 +79,8 @@ try {
     const tablist = document.querySelector('[role=tablist][aria-label="Remote control"]');
     if (tablist.querySelector('[aria-selected=true]').textContent.trim() !== 'Local') throw new Error('Local tab must start selected');
     if (document.querySelector('.remote-port-input').closest('[hidden]')) throw new Error('Local controls must be visible');
+    button('OpenCode').click();
+    await wait(() => button('Generate pairing code')?.disabled === false, 'pairing with a saved HTTPS tunnel');
     button('Manage Keys').click();
     await wait(() => text().includes('New keys are 6 characters'), 'keys tab');
     const first = await openMenu('API key actions for Workspace');

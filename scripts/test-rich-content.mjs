@@ -243,7 +243,7 @@ for (const invalid of [
   '::callout[Unsupported]{kind="neutral"}',
   ':::avi-diff\n```js\n-old\n+new\n```\n:::',
   ':::mermaid-diagram\n```js\nA --> B\n```\n:::',
-  ':::avi-file-mention{path="C:\\outside.js" line-from="1"}\ntext\n:::',
+  ':::avi-file-mention{path="https://example.test/file.js" line-from="1"}\ntext\n:::',
   ':::avi-file-mention{path="./file.js" line-from="4" line-to="2"}\ntext\n:::',
   '::avi-copy{label="Empty"}',
 ]) {

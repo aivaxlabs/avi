@@ -4,14 +4,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { RemoteMcpServer } from '../src/main/remote-mcp-server.js';
 import { encodeQrMatrix, encodeQrSvg } from '../src/renderer/lib/qr-code.js';
 import { attachmentContentSizeLimit } from '../src/shared/attachments.js';
 
 const API_KEY = 'abc123';
 const BASIC_HEADER = `Basic ${Buffer.from(`opencode:${API_KEY}`).toString('base64')}`;
 
-const tempProject = mkdtempSync(join(tmpdir(), 'avi-opencode-test-'));
+const stamp = new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') + '-UTC';
+const testRoot = join(tmpdir(), '.avi', 'visualizations', stamp, 'opencode-transport');
+mkdirSync(testRoot, { recursive: true });
+const profile = mkdtempSync(join(testRoot, 'test-'));
+const tempProject = join(profile, 'project');
+process.env.USERPROFILE = profile;
+process.env.HOME = profile;
+const { closeDatabase, createConversation, getConversation, insertMessage, updateMessageContinuations } = (
+  await import('../src/main/database.js')
+);
+const { RemoteMcpServer } = await import('../src/main/remote-mcp-server.js');
 mkdirSync(join(tempProject, 'sub'), { recursive: true });
 writeFileSync(join(tempProject, 'hello.txt'), 'hello from avi\n', 'utf8');
 writeFileSync(join(tempProject, 'sub', 'note.md'), '# note\n', 'utf8');
@@ -79,6 +88,8 @@ function createHarness() {
       },
     ]],
   ]);
+  const viewedThread = createConversation({ title: 'Viewed thread', projectPath: tempProject });
+  const seenConversationIds = [];
   const activeRuns = new Set();
   const approvals = new Map();
   const questions = new Map();
@@ -117,7 +128,8 @@ function createHarness() {
       return [{ path: tempProject, name: 'avi-opencode-test', gitBranch: 'main', color: '#3366ff' }];
     }
     if (channel === 'conversations:list') {
-      return [...conversations.values()];
+      const persisted = getConversation(viewedThread.id);
+      return [...conversations.values(), ...(persisted.lastMessageUpdatedAt ? [persisted] : [])];
     }
     if (channel === 'conversations:create') {
       const id = `conv-${conversations.size + 1}`;
@@ -155,7 +167,7 @@ function createHarness() {
       const messages = messagesByConv.get(conv.id) ?? [];
       return {
         conversation: conv,
-        messages: messages.filter((message) => !['queued', 'steered'].includes(message.status)),
+        messages,
         queue: {
           steer: messages.filter((message) => message.status === 'steered'),
           queued: messages.filter((message) => message.status === 'queued'),
@@ -242,8 +254,8 @@ function createHarness() {
     providerRegistry,
     getPreferences: () => ({ lastModel: 'aivax:gpt-5', defaultModels: {} }),
     getApiKeys: () => [{ id: 'k1', value: API_KEY, expiresAt: null }],
-    getInstanceId: () => INSTANCE_ID,
     invokeApplicationRequest,
+    onSeen: (conversationId) => seenConversationIds.push(conversationId),
     subscribeChatEvents: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -251,12 +263,12 @@ function createHarness() {
     resolveConversationProjectPath: (id) => conversations.get(id)?.projectPath ?? tempProject,
   });
 
-  return { server, emitChat, approvals, questions, activeRuns, messagesByConv, calls };
+  return { server, emitChat, approvals, questions, activeRuns, messagesByConv, calls, viewedThread, seenConversationIds };
 }
 
 let failure = null;
 try {
-  const { server, emitChat, approvals, questions, activeRuns, messagesByConv, calls } = createHarness();
+  const { server, emitChat, approvals, questions, activeRuns, messagesByConv, calls, viewedThread, seenConversationIds } = createHarness();
   await server.start(0);
   const baseUrl = `http://127.0.0.1:${server.port}/opencode`;
 
@@ -525,6 +537,53 @@ try {
     })();
 
     await waitFor(() => received.some((e) => e.type === 'server.connected'), 'server.connected SSE event');
+
+    const viewedUrl = `${baseUrl}/api/session/${viewedThread.id}`;
+    const sessionTime = async () => (
+      await (await fetch(viewedUrl, { headers: { Authorization: BASIC_HEADER } })).json()
+    ).data.time;
+    const finishViewedThreadTurn = () => insertMessage({
+      conversationId: viewedThread.id,
+      role: 'assistant',
+      status: 'completed',
+      content: 'Done',
+    });
+    const postView = (idle) => fetch(`${viewedUrl}/view`, {
+      method: 'POST',
+      headers: { Authorization: BASIC_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idle }),
+    });
+
+    const firstTurn = finishViewedThreadTurn();
+    const firstIdle = Date.parse(firstTurn.updatedAt);
+    assert.equal((await sessionTime()).idle, firstIdle);
+    assert.equal((await sessionTime()).viewed, undefined);
+    server.markSeen(viewedThread.id);
+    const firstViewed = Date.parse(getConversation(viewedThread.id).lastSeenAt);
+    assert.ok(firstViewed >= firstIdle);
+    await waitFor(
+      () => received.some((event) => event.type === 'session.viewed' && event.data.idle === firstIdle),
+      'desktop viewed acknowledgement',
+    );
+    const listed = await (await fetch(`${baseUrl}/api/session`, { headers: { Authorization: BASIC_HEADER } })).json();
+    assert.equal(listed.data.find((item) => item.id === viewedThread.id).time.viewed, firstViewed);
+
+    updateMessageContinuations(firstTurn.id, ['Next step']);
+    assert.equal((await sessionTime()).idle, firstIdle);
+
+    const secondIdle = Date.parse(finishViewedThreadTurn().updatedAt);
+    assert.ok(secondIdle > firstViewed);
+    assert.equal((await postView(firstIdle)).status, 204);
+    assert.equal((await sessionTime()).viewed, firstViewed);
+    assert.deepEqual(seenConversationIds, []);
+    assert.equal((await postView(secondIdle)).status, 204);
+    assert.equal((await sessionTime()).viewed, secondIdle);
+    assert.deepEqual(seenConversationIds, [viewedThread.id]);
+    await waitFor(
+      () => received.some((event) => event.type === 'session.viewed' && event.data.idle === secondIdle),
+      'OpenCode viewed acknowledgement',
+    );
+
     emitChat({ type: 'run-state', conversationId: 'conv-1', running: true });
     emitChat({
       type: 'message',
@@ -664,6 +723,42 @@ try {
     const authOptions = { headers: { Authorization: BASIC_HEADER } };
     const inbox = await (await fetch(`${sessionUrl}/inbox`, authOptions)).json();
     assert.deepEqual(inbox.data.find((item) => item.id === clientMsgId).payload.files, expectedFiles);
+    const pendingHistory = await (await fetch(`${sessionUrl}/message`, authOptions)).json();
+    assert.ok(!pendingHistory.data.some((message) => message.id === clientMsgId));
+    assert.equal((await fetch(`${sessionUrl}/message/${clientMsgId}`, authOptions)).status, 404);
+
+    const queuedMessage = messagesByConv.get('conv-1').find((message) => message.id === clientMsgId);
+    queuedMessage.status = 'steered';
+    emitChat({ type: 'message', conversationId: 'conv-1', message: queuedMessage });
+    await waitFor(
+      () => received.some((event) => event.type === 'session.inbox.delivery.changed'
+        && event.data.inboxID === clientMsgId && event.data.delivery === 'steer'),
+      'Avi queue promotion',
+    );
+    const promotedInbox = await (await fetch(`${sessionUrl}/inbox`, authOptions)).json();
+    assert.equal(promotedInbox.data.find((item) => item.id === clientMsgId).delivery, 'steer');
+
+    const coldPending = { ...queuedMessage, id: 'pending-before-connect', status: 'queued' };
+    messagesByConv.get('conv-1').push(coldPending);
+    const coldInbox = await (await fetch(`${sessionUrl}/inbox`, authOptions)).json();
+    assert.equal(coldInbox.data.find((item) => item.id === coldPending.id).delivery, 'queue');
+    coldPending.status = 'steered';
+    emitChat({ type: 'message', conversationId: 'conv-1', message: coldPending, previousStatus: 'queued' });
+    await waitFor(
+      () => received.some((event) => event.type === 'session.inbox.delivery.changed'
+        && event.data.inboxID === coldPending.id && event.data.delivery === 'steer'),
+      'Avi promotion of an item loaded from REST',
+    );
+    const cancelledPending = { ...coldPending, id: 'pending-cancelled-before-projection' };
+    messagesByConv.get('conv-1').push(cancelledPending);
+    const inboxBeforeCancellation = await (await fetch(`${sessionUrl}/inbox`, authOptions)).json();
+    assert.ok(inboxBeforeCancellation.data.some((item) => item.id === cancelledPending.id));
+    messagesByConv.get('conv-1').pop();
+    emitChat({ type: 'message-delete', conversationId: 'conv-1', messageId: cancelledPending.id, wasPending: true });
+    await waitFor(
+      () => received.some((event) => event.type === 'session.inbox.cancelled' && event.data.inboxID === cancelledPending.id),
+      'Avi cancellation of an item loaded from REST',
+    );
 
     const deliveredMessage = messagesByConv.get('conv-1').find((message) => message.id === clientMsgId);
     deliveredMessage.status = 'sent';
@@ -766,6 +861,7 @@ try {
   failure = error;
   console.error(error);
 } finally {
-  rmSync(tempProject, { recursive: true, force: true });
+  closeDatabase();
+  rmSync(profile, { recursive: true, force: true });
 }
 process.exit(failure ? 1 : 0);

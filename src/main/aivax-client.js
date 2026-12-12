@@ -186,21 +186,23 @@ function toAviModel(model) {
     return values.length ? Math.min(...values) : null;
   };
   const contextWindow = smallest('contextWindow');
-  const output = smallest('maxOutputTokens');
+  const publishedOutput = smallest('maxOutputTokens');
   const capabilities = model.capabilities ?? [];
+  // 2026-12-09: Let the server set the output limit for the offer actually selected by a subscription router.
+  const output = model.flags?.isSubscription && capabilities.includes('ModelRouter') ? null : publishedOutput;
   const efforts = model.modelInformation?.reasoningEfforts ?? [];
 
-  // Workaround: the catalog has no display name field, so the name is read from descriptions that start
-  // with "<Name> is ..." and falls back to the model slug. Replace this with a display name returned by
-  // /api/v1/information/models.json once the API exposes one.
-  const title = model.description?.match(/^(.{1,40}?) is /)?.[1];
+  const displayName = typeof model.displayName === 'string' ? model.displayName.trim() : '';
+  const name = displayName || (model.description?.match(/^(.{1,40}?) is /)?.[1] ?? model.name.split('/').pop());
 
   return {
     id: model.name,
-    name: title ?? model.name.split('/').pop(),
+    name,
     context: {
       // Avi's input limit excludes the output budget, while the catalog reports the whole window.
-      input: contextWindow && output && contextWindow > output ? contextWindow - output : contextWindow,
+      input: contextWindow && publishedOutput && contextWindow > publishedOutput
+        ? contextWindow - publishedOutput
+        : contextWindow,
       output,
     },
     capabilities: {

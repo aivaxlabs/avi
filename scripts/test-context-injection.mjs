@@ -534,6 +534,36 @@ try {
   ]) {
     assert.ok(!injected.includes(botOnlyMarker), `Normal context leaked: ${botOnlyMarker}`);
   }
+  for (const permissionMode of ['ask_for_approval', 'approve_for_me', 'full_access', 'read_only']) {
+    for (const quickChat of [false, true]) {
+      const context = await resolveDynamicContext({ workspacePath: root, quickChat, permissionMode });
+      const blocks = [...context.matchAll(/<permission_mode\b[^>]*>[\s\S]*?<\/permission_mode>/g)];
+      assert.equal(blocks.length, 1, `${permissionMode} in ${quickChat ? 'Quick Chat' : 'full chat'} must have one permission block`);
+      const block = blocks[0][0];
+      assert.match(block, new RegExp(`<permission_mode mode="${permissionMode}">`));
+      assert.match(block, /__requires_human_approval/);
+
+      if (permissionMode === 'ask_for_approval') {
+        assert.match(block, /\b(read|reading|inspect|query|search)/i);
+        assert.match(block, /\b(write|writing|change|changing|modif|creat|mutat)/i);
+        assert.match(block, /\b(read|search|query|inspect)[\s\S]*?\bfalse\b/i);
+        assert.match(block, /\b(write|creat|modif|delet)[\s\S]*?\btrue\b/i);
+      } else if (permissionMode === 'approve_for_me') {
+        assert.match(block, /\b(risk|risky|dangerous|destructive|irreversible)\b[\s\S]*?\btrue\b/i);
+      } else if (permissionMode === 'full_access') {
+        assert.match(block, /\b(backups?|back up|recoverable|recovery)\b/i);
+        assert.match(block, /\bfalse\b/i);
+      } else {
+        assert.match(block, /\b(read|reading|inspect|query|search)/i);
+        assert.match(block, /\b(creat|modif|delet|writ|chang)/i);
+        assert.match(block, /\b(terminal|commands?)\b/i);
+        assert.match(block, /\b(block|never|prohibit|cannot|not allowed)/i);
+        assert.match(block, /\b(external|local)\b/i);
+        assert.match(block, /\b(overrides?|override|bypass)\b/i);
+      }
+    }
+  }
+
   const botInjected = await resolveDynamicContext({
     workspacePath: root,
     installationContextPath: installationContextDirectory,
@@ -542,9 +572,8 @@ try {
       name: 'Context test bot',
       workingFolder: root,
       dataFolder: path.join(root, '.avi-bots', 'bot-context-test'),
-      workFiles: ['MEMORY.md', 'inbox.json', 'diary.json'],
-      activationMode: 'scheduled',
-      activationPeriodMinutes: 10,
+      workFiles: ['BOT.md', 'MEMORY.md', 'diary.json'],
+      permissionMode: 'approve_for_me',
       pendingApprovals: 0,
       instructions: '',
     },
@@ -590,7 +619,7 @@ try {
     assert.ok(!focusedBotContext.includes(inboxMarker), `Bot context leaked Inbox guidance: ${inboxMarker}`);
   }
   for (const statusPolicyMarker of [
-    'When the activation contains `<focus-task>`',
+    'When the activation contains `<routine>`',
     'Use `update_tasks` for a substantial multi-step execution checklist',
     'Execute bounded work directly',
     'Never read or edit `diary.json` through filesystem tools',
@@ -618,6 +647,19 @@ try {
     'inspect their progress and results, and guide them when needed',
     'do not add tests for reversible, low-impact changes when those tests would only mirror the implementation',
     'Default to concise paragraphs that each develop one main idea',
+    '::callout[Not tested]{kind="warning"}',
+    ':callout[not run]{kind="warning"}',
+    '::finding[Concise title]{level="P1"}',
+    ':fileref{path="./path/to/file.js"}',
+    ':::avi-file-mention',
+    '::avi-chart',
+    ':::avi-diff',
+    ':::mermaid-diagram',
+    '::latex[...]',
+    '::::avi-tabs',
+    '::avi-copy',
+    ':secret[...]',
+    '::message-mention{quote="..."}',
   ]) {
     assert.ok(
       injected.includes(basePolicyMarker),

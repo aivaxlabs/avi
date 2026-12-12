@@ -108,12 +108,6 @@
       transform-origin: top right;
     }
   }
-
-  > .bot-work-queue-menu {
-    width: 220px;
-    max-height: min(420px, calc(100vh - 16px));
-    overflow-y: auto;
-  }
 }
 
 .sidebar-bots {
@@ -130,6 +124,37 @@
   .conversation-main {
     padding: 4px 6px;
     padding-left: 8px;
+  }
+
+  &:has(> .bot-dragging) {
+    .conversation-main {
+      cursor: grabbing !important;
+    }
+  }
+
+  .bot-item {
+    &.bot-dragging {
+      opacity: .4;
+    }
+
+    &.bot-drop-before::after,
+    &.bot-drop-after::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      height: 2px;
+      border-radius: 2px;
+      background: var(--primary-color);
+      pointer-events: none;
+    }
+
+    &.bot-drop-before::after {
+      top: -2px;
+    }
+
+    &.bot-drop-after::after {
+      bottom: -2px;
+    }
   }
 }
 
@@ -670,7 +695,7 @@
     }
   }
 
-  button:not(.button, .long-text-button) {
+  button:not(.button, .long-text-button, .icon-button) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -745,6 +770,23 @@
     color: var(--text-2);
     font-size: --font-sm;
     font-weight: 500;
+  }
+
+  > .bot-settings-control-label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+
+    > .bot-settings-cron-preview {
+      color: var(--text-4);
+      font-size: --font-xs;
+      font-weight: 400;
+
+      &.invalid {
+        color: var(--danger-color);
+      }
+    }
   }
 
   > small {
@@ -1112,17 +1154,126 @@
   max-width: 280px;
 }
 
-.bot-settings-period {
-  max-width: 220px;
+.bot-settings-files {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
-.bot-settings-number-unit {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+.bot-settings-file-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--background-1);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+
+  > .bot-settings-file-info {
+    min-width: 0;
+    flex: 1;
+    display: grid;
+    gap: 2px;
+
+    > strong {
+      font-size: --font-sm;
+      color: var(--text-1);
+    }
+
+    > small {
+      color: var(--text-3);
+    }
+
+    > small.bot-settings-error {
+      color: var(--danger, #b3261e);
+    }
+  }
+}
+
+.bot-settings-file-actions {
+  position: relative;
+  flex: none;
+}
+
+.bot-settings-file-menu-trigger {
+  padding-inline: 9px;
+}
+
+.bot-settings-file-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 150px;
+  z-index: 20;
+}
+
+.bot-settings-routine-conflict {
+  display: flex;
   align-items: center;
   gap: 10px;
-  color: var(--text-3);
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  color: var(--text-2);
+  background: var(--background-1);
+  border: 1px solid color-mix(in srgb, var(--warn-color) 45%, var(--border-color));
+  border-radius: 10px;
   font-size: --font-sm;
+
+  > svg {
+    flex: none;
+    color: var(--warn-color);
+  }
+
+  > span {
+    flex: 1;
+    min-width: 0;
+  }
+
+  > .button {
+    flex: none;
+  }
+}
+
+.bot-settings-routines {
+  display: grid;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  gap: 8px;
+}
+
+.bot-settings-routine {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: var(--background-1);
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+
+  &.conflict {
+    border-color: color-mix(in srgb, var(--warn-color) 55%, var(--border-color));
+  }
+
+  > .bot-settings-error {
+    color: var(--danger-color);
+  }
+}
+
+.bot-settings-routine-head,
+.bot-settings-routine-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+
+.bot-settings-routine-head > .icon-button {
+  flex: none;
+  margin-bottom: 2px;
+}
+
+.bot-settings-routine-enabled {
+  flex: none;
 }
 
 .bot-settings-choices {
@@ -1235,7 +1386,7 @@
   background: var(--background-1);
   border-radius: 10px;
 
-  button:not(.button, .long-text-button) {
+  button:not(.button, .long-text-button, .icon-button) {
     background: var(--background-2);
   }
 

@@ -1,14 +1,6 @@
 import { resolveDynamicContext } from './context-injection.js';
 
-export const REASONING_EFFORTS = Object.freeze([
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-]);
+export { REASONING_ORDER as REASONING_EFFORTS } from '../shared/model-reasoning.js';
 
 // Harness responsibilities a provider type covers. Avi always executes tools and owns compaction; providers may own sessions and retries.
 export const PROVIDER_HARNESS_DEFAULTS = Object.freeze({

@@ -13,7 +13,9 @@ Providers contribute models, tools, and auxiliary panels to Avi. Only enabled pr
 
 GPT-6 Astra provides 272,000 input tokens; GPT-6 Astra (1M) provides 872,000. Both reserve 128,000 output tokens and offer Fast variants.
 
-The managed catalog currently includes GPT-6.2 Astra and Sol, GPT-6.1 Sol, and GPT-6 Astra, Sol, and Luna, each with a 1M variant; GPT-6.1 Terra; and GPT-5.6 Sol, Terra, and Luna. Fast variants appear when supported. The GPT Image setting controls whether the image generation and editing tool is available to every configured model, including models from other providers. Image editing accepts local file references only.
+The managed catalog currently includes GPT-6.3 Astra, GPT-6.2 Astra and Sol, GPT-6.1 Sol, and GPT-6 Astra, Sol, and Luna, each with a 1M variant; GPT-6.1 Terra; and GPT-5.6 Sol, Terra, and Luna. Fast variants appear when supported. The GPT Image setting controls whether the image generation and editing tool is available to every configured model, including models from other providers. Image editing accepts local file references only.
+
+All GPT-6.3 Astra variants offer **Persistent** with a local time limit of 30 minutes or 1, 2, 4, 8, 12, or 24 hours. This experimental mode requires provider support. The subscription backend rejects the public API’s hosted `clock` tool, so Avi omits it on this connection. Avi calculates the deadline from the start of the turn and sends it along with the current time on each round, including after automatic compaction. The time limit is checked between requests.
 
 OAuth credentials are encrypted locally. **Disconnect** removes the provider session, and removing the provider also signs it out.
 
@@ -36,7 +38,7 @@ Credentials are encrypted locally and refreshed automatically. **Disconnect** or
 
 While an account is connected in **Settings → AIVAX Features**, Avi keeps a provider named **AIVAX - <account name>** at the top of the list. It sends Chat completions requests to the AIVAX API with the connected account, so it has no Base URL or API key. Add its models as in any API provider, with **Add model** or **Scan models**. Each AIVAX model has a routing mode picker next to its **Model ID**: **Default routing** keeps the account's AIVAX routing preference, while **Balanced**, **Cheapest**, **Fastest**, **Quality**, and **Special** are sent as `routing_options.preset` with every request.
 
-When the account's plan includes subscription models, the provider also lists the `@aivax-subscription/...` models already configured, filled from the AIVAX catalog with context limits, capabilities, and reasoning efforts. Avi reads them when it starts, when the account connects, and every 10 minutes after that, so models added to or removed from the plan appear without manual setup. A model you add with the same **Model ID** replaces the preconfigured one. After **Disconnect**, the subscription models are removed.
+When the account's plan includes subscription models, the provider also lists the `@aivax-subscription/...` models already configured, filled from the AIVAX catalog with display names, context limits, capabilities, and reasoning efforts. Avi reads them when it starts, when the account connects, and every 10 minutes after that, so models added to or removed from the plan appear without manual setup. A model you add with the same **Model ID** replaces the preconfigured one. After **Disconnect**, the subscription models are removed. For subscription models, the catalog reports a total window of 500,000 input tokens plus the effective output budget. Avi keeps the input budget separate and sends the output budget as `max_completion_tokens` for direct models. For subscription routers, AIVAX applies the budget of the model selected for the request.
 
 The provider can be disabled and enabled, but it cannot be deleted or renamed while the account is connected, and it cannot be added manually. After **Disconnect**, the provider stays in the list without access and can be deleted; connecting again restores it.
 
@@ -65,6 +67,8 @@ Avi appends `/v1/responses` or `/v1/chat/completions` when the endpoint path is 
 - **Mistral** — `reasoning_effort`, with reasoning forwarded as `thinking` content chunks.
 
 Choose the format actually implemented by the endpoint.
+
+For a compatible **Responses API** model, enable **Persistent - 24h** in the model editor's **Reasoning** list, save, then select it in the composer. This option is not available for Chat completions. Persistent uses the native Responses protocol and metadata replay regardless of the format and reuse settings. It overrides fixed effort, truncation, and storage settings in Custom JSON. Only enable it if the endpoint accepts persistent reasoning and the hosted `clock` tool.
 
 **Reasoning reuse** controls how earlier assistant reasoning is sent back on later requests:
 

@@ -159,7 +159,7 @@ function transformRichDirective(node, file) {
 }
 
 function transformFileReference(node) {
-  const reference = parseFileReference(node.attributes, true);
+  const reference = parseFileReference(node.attributes);
   if (!reference) return null;
   return withElement(node, 'avi-fileref', {
     path: reference.path,
@@ -249,7 +249,7 @@ function transformHeader(node, type, inline = false) {
 }
 
 function transformFileMention(node, file) {
-  const reference = parseFileReference(node.attributes, true);
+  const reference = parseFileReference(node.attributes);
   const value = node.attributes?.value
     ?? node.attributes?.source
     ?? sourceForChildren(node, file);
@@ -336,8 +336,12 @@ function boundedTitle(value, fallback) {
   return title.length <= MAX_TITLE_LENGTH ? title : null;
 }
 
-function parseFileReference(attributes = {}, allowAbsolute = false) {
+function parseFileReference(attributes = {}) {
   const path = attributes.path?.trim().replaceAll('\\', '/');
+  if (!path || /[\u0000-\u001f]/.test(path)) return null;
+  const hasSchemeOrDrive = /^[a-z][a-z\d+.-]*:/i.test(path);
+  if (hasSchemeOrDrive && !/^(?:[a-z]:\/|file:\/\/)/i.test(path)) return null;
+
   const lineFromText = attributes['line-from'] ?? '';
   const lineToText = attributes['line-to'] ?? '';
   const lineFrom = /^\d+$/.test(lineFromText) && Number(lineFromText) > 0
@@ -347,8 +351,7 @@ function parseFileReference(attributes = {}, allowAbsolute = false) {
     ? (/^\d+$/.test(lineToText) && Number(lineToText) > 0 ? Number(lineToText) : null)
     : lineFrom;
   if (
-    (!path || !(allowAbsolute ? /^(?:\.{1,2}\/|\/|[a-z]:\/|file:\/\/)/i : /^\.{1,2}\//).test(path))
-    || (lineFromText && lineFrom === null)
+    (lineFromText && lineFrom === null)
     || (lineToText && (lineFrom === null || lineTo === null))
     || (lineFrom !== null && lineTo < lineFrom)
   ) {

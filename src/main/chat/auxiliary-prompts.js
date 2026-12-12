@@ -1,3 +1,4 @@
+import { commitModelOptions } from '../../shared/model-reasoning.js';
 import {
   getConversation,
   getRecentTurnMessages,
@@ -233,9 +234,7 @@ export const auxiliaryPromptMethods = {
       ],
       tools: [],
       toolHistory: [],
-      reasoningEffort: configuredModel?.modelId === modelId
-        ? configuredModel.reasoningEffort
-        : null,
+      reasoningEffort: commitModelOptions(configuredModel, model, selection.model.reasoning).reasoningEffort,
       invocationContext: { auxiliary: true },
       signal: AbortSignal.timeout(AUXILIARY_MODEL_TIMEOUT_MS),
       onEvent: (event) => {

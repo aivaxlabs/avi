@@ -42,6 +42,20 @@
       background: --item-active;
     }
 
+    &.activity-update-available {
+      color: --success-color;
+      background: color-mix(in srgb, var(--success-color) 24%, var(--background-1));
+      box-shadow: inset 0 0 0 1px --success-color;
+
+      &[aria-current="page"] {
+        background: color-mix(in srgb, var(--success-color) 30%, var(--background-1));
+      }
+
+      &:hover {
+        background: color-mix(in srgb, var(--success-color) 36%, var(--background-1));
+      }
+    }
+
     &:focus-visible {
       outline: 2px solid --primary-color;
       outline-offset: 2px;
@@ -83,7 +97,7 @@
       width: 6px;
       height: 6px;
       border-radius: 50%;
-      background: --primary-color;
+      background: currentColor;
     }
   }
 }

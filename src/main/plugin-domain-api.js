@@ -340,7 +340,9 @@ function createBotHandle({ runtime, record, botId, storage }) {
     runtime.assertActive(record);
     const bot = getBot(botId);
     if (!bot) throw new AviError('NOT_FOUND', 'Bot not found.');
-    return bot;
+    // Legacy migration fields are runtime-internal and never part of the public snapshot.
+    const { legacy, ...snapshot } = bot;
+    return snapshot;
   };
   return Object.freeze({
     id: botId,

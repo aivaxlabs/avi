@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { parentPort } from 'node:worker_threads';
+import { buildBotStatistics } from './bot-statistics.js';
 import { buildOrchestrationOverview, resolveOverviewRange } from './overview-core.js';
 
 const DEFAULT_DATABASE_PATH = join(homedir(), '.aivax', 'aivax.sqlite');
@@ -194,9 +195,37 @@ function collectOverview({ databasePath, range, configuredModels, modelCatalog, 
   }
 }
 
+function collectBotStatistics({ databasePath, bots, models, days, now = Date.now() }) {
+  if (![1, 7, 30].includes(days)) throw new RangeError('Statistics period must be 1, 7, or 30 days.');
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    db.exec('BEGIN');
+    const conversations = db.prepare(`
+      SELECT id, parent_conversation_id AS parentConversationId, model, created_at AS createdAt
+      FROM conversations
+    `).all();
+    const messages = db.prepare(`
+      WITH RECURSIVE bot_threads(id) AS (
+        SELECT conversation_id FROM bots
+        UNION
+        SELECT c.id FROM conversations c JOIN bot_threads parent ON c.parent_conversation_id = parent.id
+      )
+      SELECT m.id, m.conversation_id AS conversationId, m.model, m.usage, m.created_at AS createdAt
+      FROM bot_threads t CROSS JOIN messages m ON m.conversation_id = t.id
+      WHERE m.role = 'assistant' AND m.hidden = 0 AND m.created_at >= ?
+    `).all(new Date(now - days * 86_400_000).toISOString());
+    db.exec('COMMIT');
+    for (const message of messages) message.usage = JSON.parse(message.usage || '{}');
+    return buildBotStatistics({ bots, conversations, messages, models, days, now });
+  } finally {
+    db.close();
+  }
+}
+
 parentPort.on('message', ({ id, payload }) => {
   try {
-    parentPort.postMessage({ id, overview: collectOverview(payload) });
+    const overview = payload.kind === 'bot-statistics' ? collectBotStatistics(payload) : collectOverview(payload);
+    parentPort.postMessage({ id, overview });
   } catch (error) {
     parentPort.postMessage({ id, error: String(error?.message ?? error) });
   }

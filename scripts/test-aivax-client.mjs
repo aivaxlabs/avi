@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -12,6 +12,7 @@ const {
   AIVAX_LONG_INFERENCE_BASE_URL,
   authorizeAivax,
   importAivaxDocuments,
+  listAivaxSubscriptionModels,
   lookupAivaxModel,
   requestAivax,
   summarizeWithAivax,
@@ -141,6 +142,49 @@ try {
   });
   assert.deepEqual((await routingBody('Cheapest')).routing_options, { preset: 'Cheapest' });
   assert.equal(Object.hasOwn(await routingBody(''), 'routing_options'), false);
+  assert.equal(Object.hasOwn(await routingBody(''), 'max_completion_tokens'), false);
+
+  const subscriptionLimits = [
+    ['glm-5.3', 131_072, 131_072, [], 'GLM 5.3', 'GLM-5.3 is a reasoning model.'],
+    ['deepseek-v4.1-flash-1017', 393_216, 262_144, []],
+    ['kimi-k3.1-pro', 1_048_576, 262_144, []],
+    ['minimax-m3.1-flash', 524_288, 262_144, []],
+    ['grok-4.7', null, 262_144, []],
+    ['pareto-high', 131_072, 131_072, ['ModelRouter'], 'Pareto Router (High)'],
+  ];
+  response = (url) => new Response(JSON.stringify({
+    data: url.endsWith('/balance')
+      ? { planLimits: { includesSubscriptionModels: true } }
+      : [{
+        models: subscriptionLimits.map(([slug, nativeMaxOutputTokens, maxOutputTokens, capabilities, displayName, description]) => ({
+          name: `@aivax-subscription/${slug}`,
+          displayName,
+          description,
+          flags: { isSubscription: true },
+          capabilities,
+          providers: [{ technicalInfo: { contextWindow: 500_000 + maxOutputTokens, maxOutputTokens, nativeMaxOutputTokens } }],
+        })),
+      }],
+  }));
+  const subscriptionModels = await listAivaxSubscriptionModels();
+  for (const [slug, , maxOutputTokens, capabilities, displayName] of subscriptionLimits) {
+    const modelId = `@aivax-subscription/${slug}`;
+    const model = subscriptionModels.find(({ id }) => id === modelId);
+    assert.equal(model?.name, displayName ?? slug, slug);
+    const output = capabilities.includes('ModelRouter') ? null : maxOutputTokens;
+    assert.deepEqual(model?.context, { input: 500_000, output }, slug);
+    const body = await aivaxProviderType.createBody({
+      provider: { id: 'aivax' },
+      model: { ...model, modelId },
+      messages: [{ role: 'user', content: 'Hello' }],
+      tools: [],
+      toolHistory: [],
+      invocationContext: { auxiliary: true },
+    });
+    assert.equal(body.model, modelId);
+    assert.equal(body.max_completion_tokens, output ?? undefined, slug);
+    assert.equal(Object.hasOwn(body, 'max_output_tokens'), false);
+  }
 
   reply({ message: null, data: { balance: 999, usage24h: 0, plan: 'Max' } });
   const balance = await requestAivax('/api/v1/information/balance', {
@@ -404,6 +448,7 @@ try {
   assert.ok(readMediaFile);
   assert.match(readMediaFile.description, /images, videos, audio, and PDFs/);
   assert.match(readMediaFile.description, /AIVAX Media Descriptions converts unsupported media to text/);
+  assert.deepEqual(readMediaFile.inputSchema.properties.read_mode.enum, ['native', 'fast', 'high-quality']);
   const mediaFixtures = [
     ['pixel.png', Buffer.from('image'), 'image_url'],
     ['clip.mp4', Buffer.from('video'), 'video_url'],
@@ -425,7 +470,10 @@ try {
     aivax: { connected: true, mediaDescriptionsEnabled: true },
     capabilities: { images: true },
     mediaSizeLimit: 2,
-    requestAivax: async () => ({ data: [{ textContent: 'Described oversized image.' }] }),
+    requestAivax: async (_path, { body }) => {
+      assert.equal(body.input[0].image_url.url, `data:image/png;base64,${mediaFixtures[0].contents.toString('base64')}`);
+      return { data: [{ textContent: 'Described oversized image.' }] };
+    },
   }), JSON.stringify({ textContent: 'Described oversized image.' }));
   const mediaRequests = [];
   for (const fixture of mediaFixtures) {
@@ -443,6 +491,7 @@ try {
     assert.equal(request.options.includeResponseEnvelope, true);
     assert.equal(request.options.responseType, 'array');
     assert.equal(request.options.body.extractionGuidance, 'Focus on visible text.');
+    assert.equal(request.options.body.options, undefined);
     const input = request.options.body.input[0];
     assert.equal(input.type, fixture.type);
     if (fixture.type === 'input_audio') {
@@ -496,8 +545,77 @@ try {
     },
   });
   assert.equal(directResult.mediaContent[0].type, 'image_url');
-  assert.equal(directResult.mediaContent[0].image_url.path, mediaFixtures[0].path);
-  assert.equal(directResult.mediaContent[0].image_url.url, undefined);
+  assert.equal(directResult.mediaContent[0].image_url.url, `data:image/png;base64,${mediaFixtures[0].contents.toString('base64')}`);
+
+  const engineFields = {
+    image_url: 'imageEngine',
+    video_url: 'videoEngine',
+    input_audio: 'audioEngine',
+    file: 'fileEngine',
+  };
+  const fastEngines = {
+    image_url: 'InferenceLow',
+    video_url: 'InferenceLow',
+    input_audio: 'Stt',
+    file: 'Ocr',
+  };
+  for (const fixture of mediaFixtures) {
+    for (const [readMode, engine] of [['fast', fastEngines[fixture.type]], ['high-quality', 'InferenceHigh']]) {
+      const result = await readMediaFile.execute({
+        path: fixture.path,
+        read_mode: readMode,
+        extractionGuidance: '  Find details.  ',
+      }, {
+        aivax: { connected: true, mediaDescriptionsEnabled: true },
+        capabilities: { images: true, video: true, audio: true, pdfFiles: true },
+        requestAivax: async (_path, { body }) => {
+          assert.deepEqual(body.options, { [engineFields[fixture.type]]: engine });
+          assert.equal(body.extractionGuidance, 'Find details.');
+          assert.equal(body.input[0].type, fixture.type);
+          const content = body.input[0].image_url?.url
+            ?? body.input[0].video_url?.url
+            ?? body.input[0].input_audio?.data
+            ?? body.input[0].file?.file_data;
+          assert.ok(content.endsWith(fixture.contents.toString('base64')));
+          return { data: [{ textContent: 'Description' }] };
+        },
+      });
+      assert.equal(result, JSON.stringify({ textContent: 'Description' }));
+    }
+  }
+  for (const aivax of [
+    { connected: false, mediaDescriptionsEnabled: true },
+    { connected: true, mediaDescriptionsEnabled: false },
+  ]) {
+    for (const readMode of ['fast', 'high-quality']) {
+      await assert.rejects(readMediaFile.execute({ path: mediaFixtures[0].path, read_mode: readMode }, {
+        aivax,
+        capabilities: { images: true },
+        requestAivax: async () => { throw new Error('Disabled description must not be requested.'); },
+      }), /requires a connected account and must be enabled/);
+    }
+  }
+  const nativeResult = await readMediaFile.execute({ path: mediaFixtures[0].path, read_mode: 'native' }, {
+    aivax: { connected: true, mediaDescriptionsEnabled: true },
+    capabilities: { images: true },
+    requestAivax: async () => { throw new Error('Native mode must not call AIVAX.'); },
+  });
+  assert.equal(nativeResult.mediaContent[0].type, 'image_url');
+  await assert.rejects(readMediaFile.execute({ path: mediaFixtures[0].path, read_mode: 'native' }, {
+    aivax: { connected: true, mediaDescriptionsEnabled: true },
+    capabilities: {},
+    requestAivax: async () => { throw new Error('Native mode must not fall back to AIVAX.'); },
+  }), /cannot read this media type/);
+  await assert.rejects(readMediaFile.execute({ path: mediaFixtures[0].path, read_mode: 'invalid' }, {}), /read_mode must be/);
+  const largeMediaPath = join(resolvedProfile, 'large.png');
+  writeFileSync(largeMediaPath, '');
+  truncateSync(largeMediaPath, 20 * 1024 * 1024 + 1);
+  await assert.rejects(readMediaFile.execute({ path: largeMediaPath, read_mode: 'fast' }, {
+    aivax: { connected: true, mediaDescriptionsEnabled: true },
+    capabilities: { images: true },
+    mediaSizeLimit: null,
+    requestAivax: async () => { throw new Error('Oversized media must not be requested.'); },
+  }), /exceeds the 20 MB AIVAX Media Descriptions limit/);
 
   const teachSkill = CLIENT_TOOLS.find((tool) => tool.name === 'aivax_teach_skill');
   assert.ok(teachSkill);

@@ -115,13 +115,31 @@ try {
       .__requires_human_approval
       .description
   ));
+  const [askDescription, approveDescription, fullDescription, readOnlyDescription] = permissionDescriptions;
   if (
-    !permissionDescriptions[0].includes('true for every tool invocation')
-    || !permissionDescriptions[1].includes('true only when')
-    || !permissionDescriptions[2].includes('false')
-    || !permissionDescriptions[3].includes('Read-only')
+    !/\b(read|reading|inspect|query|search)/i.test(askDescription)
+    || !/\b(write|writing|change|changing|modif|creat|mutat)/i.test(askDescription)
+    || !/\bfalse\b[^.]*\b(read|search|query|inspect)/i.test(askDescription)
+    || !/\btrue\b[^.]*\b(write|creat|modif|delet)/i.test(askDescription)
+    || !/\btrue\b[^.]*\b(risk|risky|dangerous|destructive|irreversible)\b/i.test(approveDescription)
+    || !/\bfalse\b/i.test(fullDescription)
+    || !/\b(read|reading|inspect|query|search)/i.test(readOnlyDescription)
+    || !/\b(creat|modif|delet|writ|chang)/i.test(readOnlyDescription)
+    || !/\b(block|never|prohibit|cannot|not allowed)/i.test(readOnlyDescription)
   ) {
     throw new Error('Permission mode was not reflected in the approval parameter contract.');
+  }
+  for (const permissionMode of ['ask_for_approval', 'approve_for_me', 'full_access', 'read_only']) {
+    const neverSchema = decorateToolsForInvocation([{ ...tool, approval: 'never' }], permissionMode)[0].inputSchema;
+    const approvalProperty = neverSchema.properties.__requires_human_approval;
+    if (
+      approvalProperty.type !== 'boolean'
+      || !neverSchema.required.includes('__requires_human_approval')
+      || !/\bfalse\b/i.test(approvalProperty.description)
+      || /\btrue\b/i.test(approvalProperty.description)
+    ) {
+      throw new Error(`Approval-never tool schema is inconsistent in ${permissionMode}.`);
+    }
   }
   const botApprovalDescription = decorateToolsForInvocation(
     [tool],

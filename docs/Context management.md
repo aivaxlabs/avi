@@ -23,6 +23,8 @@ Use `AGENTS.md` for instructions shared by every full chat, `BOTS.md` for instru
 
 Runtime authority is ordered as: Avi system/runtime instructions, the direct user request, applicable project instructions, then repository conventions. Dynamic prompt roots are assembled installation → global → workspace. For duplicate skill or workflow command names, command lookup gives workspace precedence over global, installation, and registered plugin context.
 
+Full chat uses short working instructions and encourages concise private reasoning. Agents should still explore uncertainty and run necessary checks. This is not a reply style: user requests, personality, and verbosity still guide what users see. The base prompt summarizes available chat directives and points to the built-in `rich-chat-visualization` skill for full syntax and examples.
+
 Full-chat instructions bias agents toward completing clear action requests, making reasonable scoped assumptions, and finishing safe preparatory work before asking for input or approval. If an applicable skill or project instruction causes a pause, confirmation request, incomplete result, or change of direction, the agent must identify the exact file and rule and distinguish that requirement from its own interpretation.
 
 ## Instructions

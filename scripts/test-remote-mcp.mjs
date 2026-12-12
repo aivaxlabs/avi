@@ -41,14 +41,11 @@ let remoteBots = [{
   contextSize: null,
   personality: null,
   instructions: 'Test remote bot management.',
-  workQueue: [],
-  workQueueIndex: 0,
+  routines: [],
+  routinesErrors: [],
   enabled: false,
   running: false,
   scheduleState: 'disabled',
-  activationMode: 'smart',
-  activationPeriodMinutes: 30,
-  maxActivations: 1,
   activationWindow: null,
   activationWindowDescription: 'Any time',
   nextActivationAt: null,
@@ -408,13 +405,14 @@ try {
   });
   assert.deepEqual(await commandActivate.json(), { id: 'remote-bot', activated: true, status: 'started' });
 
+  // The retired workQueueId focus is ignored; activation no longer depends on it.
   const commandActivateByQuery = await fetch(`${commandsEndpoint}/bots_activate?id=remote-bot&workQueueId=1`, {
     headers: commandHeaders,
   });
   assert.equal(commandActivateByQuery.status, 200);
-  assert.deepEqual(botOperations.slice(-2).map(({ id, options }) => [id, options.workQueueId]), [
+  assert.deepEqual(botOperations.slice(-2).map(({ id, options }) => [id, options?.workQueueId]), [
     ['remote-bot', undefined],
-    ['remote-bot', 1],
+    ['remote-bot', undefined],
   ]);
 
   assert.equal((await fetch(`${commandsEndpoint}/bots_activate`, {
@@ -552,7 +550,7 @@ try {
   assert.deepEqual(globalDiscovery.methods, [
     'app:check-for-updates', 'app:install-update', 'app:update-state',
     'bots:activate', 'bots:clear-thread', 'bots:create', 'bots:delete', 'bots:full-reset',
-    'bots:list', 'bots:remove-priority-item', 'bots:reorder-priority-queue', 'bots:save-settings', 'bots:settings',
+    'bots:list', 'bots:remove-priority-item', 'bots:reorder', 'bots:reorder-priority-queue', 'bots:save-routines', 'bots:save-settings', 'bots:settings',
     'bots:snooze', 'bots:snooze-one', 'bots:statistics', 'bots:update',
     'composer-draft:get', 'composer-draft:save',
     'conversations:archive', 'conversations:create', 'conversations:delete',

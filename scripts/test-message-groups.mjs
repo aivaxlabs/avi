@@ -565,21 +565,40 @@ console.log('Late message grouping tests passed.');
 const answerAfterTools = {
   ...message('50', 'assistant', 'Tools then final text'),
   status: 'completed',
-  segments: [{ type: 'tool-call' }, { type: 'provider-continuation' }, { type: 'content' }, { type: 'provider-continuation' }],
+  segments: [
+    { type: 'tool-call' },
+    { type: 'provider-continuation' },
+    { type: 'content', content: 'Tools then final text' },
+    { type: 'provider-continuation' },
+    { type: 'harness-meter' },
+  ],
 };
 const toolOnly = {
   ...message('51', 'assistant', '<tool>x</tool>'),
   status: 'completed',
-  segments: [{ type: 'tool-call' }, { type: 'provider-continuation' }],
+  segments: [{ type: 'tool-call' }, { type: 'provider-continuation' }, { type: 'harness-meter' }],
 };
-assert.deepEqual(groupAssistantTurns([human, toolOnly, answerAfterTools, lateReport, lateReply]), [
+const lateCrossThread = {
+  ...message('52', 'user', '<cross-message from_thread_id="thread-2">Late additional context</cross-message>'),
+  fromAgent: true,
+};
+const replyToCrossThread = message('53', 'assistant', 'Reply to the cross-thread message');
+assert.deepEqual(groupAssistantTurns([
+  human,
+  toolOnly,
+  report,
+  answerAfterTools,
+  lateCrossThread,
+  replyToCrossThread,
+  lateReport,
+  lateReply,
+]), [
   { message: human, workedMessages: [] },
   {
     message: answerAfterTools,
-    workedMessages: [toolOnly],
-    trailingMessages: [lateReport, lateReply],
+    workedMessages: [toolOnly, report],
+    trailingMessages: [lateCrossThread, replyToCrossThread, lateReport, lateReply],
     workedStartedAt: toolOnly.createdAt,
   },
-]);
-assert.deepEqual(groupAssistantTurns([human, toolOnly, lateReport, lateReply])[1].workedMessages, [toolOnly, lateReport]);
+], 'usage metrics neither end a tool-only response nor let late replies replace a final answer');
 console.log('Tool-call final answer grouping tests passed.');

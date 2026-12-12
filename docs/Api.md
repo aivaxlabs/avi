@@ -9,14 +9,14 @@ Commands are served by the local Remote Control server, by default at `http://12
 ```sh
 curl -H "Authorization: Bearer $AVI_KEY" http://127.0.0.1:18992/commands/bots_list
 curl -H "Authorization: Bearer $AVI_KEY" http://127.0.0.1:18992/commands/bots_activate -d '{"id":"<bot-id>"}'
-curl -H "Authorization: Bearer $AVI_KEY" "http://127.0.0.1:18992/commands/bots_activate?id=<bot-id>&workQueueId=0"
+curl -H "Authorization: Bearer $AVI_KEY" http://127.0.0.1:18992/commands/bots_activate?id=<bot-id>
 ```
 
 | Aspect | Behavior |
 | --- | --- |
 | Authentication | `Authorization: Bearer <api-key>` with a live, unexpired Remote Control key. Path credentials are not accepted. |
 | `POST` | Arguments are a JSON object in the body. An empty body means `{}`. |
-| `GET` | Arguments come from the query string. Parameters declared as `integer`, `number`, `boolean`, `object`, or `array` are parsed as JSON (`workQueueId=0`, `low_priority=true`, `changes={"enabled":false}`); all others stay strings. |
+| `GET` | Arguments come from the query string. Parameters declared as `integer`, `number`, `boolean`, `object`, or `array` are parsed as JSON (`page=2`, `low_priority=true`, `changes={"enabled":false}`); all others stay strings. |
 | Structured result | HTTP `200` with the result object as JSON. |
 | Text result | HTTP `200` with `{ "text": "..." }`. Commands that return text are marked **Text** below. |
 | Errors | `400` `{ "error": "..." }` for invalid arguments or command failures; `401` for missing or invalid keys; `404` for unknown commands; `405` for methods other than `GET` and `POST`; `413` for bodies over 1 MiB. |
@@ -63,18 +63,14 @@ Bot result types are documented in [RPC bots](api/rpc/bots.md): [`BotRecord`](ap
 | `workingFolder` | string | Absolute folder; `""` uses the bot's dedicated default folder. Relative paths are rejected. |
 | `reasoningEffort` | string | Effort supported by the model; `""` uses the model default. |
 | `contextSize` | integer ≥ 0 | Context-window override; `0` uses the model default. |
-| `activationPeriodMinutes` | integer ≥ 1 | Minutes between automatic activation checks. |
-| `activationMode` | `"static"` \| `"smart"` | `static` activates every period; `smart` can idle when no work remains. |
 | `executionMode` | `"inherit"` \| `"direct"` \| `"orchestrator"` | `inherit` follows the global execution mode. |
-| `maxActivations` | integer ≥ 0 | Consecutive activations before a cooldown; `0` disables the limit. |
 | `activationWindow` | object | Local-time window: `days` (integers 0–6, Sunday is 0; empty means every day), `startMinute` and `endMinute` (0–1439; omit for no bound). |
-| `instructions` | string | Responsibilities, priorities, and boundaries injected into every activation. |
-| `workQueue` | string[] | Ordered round-robin tasks. The bot does not activate automatically while empty. |
 | `priorityAutoContinue` | boolean | When `true` (default), waiting priority items run right after each finished run. |
-| `enabled` | boolean | Whether automatic scheduling may activate the bot. |
-| `workQueueIndex` | integer ≥ 0 | `bots_update` only. Work queue item to run on the next activation. |
+| `enabled` | boolean | Whether routines may activate the bot. |
 
 `permissionMode` cannot be set through commands; passing it fails. Change it in Bot settings or with the RPC `bots:update` method.
+
+Instructions and routines are not configuration fields: they live in the bot's data folder, in `BOT.md` and `routines.json`. Avi reloads both files automatically when they change.
 
 ### `bots_list`
 
@@ -98,12 +94,10 @@ List every bot with its configuration, runtime and schedule state, and direct wo
       "contextSize": null,
       "personality": null,
       "instructions": "...",
-      "workQueue": ["Check new issues"],
-      "workQueueItems": [{ "id": 0, "task": "Check new issues" }],
-      "workQueueIndex": 0,
+      "routines": [{ "id": "triage", "name": "Triage", "cron": "0 9 * * 1-5", "prompt": "...", "enabled": true, "nextRunAt": "2026-12-11T12:00:00.000Z" }],
+      "routinesErrors": [],
       "priorityQueue": [],
       "priorityAutoContinue": true,
-      "lastActivationKind": "work",
       "enabled": true,
       "running": false,
       "scheduleState": "active",
@@ -111,12 +105,8 @@ List every bot with its configuration, runtime and schedule state, and direct wo
       "executionMode": null,
       "permissionMode": "approve_for_me",
       "effectiveExecutionMode": "direct",
-      "activationMode": "smart",
-      "activationPeriodMinutes": 30,
-      "maxActivations": 0,
       "activationWindow": { "days": [], "startMinute": null, "endMinute": null },
       "activationWindowDescription": "Any time",
-      "nextActivationAt": "2026-10-22T17:00:00.000Z",
       "thread": { "id": "c91a...", "title": "Release watcher" },
       "workThreads": [{ "id": "d22e...", "title": "...", "running": false }]
     }
@@ -127,7 +117,9 @@ List every bot with its configuration, runtime and schedule state, and direct wo
 | Field | Description |
 | --- | --- |
 | `workingFolder`, `dataFolder` | Effective folders after defaults. |
-| `workQueueItems` | `workQueue` with the zero-based IDs accepted by `bots_activate.workQueueId`. |
+| `instructions` | Current content of the bot's `BOT.md`. |
+| `routines` | Routines from `routines.json`, each with its next run time. |
+| `routinesErrors` | Validation errors from an invalid `routines.json`; invalid entries are skipped. |
 | `priorityQueue` | [`PriorityQueueItem[]`](api/rpc/bots.md#priorityqueueitem) in execution order. |
 | `scheduleState` | `"working"`, `"queued"`, `"outside-window"`, `"disabled"`, `"sleep"`, or `"active"`. |
 | `queued` | Whether an activation is waiting for admission. |
@@ -142,7 +134,7 @@ Create a persistent bot and its main thread.
 **Arguments:** [bot configuration fields](#bot-configuration-fields); `name` and `model` are required.
 
 ```json
-{ "name": "Release watcher", "model": "openai:gpt-5", "workQueue": ["Check new issues"], "enabled": false }
+{ "name": "Release watcher", "model": "openai:gpt-5", "enabled": false }
 ```
 
 **Result:** `{ "bot": BotRecord }` with the stored [`BotRecord`](api/rpc/bots.md#botrecord).
@@ -159,7 +151,7 @@ Update selected fields of an existing bot; omitted fields are preserved.
 | `changes` | object | Yes | At least one [bot configuration field](#bot-configuration-fields). Unknown fields are rejected. |
 
 ```json
-{ "id": "b0f3...", "changes": { "enabled": true, "activationPeriodMinutes": 15 } }
+{ "id": "b0f3...", "changes": { "enabled": true, "activationWindow": { "days": [1, 3, 5] } } }
 ```
 
 With `GET`, pass `changes` as JSON: `?id=b0f3...&changes={"enabled":true}` (URL-encoded).
@@ -180,12 +172,11 @@ Delete a bot and its main conversation. Bot data files and work threads remain o
 
 ### `bots_activate`
 
-Activate a bot explicitly. The activation becomes the bot's next item: it starts immediately when the bot is free, or right after its current run otherwise. It ignores every automatic scheduling rule: enabled state, period, idle, activation windows, snoozes, activation limit, and capacity. With an empty work queue, the bot reviews its full scope.
+Activate a bot explicitly. The activation becomes the bot's next item: it starts immediately when the bot is free, or right after its current run otherwise. It ignores every automatic scheduling rule: enabled state, routine schedules, activation windows, snoozes, and capacity. A waiting priority item runs first; otherwise the bot reviews its full scope.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | Yes | Bot ID. |
-| `workQueueId` | integer ≥ 0 | No | ID from `workQueueItems`. Focuses this activation on that task without moving the recurring queue cursor. |
 
 **Result:**
 

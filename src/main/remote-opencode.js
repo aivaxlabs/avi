@@ -277,6 +277,12 @@ function mapAviUserPayload(message) {
   };
 }
 
+function inboxDelivery(message) {
+  if (message.status === 'steered') return 'steer';
+  if (message.status === 'queued') return 'queue';
+  return null;
+}
+
 function toUnixMs(value, fallback = Date.now()) {
   if (typeof value === 'number' && Number.isFinite(value)) return Math.trunc(value);
   if (typeof value === 'string' && value) {
@@ -547,7 +553,7 @@ export class OpenCodeTransport {
     this.durableSequences = new Map();
     this.streamProjection = new Map();
     this.completedAssistantMessageIds = new Set();
-    this.emittedInboxEnqueuedIds = new Set();
+    this.inboxDeliveries = new Map();
     this.emittedInboxDeliveredIds = new Set();
     this.activeRunSessionIds = new Set();
     this.pendingCompactions = new Map();
@@ -828,6 +834,8 @@ export class OpenCodeTransport {
     const created = toUnixMs(conversation.createdAt);
     const updated = toUnixMs(conversation.updatedAt, created);
     const running = activeRuns ? activeRuns.has(conversation.id) : false;
+    const idle = toUnixMs(conversation.lastMessageUpdatedAt, null);
+    const viewed = toUnixMs(conversation.lastSeenAt, null);
 
     return {
       id: conversation.id,
@@ -855,7 +863,8 @@ export class OpenCodeTransport {
       time: {
         created,
         updated,
-        ...(running ? { busy: updated } : { idle: updated }),
+        ...(running ? { busy: updated } : idle !== null ? { idle } : {}),
+        ...(viewed !== null ? { viewed } : {}),
         ...(conversation.archivedAt ? { archived: toUnixMs(conversation.archivedAt) } : {}),
       },
       title: conversation.title || 'New chat',
@@ -1075,6 +1084,14 @@ export class OpenCodeTransport {
     }
   }
 
+  publishSessionViewed(sessionID, idle) {
+    if (this.activeRunSessionIds.has(sessionID)) return;
+    this.emitEvent('session.viewed', { sessionID, idle }, {
+      directory: this.conversationDirectory(sessionID),
+      durableSessionID: sessionID,
+    });
+  }
+
   conversationDirectory(conversationId) {
     const path = this.resolveConversationProjectPath?.(conversationId);
     return resolve(path || homedir());
@@ -1158,35 +1175,53 @@ export class OpenCodeTransport {
       return;
     }
 
+    if (event.type === 'message-delete') {
+      const delivery = this.inboxDeliveries.get(event.messageId);
+      this.inboxDeliveries.delete(event.messageId);
+      if (event.wasPending || delivery) {
+        this.emitEvent('session.inbox.cancelled', { sessionID, inboxID: event.messageId }, {
+          directory,
+          durableSessionID: sessionID,
+        });
+      }
+      return;
+    }
+
     if (event.type === 'message' && event.message) {
-      this.projectMessageEvent(sessionID, directory, event.message);
+      this.projectMessageEvent(sessionID, directory, event.message, event.previousStatus);
     }
   }
 
-  projectMessageEvent(sessionID, directory, message) {
+  projectMessageEvent(sessionID, directory, message, previousStatus) {
     if (message.role === 'user') {
-      if (!this.emittedInboxEnqueuedIds.has(message.id)) {
-        trackBoundedSet(this.emittedInboxEnqueuedIds, message.id);
-        if (this.subscribers.size > 0) {
-          const item = {
-            type: 'user',
-            payload: mapAviUserPayload(message),
-            delivery: message.status === 'steered' ? 'steer' : 'queue',
-          };
-          this.emitEvent(
-            'session.inbox.enqueued',
-            { sessionID, inboxID: message.id, item },
-            { directory, durableSessionID: sessionID },
-          );
-        }
+      if (message.hidden || this.emittedInboxDeliveredIds.has(message.id)) return;
+
+      const delivery = inboxDelivery(message);
+      const previousDelivery = this.inboxDeliveries.get(message.id) ?? inboxDelivery({ status: previousStatus });
+      const inboxRef = { sessionID, inboxID: message.id };
+      const eventOptions = { directory, durableSessionID: sessionID };
+
+      if (delivery && this.subscribers.size === 0) return;
+      if (!previousDelivery && this.subscribers.size > 0) {
+        const item = {
+          type: 'user',
+          payload: mapAviUserPayload(message),
+          delivery: delivery ?? 'queue',
+        };
+        this.emitEvent('session.inbox.enqueued', { ...inboxRef, item }, eventOptions);
+      } else if (delivery && delivery !== previousDelivery) {
+        this.emitEvent('session.inbox.delivery.changed', { ...inboxRef, delivery }, eventOptions);
       }
-      if (message.status !== 'queued' && message.status !== 'steered' && !this.emittedInboxDeliveredIds.has(message.id)) {
+
+      if (delivery) {
+        this.inboxDeliveries.set(message.id, delivery);
+        if (this.inboxDeliveries.size > MAX_TRACKED_MESSAGE_IDS) {
+          this.inboxDeliveries.delete(this.inboxDeliveries.keys().next().value);
+        }
+      } else {
+        this.inboxDeliveries.delete(message.id);
         trackBoundedSet(this.emittedInboxDeliveredIds, message.id);
-        this.emitEvent(
-          'session.inbox.delivered',
-          { sessionID, inboxID: message.id },
-          { directory, durableSessionID: sessionID },
-        );
+        this.emitEvent('session.inbox.delivered', inboxRef, eventOptions);
       }
       return;
     }
@@ -1662,7 +1697,8 @@ export class OpenCodeTransport {
     const rawMessages = Array.isArray(context?.messages) ? context.messages : [];
     const hydrated = [];
     for (const message of rawMessages) {
-      if (message.hidden) continue;
+      // 2026-12-07: OpenCode deduplicates inbox items against history, so pending rows belong only in inbox.
+      if (message.hidden || inboxDelivery(message)) continue;
       if (message.role === 'assistant' && Array.isArray(message.segments)) {
         const segments = [];
         for (const segment of message.segments) {
@@ -2576,9 +2612,21 @@ export class OpenCodeTransport {
 
     // POST /api/session/:id/view
     if (rest === 'view' && method === 'POST') {
-      this.onSeen?.(sessionID);
-      const dir = this.conversationDirectory(sessionID);
-      this.emitEvent('session.viewed', { sessionID, idle: Date.now() }, { directory: dir, durableSessionID: sessionID });
+      const body = await this.readJsonBody(request);
+      const conversation = await this.getSessionOr404(request, sessionID);
+      if (!conversation) return taggedError(request, 'SessionNotFoundError', 'Session not found', 404, { sessionID });
+
+      const idle = toUnixMs(conversation.lastMessageUpdatedAt, null);
+      const viewed = toUnixMs(conversation.lastSeenAt, null);
+      const running = this.chatRunner?.reloadSnapshot?.()?.conversationIds?.includes(sessionID);
+      if (
+        !running
+        && idle !== null
+        && (viewed === null || viewed < idle)
+        && (body?.idle === undefined || body.idle === idle)
+      ) {
+        this.onSeen(sessionID, idle);
+      }
       return emptyResponse(request, 204);
     }
 
@@ -2683,11 +2731,6 @@ export class OpenCodeTransport {
     if (inboxDeleteMatch && method === 'DELETE') {
       const inboxID = safeDecodeURIComponent(inboxDeleteMatch[1]);
       await this.invokeApplicationRequest('chat:cancel-queued', { conversationId: sessionID, messageId: inboxID });
-      this.emitEvent(
-        'session.inbox.cancelled',
-        { sessionID, inboxID },
-        { directory: this.conversationDirectory(sessionID), durableSessionID: sessionID },
-      );
       return emptyResponse(request, 204);
     }
 

@@ -15,7 +15,7 @@ Open **Settings → Personalization → Personality** and choose:
 
 ## Available verbosity levels
 
-Under **Settings → Personalization → Verbosity**, choose:
+In the same **Personality** tab, set **Verbosity** to:
 
 - **Low** — terse UX, minimal prose, and only the context needed to act;
 - **Medium** — default; balanced detail for clear, actionable answers;

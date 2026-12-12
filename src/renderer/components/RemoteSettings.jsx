@@ -528,7 +528,10 @@ export function RemoteSettings() {
             <button
               className="button primary"
               type="button"
-              disabled={pairingBusy || !pairingOrigin || !pairingReady || !state.apiKeys.some((key) => !key.expired)}
+              disabled={
+                pairingBusy || !pairingOrigin || !state.running ||
+                !state.apiKeys.some((key) => !key.expired)
+              }
               onClick={generateOpenCodePairing}
             >
               {pairing ? <RefreshCw size={14} aria-hidden="true" /> : <QrCode size={14} aria-hidden="true" />}

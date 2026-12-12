@@ -41,9 +41,15 @@ The memory toggle remains unavailable without both an account and a collection. 
 
 - **AIVAX advanced fetch** — expanded extraction for HTML, images, documents, and OCR;
 - **AIVAX web search** — web search with country, language, and domain filters;
-- **AIVAX Media Descriptions** — converts local images, videos, audio, and PDFs to text when the selected model cannot read that media type directly.
+- **AIVAX Media Descriptions** — converts local images, videos, audio, and PDFs to text when requested or when the selected model cannot read that media type directly.
 
-These utilities depend on the external service. Media Descriptions is a fallback in `read_media_file`: models that support the supplied media continue to receive it directly. `read_media_file` accepts an optional extraction guidance that is forwarded to Media Descriptions and ignored when the model reads the media directly. Processing can consume AIVAX balance.
+These utilities depend on the external service. By default, `read_media_file` sends supported media directly to the selected model and falls back to Media Descriptions for unsupported or oversized media. Its optional `read_mode` changes this behavior:
+
+- `native` requires direct model support and never falls back to Media Descriptions.
+- `fast` uses OCR for PDFs, speech transcription for audio, and `InferenceLow` for images and videos. OCR and transcription extract text rather than interpreting the full media and ignore `extractionGuidance`.
+- `high-quality` sends it using `InferenceHigh`, which can cost more.
+
+Both description modes require a connected account and the Media Descriptions feature enabled; otherwise they fail without sending the file. Media sent for description leaves the computer, has a 20 MB limit, and can consume AIVAX balance. The optional `extractionGuidance` is forwarded to Media Descriptions; it is ignored by OCR, speech transcription, and direct model reading.
 
 ## Media generation
 

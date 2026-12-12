@@ -1,3 +1,4 @@
+import { commitModelOptions } from '../shared/model-reasoning.js';
 import {
   useCallback,
   useEffect,
@@ -1268,6 +1269,15 @@ export default function App() {
     }
   }
 
+  const reorderBots = useCallback(async (botIds) => {
+    try {
+      await api.bots.reorder(botIds);
+    } catch (nextError) {
+      setError(nextError instanceof Error ? nextError.message : String(nextError));
+    }
+    await refreshBots();
+  }, [refreshBots]);
+
   async function deleteBot(botId) {
     const bot = bots.find((item) => item.id === botId);
     if (!bot) return;
@@ -1298,17 +1308,9 @@ export default function App() {
     }
   }
 
-  async function activateBot(botId, workQueueIndex = null) {
+  async function activateBot(botId) {
     try {
-      if (workQueueIndex !== null) {
-        const workQueueLength = bots.find((bot) => bot.id === botId)?.workQueue.length ?? 1;
-        await api.bots.update({
-          id: botId,
-          changes: { workQueueIndex: (workQueueIndex + 1) % workQueueLength },
-        });
-        await refreshBots();
-      }
-      await api.bots.activate(botId, workQueueIndex ?? undefined);
+      await api.bots.activate(botId);
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : String(nextError));
     }
@@ -1851,6 +1853,18 @@ export default function App() {
     await loadInitialMessagePage(result.conversation.id);
   }
 
+  function agentModelOptions(attachments) {
+    const generatesCommits = attachments?.some((item) => (
+      item.markerType === 'workflow' && item.commandName === 'multi-commit'
+    ));
+    if (!generatesCommits) return { model: currentModel };
+    return commitModelOptions(
+      appState.defaultModels?.auxiliary,
+      currentModel,
+      models.find((item) => item.id === currentModel)?.reasoning,
+    );
+  }
+
   async function createSideChat(initialAttachment = null) {
     if (!selectedId) return;
     const attachment = initialAttachment?.kind ? initialAttachment : null;
@@ -1868,7 +1882,7 @@ export default function App() {
         text: initialAttachment.initialPrompt,
         attachments: initialAttachment.attachments ?? [],
         conversationId: result.conversation.id,
-        model: currentModel,
+        ...agentModelOptions(initialAttachment.attachments),
         project: currentProject,
         workMode: null,
         ultraMode: false,
@@ -2470,7 +2484,7 @@ export default function App() {
   const auxiliaryOnRunAgent = useStableCallback((payload) => sendMessage({
     ...payload,
     conversationId: selectedId,
-    model: currentModel,
+    ...agentModelOptions(payload.attachments),
     project: currentProject,
     workMode: null,
     ultraMode: false,
@@ -2622,6 +2636,9 @@ export default function App() {
 
   return (
     <MentionContext.Provider value={mentionContext}>
+    {appState.pluginCatalog?.stylesheets?.map(({ id, css }) => (
+      <style key={id} data-plugin-stylesheet={id}>{css}</style>
+    ))}
     <div
       className={shellClassName}
       style={{
@@ -2698,6 +2715,11 @@ export default function App() {
           desktop={appState.desktop}
           updateState={updateState}
           onAppearanceChange={setAppearance}
+          onCreateTheme={async (draft) => {
+            const { themeId, themes: pluginThemes } = await api.appearance.createTheme(draft);
+            setPluginThemes(pluginThemes);
+            setAppearance((current) => ({ ...current, themeId }));
+          }}
           onBackgroundSelect={async () => {
             const backgroundFile = await api.appearance.selectBackground();
             if (!backgroundFile) return;
@@ -2805,6 +2827,7 @@ export default function App() {
             onSelectBot={sidebarOnSelect}
             onBotSettings={sidebarOnBotSettings}
             onDeleteBot={sidebarOnDeleteBot}
+            onReorderBots={reorderBots}
             onActivateBot={sidebarOnActivateBot}
             onSnoozeBot={sidebarOnSnoozeBot}
             onSnoozeBots={sidebarOnSnoozeBots}
@@ -2882,6 +2905,8 @@ export default function App() {
               emptyBackgroundEnabled={getTheme(appearance.themeId).emptyChatBackground !== false}
               emptyBackgroundThemeKey={`${appearance.themeId}:${resolvedScheme(appearance.scheme)}`}
               backgroundUrl={chatBackgroundUrl}
+              backgroundFit={appearance.backgroundFit}
+              backgroundPosition={appearance.backgroundPosition}
               backgroundBlendMode={appearance.backgroundBlendMode}
               backgroundOpacity={appearance.backgroundOpacity}
               currentProject={currentProject}
@@ -3140,7 +3165,25 @@ export default function App() {
             await api.bots.update({ id: botSettingsTarget, changes });
             await refreshBots();
           }}
+          onSaveInstructions={async (botId, instructions) => {
+            await api.bots.saveInstructions({ botId, instructions });
+            await refreshBots();
+          }}
+          onSaveRoutines={async (botId, routines) => {
+            await api.bots.saveRoutines({ botId, routines });
+            await refreshBots();
+          }}
           onChooseFolder={() => api.bots.chooseFolder()}
+          onOpenFile={(filePath) => {
+            if (!filePath) return;
+            const separator = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
+            if (separator < 0) return;
+            void api.files.open({
+              folderPath: filePath.slice(0, separator),
+              filePath: filePath.slice(separator + 1),
+              allowExternalReference: true,
+            }).catch(() => {});
+          }}
           onClearThread={async (botId) => {
             const bot = bots.find((item) => item.id === botId);
             await api.bots.clearThread(botId);

@@ -10,6 +10,7 @@ import {
   listTasks,
   messageToApiBlocks,
   updateMessage,
+  updateMessageContinuations,
 } from '../database.js';
 import {
   traceError,
@@ -149,7 +150,7 @@ export const completionMethods = {
 
       const latestMessage = getLatestMessage(conversationId, { visibleOnly: true, settledOnly: true });
       if (latestMessage?.id !== assistantMessage.id) return;
-      const updatedMessage = updateMessage(assistantMessage.id, { continuations });
+      const updatedMessage = updateMessageContinuations(assistantMessage.id, continuations);
       this.emit(conversationId, { type: 'message', message: updatedMessage });
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -203,7 +204,7 @@ export const completionMethods = {
       pendingQueue = pendingQueue.filter((item) => item.goalId !== runGoal.id);
       for (const item of cancelledItems) {
         deleteMessage(item.userMessageId);
-        this.emit(conversationId, { type: 'message-delete', messageId: item.userMessageId });
+        this.emit(conversationId, { type: 'message-delete', messageId: item.userMessageId, wasPending: true });
       }
     }
     if (current?.steerContinuation) {

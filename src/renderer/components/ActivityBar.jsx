@@ -43,14 +43,16 @@ export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, ac
   const renderActivity = (activity) => {
     const { id, label, icon: Icon } = activity;
     const count = counts[id] ?? 0;
+    const hasUpdate = id === 'settings' && updateAvailable;
     const accessibleLabel = count > 0
       ? `${label}, ${count} chats need attention or review`
-      : id === 'settings' && updateAvailable ? 'Settings, update available' : label;
+      : hasUpdate ? 'Settings, update available' : label;
 
     return (
       <button
         key={id}
         type="button"
+        className={hasUpdate ? 'activity-update-available' : undefined}
         aria-label={accessibleLabel}
         aria-current={active === id ? 'page' : undefined}
         title={accessibleLabel}
@@ -60,7 +62,7 @@ export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, ac
         {count > 0 && (
           <span className="activity-count-badge" aria-hidden="true">{count > 99 ? '99+' : count}</span>
         )}
-        {id === 'settings' && updateAvailable && <i className="activity-update-badge" />}
+        {hasUpdate && <i className="activity-update-badge" aria-hidden="true" />}
       </button>
     );
   };

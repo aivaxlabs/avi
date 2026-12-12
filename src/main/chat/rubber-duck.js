@@ -47,7 +47,7 @@ export const rubberDuckMethods = {
 
     try {
       const prompt = [
-        'Judge the subject agent’s execution through a focused interview.',
+        'Evaluate the work or proposal in the source conversation through a focused interview.',
         context ? `Invocation focus: ${String(context).trim()}` : 'No invocation focus was provided; decide what deserves scrutiny.',
         'Ask only questions that materially improve the verdict, inspect read-only evidence when useful, then submit the report with rubber_duck_submit_report.',
       ].join('\n');

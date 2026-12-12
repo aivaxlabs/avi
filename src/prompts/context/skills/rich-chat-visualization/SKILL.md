@@ -1,6 +1,6 @@
 ---
 name: rich-chat-visualization
-description: Render callouts, findings, charts, diffs, diagrams, equations, referenced file excerpts, and copyable text in chat using supported Markdown Directives.
+description: Render callouts, findings, charts, progress bars, diffs, diagrams, equations, referenced file excerpts, tabs, copyable or hidden text, and message mentions in chat using supported Markdown Directives.
 user-invocable: false
 ---
 # Rich Chat Visualization
@@ -17,7 +17,7 @@ Use the inline `fileref` text directive to reference a real workspace-relative f
 See :fileref{path="./src/main/runtime.js" line-from="120" line-to="128"}.
 ```
 
-- `path` is required and must begin with `./` or `../`.
+- `path` is required. A workspace-relative path can be written as `src/file.js` or `./src/file.js`. Use `../` for a path relative to the parent folder. Use Markdown links for web URLs.
 - `line-from` is optional and must be a positive integer.
 - `line-to` is optional, requires `line-from`, and must be greater than or equal to it.
 - The directive may be written directly or inside an inline code span; both forms render as a file reference. Fenced and indented code blocks remain literal.
@@ -162,7 +162,7 @@ return result;
 :::
 ````
 
-- `path` is required and must begin with `./` or `../`.
+- `path` is required. A workspace-relative path can be written as `src/file.js` or `./src/file.js`. Use `../` for a path relative to the parent folder. Use Markdown links for web URLs.
 - `line-from` is optional and must be a positive integer.
 - `line-to` is optional, requires `line-from`, and must be greater than or equal to it.
 - `language` is optional. If omitted, it is derived from the file extension.

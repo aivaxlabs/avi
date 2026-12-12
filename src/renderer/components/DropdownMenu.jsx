@@ -10,6 +10,7 @@ export const DropdownMenu = forwardRef(function DropdownMenu({
   style,
   fixed = false,
   submenu = false,
+  bottomMargin = viewportMargin,
   ...props
 }, ref) {
   const menuRef = useRef(null);
@@ -29,14 +30,14 @@ export const DropdownMenu = forwardRef(function DropdownMenu({
       const left = holder.left + menu.offsetLeft;
       menu.classList.toggle('flip-left', left + menu.offsetWidth > window.innerWidth - viewportMargin);
 
-      const availableHeight = window.innerHeight - viewportMargin * 2;
+      const availableHeight = window.innerHeight - viewportMargin - bottomMargin;
       if (menu.offsetHeight > availableHeight) {
         menu.style.maxHeight = `${availableHeight}px`;
         menu.style.overflowY = 'auto';
       }
 
       const top = holder.top + menu.offsetTop;
-      const overflow = top + menu.offsetHeight - (window.innerHeight - viewportMargin);
+      const overflow = top + menu.offsetHeight - (window.innerHeight - bottomMargin);
       if (overflow > 0) {
         const shift = Math.min(overflow, top - viewportMargin);
         menu.style.top = `${menu.offsetTop - shift}px`;
@@ -46,7 +47,7 @@ export const DropdownMenu = forwardRef(function DropdownMenu({
     fitToViewport();
     window.addEventListener('resize', fitToViewport);
     return () => window.removeEventListener('resize', fitToViewport);
-  }, [submenu]);
+  }, [submenu, bottomMargin]);
 
   return (
     <Overlay

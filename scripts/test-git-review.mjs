@@ -9,6 +9,19 @@ import {
   pushGitRepository,
   reviewGitWorkspace,
 } from '../src/main/git-review.js';
+import { commitModelOptions } from '../src/shared/model-reasoning.js';
+
+const auxiliary = { modelId: 'provider:helper', reasoningEffort: 'high' };
+assert.deepEqual(commitModelOptions(auxiliary, 'provider:chat', ['low']), {
+  model: 'provider:helper',
+  reasoningEffort: 'high',
+});
+assert.deepEqual(commitModelOptions(null, 'provider:chat', ['high', 'low', 'medium']), {
+  model: 'provider:chat',
+  reasoningEffort: 'low',
+});
+assert.equal(commitModelOptions({}, 'chat', ['minimal', 'none']).reasoningEffort, 'none');
+assert.equal(commitModelOptions(null, 'chat', []).reasoningEffort, null);
 
 const execFileAsync = promisify(execFile);
 const root = await mkdtemp(join(tmpdir(), 'avi-git-review-'));

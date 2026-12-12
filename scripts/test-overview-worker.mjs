@@ -51,6 +51,7 @@ try {
       tags TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
+      attention_seen_at TEXT,
       archived_at TEXT,
       deleted_at TEXT
     );
@@ -263,6 +264,60 @@ try {
     now,
   });
   assert.deepEqual(Object.keys(direct).sort(), ['metrics', 'ongoing', 'recentlyCompleted', 'requiresAttention']);
+
+  const fixtureDb = new DatabaseSync(databasePath);
+  try {
+    const recent = new Date(Date.now() - 60_000).toISOString();
+    const older = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    fixtureDb.exec(`
+      CREATE TABLE bots (conversation_id TEXT PRIMARY KEY);
+      INSERT INTO bots VALUES ('bot-root');
+    `);
+    const insertBotConversation = fixtureDb.prepare(`
+      INSERT INTO conversations (id, title, model, parent_conversation_id, created_at, updated_at)
+      VALUES (?, ?, 'providerA:model-x', ?, ?, ?)
+    `);
+    for (const [id, parent] of [['bot-root', null], ['bot-child', 'bot-root'], ['other-root', null]]) {
+      insertBotConversation.run(id, id, parent, recent, recent);
+    }
+    const insertBotMessage = fixtureDb.prepare(`
+      INSERT INTO messages (id, conversation_id, role, model, hidden, status, usage, created_at, updated_at)
+      VALUES (?, ?, ?, 'providerA:model-x', ?, 'completed', ?, ?, ?)
+    `);
+    for (const [id, conversationId, role, hidden, date] of [
+      ['bot-recent', 'bot-root', 'assistant', 0, recent],
+      ['bot-child-recent', 'bot-child', 'assistant', 0, recent],
+      ['bot-older', 'bot-root', 'assistant', 0, older],
+      ['bot-hidden', 'bot-root', 'assistant', 1, recent],
+      ['bot-user', 'bot-root', 'user', 0, recent],
+      ['other-message', 'other-root', 'assistant', 0, recent],
+    ]) {
+      insertBotMessage.run(id, conversationId, role, hidden, usage(0), date, date);
+    }
+  } finally {
+    fixtureDb.close();
+  }
+
+  const bots = [{ id: 'bot-a', name: 'Alpha', conversationId: 'bot-root' }];
+  const models = [{
+    id: 'providerA:model-x',
+    pricing: [{ tokenThreshold: 0, inputPerMillionTokens: 1, cachedInputPerMillionTokens: 0.5, outputPerMillionTokens: 2 }],
+  }];
+  const [oneDay, sevenDays] = await Promise.all([1, 7].map((days) => runOverview({
+    kind: 'bot-statistics', databasePath, bots, models, days,
+  })));
+  assert.equal(oneDay.days, 1);
+  assert.equal(oneDay.bots.length, 1);
+  assert.equal(oneDay.bots[0].id, 'bot-a');
+  assert.equal(oneDay.bots[0].descendants, 2);
+  assert.equal(oneDay.totals.responses, 2);
+  assert.equal(oneDay.totals.tokens, 300);
+  assert.equal(oneDay.totals.pricedResponses, 2);
+  assert.equal(sevenDays.days, 7);
+  assert.equal(sevenDays.totals.responses, 3);
+  assert.equal(sevenDays.totals.tokens, 450);
+  assert.equal(sevenDays.bots[0].totals.responses, 3);
+  assert.equal(sevenDays.timeline.reduce((sum, bucket) => sum + bucket.tokens, 0), 450);
   } finally {
     await worker.terminate();
   }

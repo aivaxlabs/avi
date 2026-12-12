@@ -458,7 +458,7 @@ export class QuickChatRunner {
     try {
       const question = Boolean(session.question);
       const ultraScout = Boolean(session.question?.ultraScout);
-      const permissionMode = ultraScout ? 'read_only' : 'full_access';
+      const permissionMode = question ? 'read_only' : 'full_access';
       const workspacePath = session.question?.workspacePath ?? homedir();
       const mcpRuntime = this.mcpManager && !question
         ? await this.mcpManager.ensureWorkspace(workspacePath, controller.signal)
@@ -529,7 +529,7 @@ export class QuickChatRunner {
                 selection.model.capabilities?.pdfFiles && 'PDF files',
               ].filter(Boolean);
               const fallbackDescription = aivax?.connected && aivax.mediaDescriptionsEnabled
-                ? ' AIVAX Media Descriptions converts unsupported images, videos, audio, and PDFs to text.'
+                ? ' AIVAX Media Descriptions converts unsupported images, videos, audio, and PDFs to text and can be selected explicitly with read_mode.'
                 : '';
               return {
                 ...tool,
@@ -564,6 +564,7 @@ export class QuickChatRunner {
         .filter((message) => message.id !== assistantMessage.id)
         .flatMap((message) => messageToApiBlocks(message, selection.model.capabilities));
       const toolHistory = [];
+      const turnStartedAt = Date.now();
 
       while (true) {
         const roundIndex = toolHistory.length;
@@ -576,6 +577,7 @@ export class QuickChatRunner {
           reasoningEffort: session.reasoningEffort,
           invocationContext: {
             conversationId: session.id,
+            turnStartedAt,
             workspacePath,
             traceOperation: 'quick-chat',
             traceRound: roundIndex,
@@ -638,11 +640,14 @@ export class QuickChatRunner {
             const args = JSON.parse(toolCall.argumentsText || '{}');
             const {
               __invocation_goal: invocationGoal,
-              __requires_human_approval: _requiresHumanApproval,
+              __requires_human_approval: requiresHumanApproval,
               ...input
             } = args;
             if (!tool) throw new Error(`Unknown tool: ${toolCall.name}.`);
             if (!invocationGoal) throw new Error('Tool arguments must include __invocation_goal.');
+            if (permissionMode === 'read_only' && requiresHumanApproval) {
+              throw new Error('Read-only mode blocked this tool call because it requires approval.');
+            }
             accumulator.apply({
               type: 'tool-call',
               key: `round:${roundIndex}:${toolCall.key ?? toolCall.callId}`,
@@ -661,6 +666,7 @@ export class QuickChatRunner {
               selection,
               models,
               workspacePath,
+              permissionMode,
               signal: controller.signal,
             });
             if (Array.isArray(value?.attachments)) {
@@ -761,7 +767,7 @@ export class QuickChatRunner {
     }
   }
 
-  async executeTool(tool, input, { session, selection, models, workspacePath, signal }) {
+  async executeTool(tool, input, { session, selection, models, workspacePath, permissionMode, signal }) {
     if (tool.name === 'ask_question') {
       const result = await this.askQuestion(session.id, normalizeQuestions(input.questions), signal);
       if (result.cancelled) {
@@ -822,7 +828,7 @@ export class QuickChatRunner {
       model: selection.model.id,
       models,
       reasoningEffort: session.reasoningEffort,
-      permissionMode: 'full_access',
+      permissionMode,
       workMode: null,
       ultraMode: false,
       goal: null,

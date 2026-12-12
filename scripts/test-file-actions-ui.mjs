@@ -20,7 +20,7 @@ window.__calls = [];
 window.chatApp = {};
 createRoot(document.getElementById('root')).render(<Message
   message={{ id: 'test', role: 'assistant', status: 'completed',
-    content: ':fileref{path="./example.txt"} [Local](file:///C:/My%20Files/example.txt)',
+    content: ':fileref{path="src/example.txt"} [Local](file:///C:/My%20Files/example.txt)',
     segments: [], attachments: [], continuations: [], usage: {},
     edits: [{filePath: 'C:/My Files/example.txt', before: 'before', after: 'after'}],
     createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:01Z' }}
@@ -71,6 +71,8 @@ try {
       await wait(() => !document.querySelector('[role=menu]'));
       if (document.activeElement !== target) throw new Error('Focus not restored');
     }
+    targets[0].click();
+    if (window.__calls.at(-1).join('|') !== 'open|src/example.txt') throw new Error('Relative file path changed');
     targets[1].click();
     if (window.__calls.at(-1)[1] !== 'file:///C:/My%20Files/example.txt') throw new Error('File URL changed');
     return true;

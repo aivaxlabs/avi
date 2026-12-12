@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { OrpcPeer, utf8Text, ORPC_PROTOCOL, ORPC_LIMITS } from '../shared/orpc.js';
-import { clearBotImportantUnread, markConversationAttentionSeen, remoteOperationStatements } from './database.js';
+import { clearBotImportantUnread, getConversation, markConversationAttentionSeen, remoteOperationStatements } from './database.js';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -56,6 +56,7 @@ const GLOBAL_RPC_METHODS = new Set([
   'app:install-update',
   'models:list',
   'bots:list',
+  'bots:reorder',
   'bots:settings',
   'bots:save-settings',
   'bots:statistics',
@@ -63,6 +64,8 @@ const GLOBAL_RPC_METHODS = new Set([
   'bots:snooze-one',
   'bots:create',
   'bots:update',
+  'bots:save-routines',
+  'bots:save-instructions',
   'bots:delete',
   'bots:remove-priority-item',
   'bots:reorder-priority-queue',
@@ -271,9 +274,8 @@ export class RemoteMcpServer {
       isAuthorized: (authorization, pathApiKey) => this.isAuthorized(authorization, pathApiKey),
       invokeApplicationRequest,
       subscribeChatEvents,
-      onSeen: (conversationId) => {
-        this.markSeen(conversationId);
-        this.onSeen(conversationId);
+      onSeen: (conversationId, idle) => {
+        this.markSeen(conversationId, idle);
       },
       resolveConversationProjectPath,
       getPort: () => this.port,
@@ -717,10 +719,21 @@ export class RemoteMcpServer {
     }
   }
 
-  markSeen(conversationId) {
+  markSeen(conversationId, observedIdle = null) {
+    const conversation = getConversation(conversationId);
+    const idle = Date.parse(conversation?.lastMessageUpdatedAt);
+    const viewed = Date.parse(conversation?.lastSeenAt);
+    if (observedIdle !== null && (idle !== observedIdle || viewed >= observedIdle)) return;
+
     this.completedUnseenConversationIds.delete(conversationId);
-    markConversationAttentionSeen(conversationId);
+    const seenAt = observedIdle === null ? undefined : new Date(observedIdle).toISOString();
+    const advanced = markConversationAttentionSeen(conversationId, seenAt);
     clearBotImportantUnread(conversationId);
+
+    if (advanced && Number.isFinite(idle) && !(viewed >= idle)) {
+      this.openCode.publishSessionViewed(conversationId, idle);
+    }
+    if (observedIdle !== null) this.onSeen(conversationId);
   }
 
   sidebarStatus() {

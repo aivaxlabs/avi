@@ -505,7 +505,7 @@ export const runLoopMethods = {
                 selection.model.capabilities?.pdfFiles && 'PDF files',
               ].filter(Boolean);
               const fallbackDescription = aivax?.connected && aivax.mediaDescriptionsEnabled
-                ? ' AIVAX Media Descriptions converts unsupported images, videos, audio, and PDFs to text.'
+                ? ' AIVAX Media Descriptions converts unsupported images, videos, audio, and PDFs to text and can be selected explicitly with read_mode.'
                 : '';
               return {
                 ...tool,
@@ -663,7 +663,13 @@ export const runLoopMethods = {
       let retriedAfterContextCompaction = false;
       let contextCompactionRequested = false;
       let roundTools = [];
+      let compactedContinuation;
       const applyCompactionCheckpoint = (compressedConversation) => {
+        compactedContinuation = selection.provider.implementation?.continuationAfterCompaction?.({
+          reasoningEffort,
+          toolHistory,
+          previous: compactedContinuation,
+        });
         toolHistory.length = 0;
         accumulator.segments = accumulator.segments.map((segment) => (
           segment.type === 'context-compression' ? segment : { ...segment, compacted: true }
@@ -809,6 +815,8 @@ export const runLoopMethods = {
             reasoningEffort,
             invocationContext: {
               conversationId,
+              compactedContinuation,
+              turnStartedAt: run.startedAt,
               workspacePath,
               quickChatThread: Boolean(activeConversation?.isQuickChat),
               traceOperation: 'chat',
@@ -1520,7 +1528,7 @@ export const runLoopMethods = {
           if (!run.semaphoreResume) run.queuePaused = true;
           break;
         }
-        if (run.endAfterTools || run.botIdleRequested) break;
+        if (run.endAfterTools) break;
         if (contextCompactionRequested) {
           this.emit(conversationId, { type: 'run-state', running: true, startedAt: run.startedAt });
           try {
@@ -1571,7 +1579,10 @@ export const runLoopMethods = {
             results: [...round.results],
           }));
           if (continuationToolHistory.length > 0) {
-            continuationToolHistory.at(-1).messages = steerMessages;
+            continuationToolHistory.at(-1).messages = [
+              ...(continuationToolHistory.at(-1).messages ?? []),
+              ...steerMessages,
+            ];
           } else {
             messages = [...messages, ...steerMessages];
           }

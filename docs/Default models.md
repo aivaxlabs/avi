@@ -67,7 +67,9 @@ When model levels are disabled:
 
 ## Intelligence levels
 
-**Settings → Models → Model slider** configures the composer intelligence slider. Define between 3 and 10 levels; each level selects a model with an optional reasoning effort and is displayed as **Model - Reasoning**.
+**Settings → Models → Model slider** configures the composer intelligence slider. Choose a model and optional reasoning effort for each of 3 to 10 rows. Level 1 is the leftmost position. Drag the handle to a new position, use the row arrows, or focus the handle and press Up or Down. Select **Save default models** to apply the order.
+
+Each model and effective effort combination must be unique. **Default** shows the effort Avi will use when available: Medium if supported, otherwise the first supported effort. You can reuse a model at different efforts.
 
 When at least three levels are configured, the composer model picker opens in slider mode: drag the slider or use the arrow keys to preview a model and reasoning combination, then release to apply it. **Advanced** switches to direct model and reasoning selection, and the same button returns to the slider. The composer chip always shows the selected model and effort. With fewer than three configured levels, the picker stays in advanced mode.
 

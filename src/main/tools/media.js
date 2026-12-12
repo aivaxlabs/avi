@@ -64,7 +64,7 @@ export const mediaTools = [
   },
   {
     name: 'read_media_file',
-    description: 'Read local images, videos, audio, and PDFs. The selected model reads supported media directly; when connected and enabled, AIVAX Media Descriptions converts unsupported media to text and the optional extractionGuidance refines that extraction. extractionGuidance is ignored when the model reads the media directly. Text files are not supported. Media already attached to the conversation is delivered to you directly; never call this tool on attachments already in context.',
+    description: 'Read local images, videos, audio, and PDFs. By default the selected model reads supported media directly; when connected and enabled, AIVAX Media Descriptions converts unsupported media to text. read_mode can require native input or select fast or high-quality AIVAX descriptions. extractionGuidance applies only to AIVAX inference, not OCR or transcription. Text files are not supported. Media already attached to the conversation is delivered to you directly; never call this tool on attachments already in context.',
     approval: 'never',
     canEditFile: false,
     canPerformDestructiveActions: false,
@@ -80,11 +80,16 @@ export const mediaTools = [
           type: 'string',
           description: 'Use this field to refine the extraction result to focus and guide extracting specific details, such as: extracting UI artifacts, extracting text from screenshots, diagnosing errors, understanding technical diagrams, analyzing information, etc.',
         },
+        read_mode: {
+          type: 'string',
+          enum: ['native', 'fast', 'high-quality'],
+          description: 'Omit for automatic native input with AIVAX fallback. native requires model support and never uses the fallback. fast and high-quality send media to AIVAX when connected and enabled. fast uses OCR for PDFs, speech transcription for audio, and low-cost inference for images and videos; OCR and transcription ignore extractionGuidance. high-quality uses inference and can cost more.',
+        },
       },
       required: ['path'],
       additionalProperties: false,
     },
-    execute: async ({ path, extractionGuidance }, {
+    execute: async ({ path, extractionGuidance, read_mode: readMode }, {
       aivax,
       capabilities = {},
       mediaSizeLimit = defaultMediaSizeLimit,
@@ -96,13 +101,24 @@ export const mediaTools = [
         throw new Error('path must be an absolute file path.');
       }
 
+      if (readMode !== undefined && !['native', 'fast', 'high-quality'].includes(readMode)) {
+        throw new Error('read_mode must be native, fast, or high-quality.');
+      }
+      const useDescription = readMode === 'fast' || readMode === 'high-quality';
+      if (useDescription && !(aivax?.connected && aivax.mediaDescriptionsEnabled)) {
+        throw new Error('AIVAX Media Descriptions requires a connected account and must be enabled in Settings → AIVAX Features.');
+      }
+
       const { size } = await stat(path);
       const sizeMb = (size / 1024 / 1024).toFixed(1);
       const directReadAllowed = mediaSizeLimit === null || size <= mediaSizeLimit;
       const modelLimitMessage = `the ${mediaSizeLimit / 1024 / 1024} MB media size limit for the selected model`;
+      if (useDescription && size > MEDIA_DESCRIPTIONS_SIZE_LIMIT) {
+        throw new Error(`The media file is ${sizeMb} MB, which exceeds the 20 MB AIVAX Media Descriptions limit${directReadAllowed ? '' : ` and ${modelLimitMessage}`}. Reduce or compress the file before reading it.`);
+      }
 
       const attachment = filePathToAttachment(path, {
-        deferImageContent: capabilities.images === true,
+        deferImageContent: capabilities.images === true && directReadAllowed && !useDescription,
         contentSizeLimit: Math.max(mediaSizeLimit ?? Infinity, MEDIA_DESCRIPTIONS_SIZE_LIMIT),
       });
       const supported = directReadAllowed && (
@@ -115,7 +131,7 @@ export const mediaTools = [
           && capabilities.pdfFiles
         )
       );
-      if (supported) {
+      if (supported && !useDescription) {
         const alreadyInContext = userAttachments.some((contextAttachment) => (
           contextAttachment.kind === attachment.kind
           && contextAttachment.path === attachment.path
@@ -133,7 +149,7 @@ export const mediaTools = [
       if (attachment.kind === 'text_inline') {
         throw new Error('read_media_file does not read text files. Use read_file instead.');
       }
-      if (aivax?.connected && aivax.mediaDescriptionsEnabled) {
+      if (readMode !== 'native' && aivax?.connected && aivax.mediaDescriptionsEnabled) {
         if (size > MEDIA_DESCRIPTIONS_SIZE_LIMIT) {
           throw new Error(`The media file is ${sizeMb} MB, which exceeds the 20 MB AIVAX Media Descriptions limit${directReadAllowed ? '' : ` and ${modelLimitMessage}`}. Reduce or compress the file before reading it.`);
         }
@@ -171,8 +187,23 @@ export const mediaTools = [
                   }
                   : null;
         if (input) {
+          const engineField = {
+            image_url: 'imageEngine',
+            input_audio: 'audioEngine',
+            video_url: 'videoEngine',
+            file: 'fileEngine',
+          }[input.type];
+          const fastEngine = {
+            image_url: 'InferenceLow',
+            input_audio: 'Stt',
+            video_url: 'InferenceLow',
+            file: 'Ocr',
+          }[input.type];
           const response = await requestMediaDescription('/api/v1/generations/descriptions', {
             body: {
+              ...(useDescription ? {
+                options: { [engineField]: readMode === 'fast' ? fastEngine : 'InferenceHigh' },
+              } : {}),
               extractionGuidance: typeof extractionGuidance === 'string' && extractionGuidance.trim()
                 ? extractionGuidance.trim()
                 : undefined,
@@ -188,6 +219,9 @@ export const mediaTools = [
             return JSON.stringify(response);
           }
         }
+      }
+      if (useDescription) {
+        throw new Error(`AIVAX Media Descriptions cannot read this media type (${attachment.mime}).`);
       }
       if (!directReadAllowed) {
         throw new Error(`The media file is ${sizeMb} MB, which exceeds ${modelLimitMessage}. Reduce or compress the file before reading it.`);

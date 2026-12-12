@@ -57,6 +57,21 @@ assert.equal(surroundingText.match(/class="file-reference-link"/g)?.length, 2);
 assert.match(surroundingText, /Compare /);
 assert.match(surroundingText, / with /);
 
+const workspaceRelative = renderReference(
+  '- Modelo: :fileref{path="AIVAX/OpenIndexer.Alpha2/Model/Partner.cs"}, seguido de texto.',
+);
+assert.match(workspaceRelative, /class="file-reference-link"/);
+assert.match(workspaceRelative, /title="Open AIVAX\/OpenIndexer\.Alpha2\/Model\/Partner\.cs"/);
+assert.match(workspaceRelative, />Partner\.cs</);
+
+const excerpt = renderReference(':::avi-file-mention{path="src/file.js"}\n**Excerpt**\n:::');
+assert.match(excerpt, /<strong>Excerpt<\/strong>/);
+assert.match(excerpt, /title="Open src\/file\.js"/);
+
+const absolute = renderReference(':fileref{path="C:\\outside.js" line-from="1"}');
+assert.match(absolute, /class="file-reference-link"/);
+assert.match(absolute, /title="Open C:\/outside\.js at line 1"/);
+
 const external = renderReference(':fileref{path="../LightJson/Sources/LightJson/Schema/JsonSchemaLoader.cs" line-from="158" line-to="181"}');
 assert.match(external, /class="file-reference-link"/);
 assert.match(external, /title="Open \.\.\/LightJson\/Sources\/LightJson\/Schema\/JsonSchemaLoader\.cs at lines 158 to 181"/);
@@ -70,14 +85,16 @@ for (const invalid of [
   ':fileref{path="./file.js" line-from="0"}',
   ':fileref{path="./file.js" line-from="3" line-to="2"}',
   ':fileref{path="./file.js" line-to="2"}',
-  ':fileref{path="C:\\outside.js" line-from="1"}',
+  ':fileref{path="C:outside.js"}',
+  ':fileref{path="https://example.test/file.js"}',
+  ':fileref{path="   "}',
 ]) {
   const markup = renderReference(invalid);
   assert.doesNotMatch(markup, /file-reference-link/);
   assert.match(markup, /:fileref/);
 }
 
-const inlineCode = renderReference('See `:fileref{path="./file.js" line-from="1"}`.');
+const inlineCode = renderReference('See `:fileref{path="file.js" line-from="1"}`.');
 assert.match(inlineCode, /class="file-reference-link"/);
 assert.match(inlineCode, />file\.js, line 1</);
 
