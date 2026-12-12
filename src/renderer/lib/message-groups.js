@@ -191,8 +191,9 @@ export function startIndexForRecentHumanMessages(messages, turnCount) {
 function isSettledAnswer(message) {
   if (message.role !== 'assistant' || message.status !== 'completed') return false;
   if (!(message.content ?? '').trim()) return false;
-  const lastSegment = (message.segments ?? [])
-    .findLast((segment) => segment.type !== 'provider-continuation');
+  const lastSegment = (message.segments ?? []).findLast((segment) => (
+    segment.type !== 'provider-continuation' && segment.type !== 'harness-meter'
+  ));
 
   // Text written after the last tool call is the answer; a trailing tool call means the run continued.
   return !lastSegment || lastSegment.type === 'content';

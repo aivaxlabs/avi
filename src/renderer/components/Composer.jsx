@@ -54,6 +54,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { composerCommands } from '../../shared/composer-commands.js';
+import { persistentDeadlineFor, persistentDeadlines } from '../../shared/model-reasoning.js';
 import { createMp3Attachment } from '../lib/audio.js';
 import { findComposerInvocation } from '../lib/composer-invocation.js';
 import { fileToAttachment, formatBytes, textToAttachment } from '../lib/files.js';
@@ -71,6 +72,7 @@ import { WorkspaceDialog } from './WorkspaceDialog.jsx';
 import { ProviderUsages } from './ProviderUsages.jsx';
 import { Overlay, Presence, usePresence } from './Overlay.jsx';
 
+const modelMenuBottomMargin = 40;
 const commandResultLimit = 30;
 const largeExpandedTextLength = 20_000;
 const emptyIntelligenceLevels = Object.freeze([]);
@@ -111,12 +113,12 @@ const permissionModes = [
   {
     id: 'ask_for_approval',
     label: 'Ask for approval',
-    description: 'Ask before every tool call',
+    description: 'Ask before writes, not reads',
   },
   {
     id: 'approve_for_me',
     label: 'Approve for me',
-    description: 'Ask only before destructive actions',
+    description: 'Allow safe writes; ask before risky actions',
   },
   {
     id: 'full_access',
@@ -137,6 +139,74 @@ function ComposerChip({ as: Component = 'div', children, className = '', icon: I
       <Icon size={14} aria-hidden="true" />
       {children}
     </Component>
+  );
+}
+
+function PersistentDeadlineMenu({ efforts, selected, onSelect }) {
+  const supported = new Set(efforts);
+  const active = Boolean(persistentDeadlineFor(selected));
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+  const check = <span className="model-reasoning-check">{active && <Check size={13} />}</span>;
+
+  return (
+    <div
+      className="model-reasoning-submenu-holder"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onBlur={(event) => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(true);
+          queueMicrotask(() => menuRef.current?.querySelector('button')?.focus());
+        } else if (open && (event.key === 'Escape' || event.key === 'ArrowLeft')) {
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          event.currentTarget.querySelector('button')?.focus();
+        }
+      }}
+    >
+      <DropdownMenuItem
+        className="model-reasoning-trigger"
+        aria-label="Persistent"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        active={active}
+        icon={check}
+        onClick={() => setOpen(true)}
+      >
+        <span>Persistent</span>
+        <ChevronRight size={13} />
+      </DropdownMenuItem>
+      <Presence when={open}>{() => (
+        <DropdownMenu
+          ref={menuRef}
+          className="model-reasoning-submenu"
+          role="menu"
+          aria-label="Persistent deadline"
+          submenu
+          bottomMargin={modelMenuBottomMargin}
+        >
+          {persistentDeadlines.filter(({ effort }) => supported.has(effort)).map(({ effort, label }) => (
+            <DropdownMenuItem
+              key={effort}
+              role="menuitemradio"
+              aria-checked={selected === effort}
+              active={selected === effort}
+              icon={<span className="model-reasoning-check">{selected === effort && <Check size={13} />}</span>}
+              onClick={() => onSelect(effort)}
+            >
+              {label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenu>
+      )}</Presence>
+    </div>
   );
 }
 
@@ -454,9 +524,10 @@ export function Composer({
         .map((effort) => ({
           id: effort,
           label: titleCaseEffort(effort),
-          description: effort === 'max'
-            ? 'Maximum reasoning depth'
-            : `${titleCaseEffort(effort)} reasoning effort`,
+          description: {
+            max: 'Maximum reasoning depth',
+            persistent: 'Work until done or the deadline. May use substantially more tokens.',
+          }[effort] ?? `${titleCaseEffort(effort)} reasoning effort`,
           value: effort,
           selected: effort === activeReasoningEffort,
         }));
@@ -926,6 +997,12 @@ export function Composer({
     setAdvancedEffortSubmenuOpen(false);
     intelligencePreviewIndexRef.current = null;
     setIntelligencePreviewIndex(null);
+  }
+
+  function chooseEffort(effort) {
+    setReasoningEffort(effort);
+    if (persistState) writePersistedReasoningEffort(currentModel, effort);
+    closeModelMenu();
   }
 
   function chooseModel(modelId) {
@@ -2267,7 +2344,7 @@ export function Composer({
                         setAdvancedEffortSubmenuOpen(false);
                       }}
                       onMouseLeave={(event) => {
-                        if (!event.currentTarget.contains(event.relatedTarget)) {
+                        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
                           setAdvancedModelSubmenuOpen(false);
                         }
                       }}
@@ -2276,7 +2353,7 @@ export function Composer({
                         setAdvancedEffortSubmenuOpen(false);
                       }}
                       onBlur={(event) => {
-                        if (!event.currentTarget.contains(event.relatedTarget)) {
+                        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
                           setAdvancedModelSubmenuOpen(false);
                         }
                       }}
@@ -2314,7 +2391,7 @@ export function Composer({
                         </>
                       </DropdownMenuItem>
                       <Presence when={advancedModelSubmenuOpen}>{() => (
-                        <DropdownMenu className="model-reasoning-submenu" submenu>
+                        <DropdownMenu className="model-reasoning-submenu" submenu bottomMargin={modelMenuBottomMargin}>
                           {favoriteModels.slice(0, 5).map((model) => {
                             const { name, isFast } = splitFastModelName(model.name || model.id);
                             return (
@@ -2355,7 +2432,7 @@ export function Composer({
                           setAdvancedModelSubmenuOpen(false);
                         }}
                         onMouseLeave={(event) => {
-                          if (!event.currentTarget.contains(event.relatedTarget)) {
+                          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
                             setAdvancedEffortSubmenuOpen(false);
                           }
                         }}
@@ -2364,7 +2441,7 @@ export function Composer({
                           setAdvancedModelSubmenuOpen(false);
                         }}
                         onBlur={(event) => {
-                          if (!event.currentTarget.contains(event.relatedTarget)) {
+                          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
                             setAdvancedEffortSubmenuOpen(false);
                           }
                         }}
@@ -2401,8 +2478,17 @@ export function Composer({
                           </>
                         </DropdownMenuItem>
                         <Presence when={advancedEffortSubmenuOpen}>{() => (
-                          <DropdownMenu className="model-reasoning-submenu" submenu>
-                            {currentModelConfig.reasoning.map((effort) => (
+                          <DropdownMenu className="model-reasoning-submenu" submenu bottomMargin={modelMenuBottomMargin}>
+                            {currentModelConfig.reasoning.filter((effort) => (
+                              effort === 'persistent' || !persistentDeadlineFor(effort)
+                            )).map((effort) => effort === 'persistent' ? (
+                              <PersistentDeadlineMenu
+                                key={effort}
+                                efforts={currentModelConfig.reasoning}
+                                selected={activeReasoningEffort}
+                                onSelect={chooseEffort}
+                              />
+                            ) : (
                               <DropdownMenuItem
                                 key={effort}
                                 active={effort === activeReasoningEffort}
@@ -2411,11 +2497,7 @@ export function Composer({
                                     {effort === activeReasoningEffort && <Check size={13} />}
                                   </span>
                                 )}
-                                onClick={() => {
-                                  setReasoningEffort(effort);
-                                  if (persistState) writePersistedReasoningEffort(currentModel, effort);
-                                  closeModelMenu();
-                                }}
+                                onClick={() => chooseEffort(effort)}
                               >
                                 {titleCaseEffort(effort)}
                               </DropdownMenuItem>

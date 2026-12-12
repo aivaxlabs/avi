@@ -1,15 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { REASONING_ORDER } from '../shared/model-reasoning.js';
 
 const UNAVAILABLE_DURATION_MS = 10 * 60_000;
-const REASONING_ORDER = Object.freeze([
-  'none',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max',
-]);
 
 const adaptReasoningEffort = (requested, supported) => {
   if (!requested || !Array.isArray(supported) || supported.length === 0) return null;

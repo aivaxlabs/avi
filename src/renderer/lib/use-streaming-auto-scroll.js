@@ -147,12 +147,16 @@ export function useStreamingAutoScroll({
 
   useEffect(() => {
     if (isRunning && !wasRunningRef.current) {
-      followRef.current?.setFollowing(true);
-      continueFollowingAfterFocusRef.current = true;
-      if (pendingRunFocusKeyRef.current === focusKey) {
-        pendingRunFocusKeyRef.current = null;
-      } else {
+      if (focusKey === undefined) {
+        followRef.current?.setFollowing(true);
         followRef.current?.jumpToBottom();
+      } else if (focusKey !== null && pendingRunFocusKeyRef.current === focusKey) {
+        pendingRunFocusKeyRef.current = null;
+        continueFollowingAfterFocusRef.current = true;
+        followRef.current?.setFollowing(true);
+      } else {
+        // Since 2026-12-09, background runs chase only if already following; jumping would discard the focus reserve.
+        followRef.current?.chase();
       }
     }
     wasRunningRef.current = isRunning;

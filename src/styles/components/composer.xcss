@@ -74,6 +74,11 @@
     padding: 0;
     pointer-events: auto;
 
+    // 2026-12-08: The blurred frame traps the menu below the sibling project/usage row.
+    > .composer-stack:has(.model-input-menu, .intelligence-menu) {
+      z-index: 3;
+    }
+
     .composer-main {
       grid-template-columns: auto minmax(0, 1fr) minmax(92px, 230px) auto auto;
       grid-template-areas: "input input input input input"
@@ -953,6 +958,11 @@
 
   .model-reasoning-submenu-holder {
     position: relative;
+
+    &:has(> .model-reasoning-submenu.flip-left)::before {
+      left: -8px;
+      right: auto;
+    }
 
     &::before {
       content: '';

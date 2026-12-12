@@ -18,14 +18,18 @@ const artifacts = join(tmpdir(), '.avi', 'visualizations', timestamp, 'model-set
 await mkdir(artifacts, { recursive: true });
 app.setPath('userData', join(artifacts, 'profile'));
 
-// Renders the ACTUAL SettingsPage on the Models view with mocked data only.
+// Renders the ACTUAL SettingsPage with mocked data only.
 // No database, no providers, no paid AI calls.
 const entry = `
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { SettingsPage } from '/src/renderer/components/SettingsPage.jsx';
+import { themes } from '/src/renderer/lib/themes.js';
+import { readAppearance, saveAppearance } from '/src/renderer/lib/apply-theme.js';
 import '/src/renderer/styles.css';
 window.__calls = [];
+window.__tuningCalls = [];
+window.__themeCalls = [];
 const models = [
   { id: 'openai:gpt-5', name: 'GPT-5', providerId: 'openai', providerName: 'OpenAI', reasoning: ['low', 'medium', 'high'] },
   { id: 'anthropic:claude', name: 'Claude', providerId: 'anthropic', providerName: 'Anthropic', reasoning: [] },
@@ -52,30 +56,44 @@ const tuning = {
   continuationRepliesEnabled: true, automaticCompactionThreshold: 0.9,
   toolOutputLimit: 8192, defaultPermissionMode: 'approve_for_me',
   messageDeliveryMode: 'queue', terminalShell: 'auto', terminalTimeoutSeconds: 30,
-  maxConcurrentSubagents: 128, rubberDuckMaxTurns: 20, logLevel: 'minimal',
+  maxConcurrentSubagents: 128, maxParallelThreads: 10, rubberDuckMaxTurns: 20, logLevel: 'minimal',
 };
 window.chatApp = {
   routers: { list: async () => [] },
-  app: { openExternal: () => {} },
+  app: { openExternal: () => {}, favicon: async () => null },
   context: { folders: async () => [] },
-  tuning: { shells: async () => [] },
+  tuning: { shells: async () => [{ id: 'auto', label: 'Automatic' }] },
   providers: { state: async () => ({}) },
 };
 const root = createRoot(document.getElementById('root'));
-root.render(<SettingsPage
+function Fixture() {
+  const [appearance, setAppearance] = React.useState(() => ({
+    ...readAppearance(), scheme: 'dark', themeId: 'axion', backgroundBlendMode: 'normal', backgroundOpacity: 0.3,
+  }));
+  return <SettingsPage
   providers={[]} providerTypes={[]} tuning={tuning} models={models}
   defaultModels={seedSettings} initialView="default-models"
-  appearance={{ scheme: 'dark' }} backgroundUrl={null} pluginCatalog={{}} desktop={{}}
-  updateState={null} onAppearanceChange={() => {}} onBackgroundSelect={async () => {}}
+  appearance={appearance}
+  backgroundUrl="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" pluginCatalog={{ themes }} desktop={{ sidebarTransparency: false }}
+  updateState={null} onAppearanceChange={(value) => { saveAppearance(value); setAppearance(value); }} onBackgroundSelect={async () => {}}
   onBackgroundRemove={async () => {}} onDesktopChange={async () => {}} onClose={() => {}}
+  onCreateTheme={async (draft) => {
+    window.__themeCalls.push(JSON.parse(JSON.stringify(draft)));
+    if (window.__themeCalls.length === 1) throw new Error('Could not save theme');
+  }}
   onSave={async () => []} onRemove={async () => []} onModelsChange={async () => {}}
   onRoutersChange={async () => {}}
   onSaveDefaultModels={async (settings) => {
     window.__calls.push(['saveDefaultModels', JSON.parse(JSON.stringify(settings))]);
     return { settings, warnings: [] };
   }}
-  onSaveTuning={async (value) => value}
-/>);
+  onSaveTuning={async (value) => {
+    window.__tuningCalls.push(JSON.parse(JSON.stringify(value)));
+    return value;
+  }}
+  />;
+}
+root.render(<Fixture />);
 `;
 
 const desktopChecks = `(async () => {
@@ -170,14 +188,6 @@ const desktopChecks = `(async () => {
   setSelect(fieldSelect(panel('subagents'), 'Large model'), 'openai:gpt-5');
   check('save re-enabled after levels set', saveBtn().disabled === false);
 
-  tab('slider').click();
-  await wait(() => !panel('slider').hidden, 'slider panel opens');
-  check('three intelligence levels render', qa('#models-panel-slider .settings-row-card', panel('slider')).length >= 3, String(qa('#models-panel-slider .settings-row-card').length));
-  const addLevel = qa('button', panel('slider')).filter((b) => b.textContent.includes('Add level'))[0];
-  addLevel.click();
-  await wait(() => qa('#models-panel-slider .settings-row-card').length >= 4, 'level added');
-  qa('button[aria-label="Remove level 4"]', panel('slider'))[0].click();
-  await wait(() => qa('#models-panel-slider .settings-row-card').length <= 4, 'level removed');
 
   tab('rules').click();
   await wait(() => !panel('rules').hidden, 'rules panel reopens');
@@ -217,6 +227,51 @@ const desktopChecks = `(async () => {
   await wait(() => !panel('rules').hidden, 'rules check before save');
   controlsInsideCards('desktop rules');
 
+  tab('slider').click();
+  await wait(() => !panel('slider').hidden, 'slider visible');
+  const levels = () => qa('.slider-level', panel('slider'));
+  const levelSelect = (index, selectIndex) => levels()[index].querySelectorAll('select')[selectIndex];
+  const levelButton = (label) => panel('slider').querySelector('button[aria-label="' + label + '"]');
+  const addLevel = () => qa('button', panel('slider')).find((button) => button.textContent.trim() === 'Add level');
+  check('three slider levels render', levels().length === 3);
+  check('each level has two selects and one drag handle', levels().every((level) => qa('select', level).length === 2 && qa('[draggable="true"]', level).length === 1));
+  check('level controls are labeled', Boolean(levelButton('Move level 1 up') && levelButton('Move level 1 down') && levelButton('Remove level 1') && addLevel()));
+  check('minimum prevents removal', levels().every((_, index) => levelButton('Remove level ' + (index + 1)).disabled));
+  check('empty GPT effort displays Medium', /medium/i.test(levelSelect(0, 1).selectedOptions[0].textContent));
+  setSelect(levelSelect(0, 1), 'low');
+  await wait(() => levelSelect(0, 1).value === 'low', 'slider effort changed');
+  levelButton('Move level 1 down').click();
+  await wait(() => levelSelect(0, 0).value === 'anthropic:claude', 'slider moved down');
+  levelButton('Move level 2 up').click();
+  await wait(() => levelSelect(0, 0).value === 'openai:gpt-5', 'slider moved up');
+  addLevel().click();
+  await wait(() => levels().length === 4, 'blank slider level added');
+  check('empty slider level disables save', saveBtn().disabled);
+  levelButton('Remove level 4').click();
+  await wait(() => levels().length === 3, 'blank slider level removed without confirmation');
+  check('blank removal does not open confirmation', !document.querySelector('dialog[open], [role="alertdialog"]'));
+  addLevel().click();
+  await wait(() => levels().length === 4, 'duplicate test level added');
+  setSelect(levelSelect(3, 0), 'openai:gpt-5');
+  await wait(() => levelSelect(3, 0).value === 'openai:gpt-5', 'duplicate model selected');
+  setSelect(levelSelect(3, 1), 'low');
+  await wait(() => saveBtn().disabled, 'duplicate level disables save');
+  setSelect(levelSelect(3, 0), '@fast-fallback');
+  await wait(() => levelSelect(3, 0).value === '@fast-fallback', 'unique model selected');
+  setSelect(levelSelect(3, 1), '');
+  await wait(() => !saveBtn().disabled, 'unique slider level enables save');
+  const handle = levels()[3].querySelector('[draggable="true"]');
+  const drag = { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() };
+  handle.dispatchEvent(new DragEvent('dragstart', drag));
+  await new Promise(requestAnimationFrame);
+  levels()[1].dispatchEvent(new DragEvent('dragover', drag));
+  levels()[1].dispatchEvent(new DragEvent('drop', drag));
+  await wait(() => levelSelect(1, 0).value === '@fast-fallback', 'drag across two levels');
+  key(handle, 'ArrowDown');
+  await wait(() => levelSelect(2, 0).value === '@fast-fallback', 'keyboard reorder');
+  tab('rules').click();
+  await wait(() => !panel('rules').hidden, 'rules restored');
+
   saveBtn().click();
   await wait(() => window.__calls.length === 1, 'save callback fired');
   await wait(() => saveBtn().textContent.includes('Saved'), 'saved label');
@@ -228,9 +283,196 @@ const desktopChecks = `(async () => {
   check('save carries edited rule', payload.rules[0].modelId === 'openai:gpt-5' && payload.rules[0].role === 'main' && payload.rules[0].instructions === 'Behave well\\nAlways', JSON.stringify(payload.rules[0]));
   check('save preserves unavailable rule', payload.rules[1].modelId === 'ghost:model' && payload.rules[1].role === 'bot' && payload.rules[1].instructions === 'Hidden', JSON.stringify(payload.rules[1]));
   check('save carries new rule', payload.rules[2].modelId === 'openai:gpt-5' && payload.rules[2].role === 'all' && payload.rules[2].instructions === 'Dup check', JSON.stringify(payload.rules[2]));
-  check('save carries slider levels', payload.intelligence.levels.length === 3, String(payload.intelligence.levels.length));
+  check('save carries slider levels in edited order', JSON.stringify(payload.intelligence.levels.map((level) => [level.modelId, level.reasoningEffort])) === JSON.stringify([
+    ['openai:gpt-5', 'low'], ['anthropic:claude', null], ['@fast-fallback', null], ['openai:gpt-5', 'high'],
+  ]), JSON.stringify(payload.intelligence.levels));
   check('save button shows Saved', saveBtn().textContent.includes('Saved'), saveBtn().textContent.trim());
   if (fails.length) throw new Error('Model settings defects:\\n- ' + fails.join('\\n- '));
+  return true;
+})()`;
+
+const personalizationChecks = `(async () => {
+  const wait = async (predicate, label) => { for (let i = 0; i < 200; i++) { if (predicate()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error('UI timeout: ' + label); };
+  const qa = (selector, scope = document) => Array.from(scope.querySelectorAll(selector));
+  const fails = [];
+  const check = (name, condition) => { if (!condition) fails.push(name); };
+  const tab = (id) => document.getElementById('personalization-tab-' + id);
+  const panel = (id) => document.getElementById('personalization-panel-' + id);
+  const tablist = () => document.querySelector('[role="tablist"][aria-label="Personalization"]');
+  const field = (scope, label) => qa('label', scope).find((element) => qa('span, strong', element).some((text) => text.textContent.trim() === label));
+  const select = (scope, label) => field(scope, label)?.querySelector('select');
+  const setSelect = (element, value) => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(element, value);
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const key = (element, name) => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+  const isVisible = (element) => Boolean(element && element.getClientRects().length);
+  const selected = async (id) => {
+    await wait(() => tab(id)?.getAttribute('aria-selected') === 'true', id + ' selected');
+    check(id + ' is the only visible panel', ['personality', 'theme', 'background'].every((name) => isVisible(panel(name)) === (name === id)));
+    check(id + ' is the only tab in tab order', ['personality', 'theme', 'background'].every((name) => tab(name).tabIndex === (name === id ? 0 : -1)));
+  };
+
+  qa('button').find((button) => button.textContent.trim() === 'Personalization').click();
+  await wait(() => tablist() && tab('personality') && tab('theme') && tab('background'), 'personalization tabs');
+  check('three labeled tabs', JSON.stringify(qa('[role="tab"]', tablist()).map((element) => element.textContent.trim())) === JSON.stringify(['Personality', 'Theme', 'Background']));
+  check('tabs and panels are linked', ['personality', 'theme', 'background'].every((id) => tab(id).getAttribute('aria-controls') === panel(id).id && panel(id).getAttribute('aria-labelledby') === tab(id).id));
+  await selected('personality');
+  check('personality and verbosity controls are visible in Personality', isVisible(select(panel('personality'), 'Personality')) && isVisible(select(panel('personality'), 'Verbosity')));
+  const save = document.querySelector('.settings-actions .button.primary');
+  check('one page-level Save', qa('.settings-actions .button.primary').length === 1 && save.textContent.trim() === 'Save changes');
+  setSelect(select(panel('personality'), 'Personality'), 'friendly');
+  setSelect(select(panel('personality'), 'Verbosity'), 'high');
+  await wait(() => select(panel('personality'), 'Personality').value === 'friendly' && select(panel('personality'), 'Verbosity').value === 'high', 'tuning draft edited');
+
+  tab('personality').focus();
+  key(tab('personality'), 'ArrowRight');
+  await selected('theme');
+  check('ArrowRight moves focus', document.activeElement === tab('theme'));
+  check('theme controls are visible in Theme', isVisible(select(panel('theme'), 'Color mode')) && isVisible(field(panel('theme'), 'Transparent sidebar')?.querySelector('input')) && isVisible(panel('theme').querySelector('.appearance-theme-card')));
+  check('background controls are not visible in Theme', !isVisible(panel('background').querySelector('.appearance-background-select')));
+
+  key(tab('theme'), 'End');
+  await selected('background');
+  check('End moves focus', document.activeElement === tab('background'));
+  check('background controls are visible in Background', isVisible(panel('background').querySelector('.appearance-background-select')) && isVisible(select(panel('background'), 'Blend mode')) && isVisible(panel('background').querySelector('#chat-background-opacity')));
+  check('theme controls are not visible in Background', !isVisible(select(panel('theme'), 'Color mode')));
+
+  const fit = select(panel('background'), 'Image fit');
+  const position = select(panel('background'), 'Image position');
+  const image = panel('background').querySelector('.chat-background-image');
+  check('image fit choices are labeled', isVisible(fit) && JSON.stringify(qa('option', fit).map((option) => [option.textContent.trim(), option.value])) === JSON.stringify([['Cover', 'cover'], ['Fit', 'fit'], ['None', 'none']]));
+  check('image position choices are labeled', isVisible(position) && JSON.stringify(qa('option', position).map((option) => [option.textContent.trim(), option.value])) === JSON.stringify([['Centered', 'centered'], ['Right', 'right'], ['Left', 'left']]));
+  check('background preview has an image layer', Boolean(image));
+  if (fit && position && image) {
+    const mockImage = new Image();
+    mockImage.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+    await mockImage.decode();
+    check('preview uses a valid mock image', mockImage.naturalWidth > 0 && getComputedStyle(image).backgroundImage.includes('data:image/gif'));
+    const styleMatches = (size, repeat, x) => {
+      const style = getComputedStyle(image);
+      return style.backgroundSize === size && style.backgroundRepeat === repeat && style.backgroundPositionX === x && style.backgroundPositionY === '50%';
+    };
+    check('default background is covered and centered', fit.value === 'cover' && position.value === 'centered' && styleMatches('cover', 'no-repeat', '50%'));
+    setSelect(fit, 'fit');
+    await wait(() => fit.value === 'fit' && styleMatches('contain', 'no-repeat', '50%'), 'fit background preview');
+    setSelect(position, 'right');
+    await wait(() => position.value === 'right' && styleMatches('contain', 'no-repeat', '100%'), 'right background preview');
+    setSelect(fit, 'none');
+    await wait(() => fit.value === 'none' && styleMatches('auto', 'repeat', '100%'), 'repeated background preview');
+    setSelect(position, 'left');
+    await wait(() => position.value === 'left' && styleMatches('auto', 'repeat', '0%'), 'left background preview');
+
+    const { readAppearance, saveAppearance } = await import('/src/renderer/lib/apply-theme.js');
+    const { THEMES_STORAGE_KEY } = await import('/src/renderer/lib/themes.js');
+    const saved = localStorage.getItem(THEMES_STORAGE_KEY);
+    try {
+      const selectedAppearance = readAppearance();
+      check('appearance changes persist through save and read', selectedAppearance.backgroundFit === 'none' && selectedAppearance.backgroundPosition === 'left');
+      localStorage.removeItem(THEMES_STORAGE_KEY);
+      const missing = readAppearance();
+      check('missing appearance uses image defaults', missing.backgroundFit === 'cover' && missing.backgroundPosition === 'centered');
+      saveAppearance({ backgroundFit: 'invalid', backgroundPosition: 'invalid' });
+      const invalid = readAppearance();
+      check('invalid appearance uses image defaults', invalid.backgroundFit === 'cover' && invalid.backgroundPosition === 'centered');
+      saveAppearance({ backgroundFit: 'fit', backgroundPosition: 'right' });
+      const valid = readAppearance();
+      check('valid appearance round trips', valid.backgroundFit === 'fit' && valid.backgroundPosition === 'right');
+    } finally {
+      if (saved === null) localStorage.removeItem(THEMES_STORAGE_KEY);
+      else localStorage.setItem(THEMES_STORAGE_KEY, saved);
+    }
+  }
+  key(tab('background'), 'ArrowRight');
+  await selected('personality');
+  check('ArrowRight wraps focus', document.activeElement === tab('personality'));
+  key(tab('personality'), 'ArrowLeft');
+  await selected('background');
+  check('ArrowLeft wraps focus', document.activeElement === tab('background'));
+  key(tab('background'), 'Home');
+  await selected('personality');
+  check('Home moves focus', document.activeElement === tab('personality'));
+  check('draft survives tab switches', select(panel('personality'), 'Personality').value === 'friendly' && select(panel('personality'), 'Verbosity').value === 'high');
+  check('tab changes do not save', window.__tuningCalls.length === 0);
+  tab('theme').click();
+  await selected('theme');
+  check('clicking a tab does not save', window.__tuningCalls.length === 0);
+  check('same page-level Save remains available', document.querySelector('.settings-actions .button.primary') === save);
+  await wait(() => !save.disabled, 'tuning Save enabled');
+  save.click();
+  await wait(() => window.__tuningCalls.length === 1, 'explicit tuning save');
+  check('Save persists retained draft', window.__tuningCalls[0].personality === 'friendly' && window.__tuningCalls[0].verbosity === 'high');
+  if (fails.length) throw new Error('Personalization settings defects:\\n- ' + fails.join('\\n- '));
+  return true;
+})()`;
+
+const openThemeCreator = `(async () => {
+  const wait = async (predicate, label) => { for (let i = 0; i < 200; i++) { if (predicate()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error('UI timeout: ' + label); };
+  const opener = Array.from(document.querySelectorAll('#personalization-panel-theme button')).find((button) => button.textContent.trim() === 'Create theme');
+  if (!opener || opener.getAttribute('aria-haspopup') !== 'dialog') throw new Error('Create theme opener missing or not labeled as a dialog');
+  opener.focus();
+  opener.click();
+  await wait(() => document.querySelector('dialog.theme-creator-dialog[open]'), 'theme creator dialog');
+  const dialog = document.querySelector('dialog.theme-creator-dialog[open]');
+  if (document.getElementById(dialog.getAttribute('aria-labelledby'))?.textContent.trim() !== 'Create theme') throw new Error('Theme creator dialog has the wrong accessible name');
+  await wait(() => document.activeElement === Array.from(dialog.querySelectorAll('label')).find((label) => label.textContent.includes('Theme name'))?.control, 'theme name receives initial focus');
+  return true;
+})()`;
+
+const themeCreatorChecks = `(async () => {
+  const wait = async (predicate, label) => { for (let i = 0; i < 200; i++) { if (predicate()) return; await new Promise((r) => setTimeout(r, 20)); } throw new Error('UI timeout: ' + label); };
+  const check = (condition, message) => { if (!condition) throw new Error(message); };
+  const opener = Array.from(document.querySelectorAll('#personalization-panel-theme button')).find((button) => button.textContent.trim() === 'Create theme');
+  await wait(() => !document.querySelector('dialog.theme-creator-dialog[open]'), 'Escape closes theme creator');
+  await wait(() => document.activeElement === opener, 'focus restored after Escape');
+  check(window.__themeCalls.length === 0, 'Escape must not save a theme');
+  opener.click();
+  await wait(() => document.querySelector('dialog.theme-creator-dialog[open]'), 'theme creator reopened');
+  const dialog = document.querySelector('dialog.theme-creator-dialog[open]');
+  const control = (label) => Array.from(dialog.querySelectorAll('label')).find((element) => element.textContent.trim().startsWith(label))?.control;
+  const name = control('Theme name');
+  const font = control('Interface font');
+  const accent = control('Accent color');
+  const contrast = control('Contrast');
+  check(name && font && accent && contrast, 'Theme creator fields must have accessible labels');
+  const preview = dialog.querySelector('.theme-creator-preview');
+  const modes = dialog.querySelector('[role="group"][aria-label="Preview color mode"]');
+  const mode = (text) => Array.from(modes.querySelectorAll('button')).find((button) => button.textContent.trim() === text);
+  const token = (name) => preview.style.getPropertyValue(name);
+  const setInput = (element, value) => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const initialAccent = token('--primary-color');
+  const initialBorder = token('--border-color');
+  const save = dialog.querySelector('button[type="submit"]');
+  check(save.disabled, 'An empty name must disable saving');
+  setInput(name, '  My theme  ');
+  Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(font, 'serif');
+  font.dispatchEvent(new Event('change', { bubbles: true }));
+  setInput(accent, '#aa3366');
+  setInput(contrast, '80');
+  await wait(() => !save.disabled && contrast.getAttribute('aria-valuetext') === '80%' && token('--font-ui').includes('Georgia') && token('--primary-color') !== initialAccent && token('--border-color') !== initialBorder, 'draft updates preview');
+  check(mode('Dark').getAttribute('aria-pressed') === 'true', 'Preview should start in the selected dark mode');
+  const darkSurface = token('--background-1');
+  mode('Light').click();
+  await wait(() => mode('Light').getAttribute('aria-pressed') === 'true' && token('--background-1') !== darkSurface, 'light preview');
+  const lightSurface = token('--background-1');
+  mode('Dark').click();
+  await wait(() => mode('Dark').getAttribute('aria-pressed') === 'true' && token('--background-1') === darkSurface, 'dark preview');
+  mode('Light').click();
+  await wait(() => token('--background-1') === lightSurface, 'light preview restored');
+  save.click();
+  await wait(() => dialog.querySelector('[role="alert"]')?.textContent.includes('Could not save theme'), 'theme save error');
+  check(dialog.open && name.value === '  My theme  ' && font.value === 'serif' && accent.value === '#aa3366' && contrast.value === '80', 'Save failure must retain the full draft');
+  check(mode('Light').getAttribute('aria-pressed') === 'true' && !save.disabled, 'Save failure must retain the preview and allow retry');
+  const expected = { name: 'My theme', font: 'serif', accent: '#aa3366', contrast: 80 };
+  check(JSON.stringify(window.__themeCalls[0]) === JSON.stringify(expected), 'First save must receive the validated draft');
+  save.click();
+  await wait(() => window.__themeCalls.length === 2 && !document.querySelector('dialog.theme-creator-dialog[open]'), 'theme save retry');
+  await wait(() => document.activeElement === opener, 'focus restored after successful save');
+  check(JSON.stringify(window.__themeCalls[1]) === JSON.stringify(expected), 'Retry must submit the retained draft');
   return true;
 })()`;
 
@@ -243,6 +485,17 @@ const narrowChecks = `(async () => {
   const rect = tablist.getBoundingClientRect();
   check('narrow: tablist visible', rect.width > 0 && rect.height > 0, rect.width + 'x' + rect.height);
   check('narrow: tabs wrap without horizontal overflow', tablist.scrollWidth <= tablist.clientWidth + 1, 'scroll=' + tablist.scrollWidth + ' client=' + tablist.clientWidth);
+  document.getElementById('models-tab-slider').click();
+  await wait(() => !document.getElementById('models-panel-slider').hidden, 'slider visible narrow');
+  const slider = document.getElementById('models-panel-slider');
+  check('narrow: slider has no horizontal overflow', slider.scrollWidth <= slider.clientWidth + 1);
+  slider.querySelectorAll('.slider-level').forEach((level, index) => {
+    const bounds = level.getBoundingClientRect();
+    level.querySelectorAll('select, button, [draggable="true"]').forEach((control) => {
+      const box = control.getBoundingClientRect();
+      check('narrow: level ' + (index + 1) + ' control fits', box.left >= bounds.left - 2 && box.right <= bounds.right + 2 && box.right <= innerWidth + 1);
+    });
+  });
   document.getElementById('models-tab-rules').click();
   await wait(() => !document.getElementById('models-panel-rules').hidden, 'rules visible narrow');
   const visible = ['auxiliary', 'subagents', 'rules', 'slider'].filter((id) => !document.getElementById('models-panel-' + id).hidden);
@@ -293,6 +546,18 @@ const captureGate = `(async () => {
 })()`;
 
 let server;
+const backgroundPickerLayout = `(() => {
+  const card = document.querySelector('.appearance-background-card');
+  const cardBounds = card.getBoundingClientRect();
+  return [...card.querySelectorAll('.appearance-background-actions button')].map((button) => {
+    const bounds = button.getBoundingClientRect();
+    return {
+      label: button.textContent.trim(),
+      fits: bounds.width > 0 && bounds.left >= cardBounds.left && bounds.right <= cardBounds.right,
+    };
+  });
+})()`;
+
 let testWindow;
 const timeout = setTimeout(() => app.exit(2), 150000);
 app.whenReady().then(async () => {
@@ -343,7 +608,29 @@ app.whenReady().then(async () => {
     console.log('Desktop capture gate:', JSON.stringify(desktopGate));
     await new Promise((resolve) => setTimeout(resolve, 600));
     writeFileSync(join(artifacts, 'settings-models-rules-desktop.png'), (await testWindow.capturePage()).toPNG());
-    testWindow.setSize(430, 800);
+    await testWindow.webContents.executeJavaScript(`(async () => {
+      const root = document.documentElement;
+      window.__sliderCaptureAppearance = { theme: root.getAttribute('data-theme'), scheme: root.getAttribute('data-color-scheme') };
+      document.getElementById('models-tab-slider').click();
+      root.setAttribute('data-theme', 'axion');
+      root.setAttribute('data-color-scheme', 'light');
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    writeFileSync(join(artifacts, 'settings-models-slider-axion-light-desktop.png'), (await testWindow.capturePage()).toPNG());
+    await testWindow.webContents.executeJavaScript(`(async () => {
+      document.documentElement.setAttribute('data-theme', 'code');
+      document.documentElement.setAttribute('data-color-scheme', 'dark');
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    writeFileSync(join(artifacts, 'settings-models-slider-code-dark-desktop.png'), (await testWindow.capturePage()).toPNG());
+    await testWindow.webContents.executeJavaScript(`(() => {
+      document.documentElement.setAttribute('data-theme', window.__sliderCaptureAppearance.theme);
+      document.documentElement.setAttribute('data-color-scheme', window.__sliderCaptureAppearance.scheme);
+      document.getElementById('models-tab-rules').click();
+    })()`);
+    testWindow.setContentSize(430, 800);
     await new Promise((resolve) => setTimeout(resolve, 400));
     assert.equal(await testWindow.webContents.executeJavaScript(narrowChecks), true);
     console.log('Narrow model settings UI tests passed.');
@@ -354,6 +641,28 @@ app.whenReady().then(async () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     writeFileSync(join(artifacts, 'settings-models-rules-narrow.png'), (await testWindow.capturePage()).toPNG());
     console.log(`Screenshots: ${artifacts}`);
+    assert.equal(await testWindow.webContents.executeJavaScript(personalizationChecks), true);
+    console.log('Personalization settings UI tests passed.');
+    assert.equal(await testWindow.webContents.executeJavaScript(openThemeCreator), true);
+    testWindow.focus();
+    testWindow.webContents.focus();
+    testWindow.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+    testWindow.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+    assert.equal(await testWindow.webContents.executeJavaScript(themeCreatorChecks), true);
+    console.log('Theme creator UI tests passed.');
+    await testWindow.webContents.executeJavaScript("document.getElementById('personalization-tab-background').click()");
+    for (const width of [1000, 430]) {
+      testWindow.setContentSize(width, 800);
+      const layout = await testWindow.webContents.executeJavaScript(`(async () => {
+        while (innerWidth !== ${width}) await new Promise(requestAnimationFrame);
+        return ${backgroundPickerLayout};
+      })()`);
+      assert.deepEqual(layout, [
+        { label: 'Change image', fits: true },
+        { label: 'Remove', fits: true },
+      ], `Image picker actions fit inside the card at ${width} px`);
+    }
+    console.log('Background image picker layout tests passed.');
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

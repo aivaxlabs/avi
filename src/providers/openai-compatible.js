@@ -1,5 +1,6 @@
 import { fileBase64JsonValue, sendJsonRequest } from '../main/json-request-body.js';
 import { applyCustomJson, defineProvider, prepareProviderInvocation } from '../main/provider-api.js';
+import { PERSISTENT_DEADLINE } from '../shared/model-reasoning.js';
 
 function resolveMediaContent(item) {
   const media = item[item.type];
@@ -181,8 +182,23 @@ function serializeTools(tools) {
   }));
 }
 
+const expiredDeadlineMessage = 'The Persistent deadline expired. Send a new message to continue.';
+
+function latestDeadline(toolHistory) {
+  for (let index = toolHistory.length - 1; index >= 0; index--) {
+    const deadline = toolHistory[index].continuation?.findLast((item) => item.type === 'reasoning_deadline');
+    if (deadline) return deadline;
+  }
+}
+
 export const responsesApi = {
   requiresTerminalEvent: true,
+  continuationAfterCompaction({ reasoningEffort, toolHistory, previous }) {
+    if (reasoningEffort !== 'persistent') return;
+    // 2026-12-11: the summary replaces tool rounds, not the server's absolute cutoff.
+    const deadline = latestDeadline(toolHistory);
+    return deadline ? [deadline] : previous;
+  },
   async createBody({
     provider,
     model,
@@ -194,15 +210,24 @@ export const responsesApi = {
   }) {
     const prepared = await prepareProviderInvocation(invocationContext);
     const serializedTools = serializeTools(tools);
-    const reasoningReuse = provider.reasoningReuse || 'metadata';
+    const persistent = reasoningEffort === 'persistent';
+    const reasoningReuse = persistent ? 'metadata' : provider.reasoningReuse || 'metadata';
+    const compacted = persistent ? invocationContext?.compactedContinuation : null;
+    const deadline = persistent && (latestDeadline(toolHistory) ?? compacted?.[0]);
+    if (deadline && Date.parse(deadline.deadline) <= Date.now()) {
+      const error = new Error(expiredDeadlineMessage);
+      error.code = 'reasoning_deadline_exceeded';
+      throw error;
+    }
 
-    return applyCustomJson({
+    const body = applyCustomJson({
       model: model.modelId,
       ...inferenceRequestFields(model),
       ...(model.context?.output ? { max_output_tokens: model.context.output } : {}),
       ...(prepared.dynamicContext ? { instructions: prepared.dynamicContext } : {}),
       input: [
         ...messages.flatMap((message) => toResponsesInput(message, model, reasoningReuse)),
+        ...(compacted ?? []),
         ...toolHistory.flatMap((round) => {
           const continuation = reasoningReuse === 'metadata' ? round.continuation ?? [] : [];
           const assistantText = reasoningReuse === 'think' && round.reasoningContent
@@ -262,9 +287,27 @@ export const responsesApi = {
         : {}),
       stream: true,
       store: false,
-      ...reasoningRequestFields(reasoningEffort, provider.reasoningFormat, 'modern'),
+      ...reasoningRequestFields(persistent ? null : reasoningEffort, provider.reasoningFormat, 'modern'),
       ...(model.serviceTier ? { service_tier: model.serviceTier } : {}),
     }, provider, model);
+    if (!persistent) return body;
+
+    // 2026-12-11: custom JSON can specify a fixed effort or truncation, both incompatible with Persistent.
+    delete body.reasoning_effort;
+    delete body.truncation;
+    body.store = false;
+    body.reasoning = {
+      ...body.reasoning,
+      experimental: {
+        ...body.reasoning?.experimental,
+        persistent: { deadline: PERSISTENT_DEADLINE },
+      },
+    };
+    delete body.reasoning.effort;
+    body.include = [...new Set([...(body.include ?? []), 'reasoning.encrypted_content'])];
+    body.tools ??= [];
+    if (!body.tools.some((tool) => tool.type === 'clock')) body.tools.push({ type: 'clock' });
+    return body;
   },
   eventsFrom(payload) {
     if (payload?.type === 'response.output_text.delta' && payload.delta) {
@@ -342,12 +385,14 @@ export const responsesApi = {
         events.push({ type: 'usage', usage: normalizeUsage(usage) });
       }
       if (payload.type === 'response.incomplete') {
+        const reason = payload.response?.incomplete_details?.reason;
+        const expired = reason === 'reasoning_deadline_exceeded';
         events.push({
           type: 'error',
-          code: 'response_incomplete',
-          message:
-            payload.response?.incomplete_details?.reason
-            ?? 'The provider returned an incomplete response.',
+          code: expired ? reason : 'response_incomplete',
+          message: expired
+            ? expiredDeadlineMessage
+            : reason ?? 'The provider returned an incomplete response.',
         });
       } else {
         events.push({ type: 'stream-complete', status: payload.type });

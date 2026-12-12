@@ -15,6 +15,7 @@ import {
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BlobAvatar } from './BlobAvatar.jsx';
+import { ChatBackground } from './ChatBackground.jsx';
 import { ChatFind } from './ChatFind.jsx';
 import { Composer } from './Composer.jsx';
 import { FocusedMessages } from './FocusedMessages.jsx';
@@ -273,6 +274,8 @@ export const ChatView = memo(function ChatView({
   emptyBackgroundEnabled = true,
   emptyBackgroundThemeKey,
   backgroundUrl = null,
+  backgroundFit,
+  backgroundPosition,
   backgroundBlendMode = 'screen',
   backgroundOpacity = 0.2,
 }) {
@@ -930,14 +933,12 @@ export const ChatView = memo(function ChatView({
     >
       <ChatFind key={currentConversation?.id ?? 'draft'} scrollRef={scrollRef} conversationId={currentConversation?.id} compact={compact} hasMore={hasOlderMessages || historyHasMore} loading={historyLoading} onLoadMore={loadOlderMessages} />
       {!compact && backgroundUrl && (
-        <div
-          className="chat-background-image"
-          style={{
-            backgroundImage: `url(${JSON.stringify(backgroundUrl)})`,
-            mixBlendMode: backgroundBlendMode,
-            opacity: backgroundOpacity,
-          }}
-          aria-hidden="true"
+        <ChatBackground
+          url={backgroundUrl}
+          fit={backgroundFit}
+          position={backgroundPosition}
+          blendMode={backgroundBlendMode}
+          opacity={backgroundOpacity}
         />
       )}
       {!compact && emptyBackgroundEnabled && (

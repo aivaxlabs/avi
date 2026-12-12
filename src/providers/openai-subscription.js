@@ -20,6 +20,7 @@ import {
   traceError,
   traceVerbose,
 } from '../main/trace-log.js';
+import { persistentDeadlineFor, persistentDeadlines } from '../shared/model-reasoning.js';
 import { responsesApi } from './openai-compatible.js';
 
 const AUTH_BASE_URL = 'https://auth.openai.com';
@@ -40,6 +41,8 @@ const signedOutProviders = new Set();
 
 const THROUGH_MAX_REASONING = ['low', 'medium', 'high', 'xhigh', 'max'];
 
+const ASTRA_63_REASONING = [...THROUGH_MAX_REASONING, ...persistentDeadlines.map(({ effort }) => effort)];
+
 const modelDefinitions = [
   {
     id: 'gpt-6.2-astra',
@@ -58,6 +61,26 @@ const modelDefinitions = [
     description: 'Most capable model for demanding projects across code, apps, and research with extended context.',
     context: { input: 872_000, output: 128_000 },
     reasoning: THROUGH_MAX_REASONING,
+    imageInput: true,
+    fast: true,
+  },
+  {
+    id: 'gpt-6.3-astra',
+    modelId: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra',
+    description: 'Reasoning model for complex coding, visual design, and research.',
+    context: { input: 272_000, output: 128_000 },
+    reasoning: ASTRA_63_REASONING,
+    imageInput: true,
+    fast: true,
+  },
+  {
+    id: 'gpt-6.3-astra-1m',
+    modelId: 'gpt-6.3-astra',
+    name: 'GPT-6.3 Astra (1M)',
+    description: 'Reasoning model for complex coding, visual design, and research with extended context.',
+    context: { input: 872_000, output: 128_000 },
+    reasoning: ASTRA_63_REASONING,
     imageInput: true,
     fast: true,
   },
@@ -214,7 +237,7 @@ export const openAiSubscriptionProviderType = defineProvider({
     connection: 'managed',
     models: 'managed',
     modelsDescription:
-      'GPT-6.2 Astra and Sol, GPT-6.1 Sol, and GPT-6 Astra, Sol, and Luna (standard and 1M); GPT-6.1 Terra; '
+      'GPT-6.3 Astra, GPT-6.2 Astra and Sol, GPT-6.1 Sol, and GPT-6 Astra, Sol, and Luna (standard and 1M); GPT-6.1 Terra; '
       + 'GPT-5.6 Sol, Terra, and Luna. Supported models also include Fast variants.',
     fields: [{
       id: 'imageTool',
@@ -229,6 +252,30 @@ export const openAiSubscriptionProviderType = defineProvider({
     }],
   },
   ...responsesApi,
+  async createBody(options) {
+    const budget = persistentDeadlineFor(options.reasoningEffort);
+    if (!budget) return responsesApi.createBody(options);
+
+    // 2026-12-11: Codex resolves Persistent to disabled and supplies time as developer context.
+    // The public API's hosted clock fails with HTTP 400 on /backend-api/codex/responses.
+    const now = Date.now();
+    const deadline = (options.invocationContext?.turnStartedAt ?? now) + budget.durationMs;
+    if (now >= deadline) {
+      const error = new Error('The Persistent deadline expired. Send a new message to continue.');
+      error.code = 'reasoning_deadline_exceeded';
+      throw error;
+    }
+    const body = await responsesApi.createBody({
+      ...options,
+      reasoningEffort: 'disabled',
+    });
+    body.include = ['reasoning.encrypted_content'];
+    body.input.push({
+      role: 'developer',
+      content: `Persistent mode: work toward the user's goal, check progress and retry when useful. Finish when done or blocked; do not wait for the deadline. Current time: ${new Date(now).toISOString()}. Deadline: ${new Date(deadline).toISOString()}.`,
+    });
+    return body;
+  },
   getContributions: getOpenAiSubscriptionContributions,
   request: requestOpenAiSubscription,
   getState: getOpenAiSubscriptionState,

@@ -1,3 +1,5 @@
+import { persistentDeadlineFor } from '../../shared/model-reasoning.js';
+
 export const intelligenceLevelLimits = Object.freeze({ min: 3, max: 10 });
 
 const fastModelNamePattern = /(?:\(\s*fast\s*\)|\s-\s*fast\b)\s*/gi;
@@ -9,6 +11,8 @@ export function splitFastModelName(name) {
 }
 
 export function titleCaseEffort(effort) {
+  const deadline = persistentDeadlineFor(effort);
+  if (deadline) return `Persistent - ${deadline.label}`;
   return typeof effort === 'string' && effort
     ? effort[0].toUpperCase() + effort.slice(1)
     : effort;

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mediaSizeLimitOptions } from '../shared/attachments.js';
-import { REASONING_EFFORTS, normalizeProviderHarness } from './provider-api.js';
+import { modelReasoningOptions } from '../shared/model-reasoning.js';
+import { normalizeProviderHarness } from './provider-api.js';
 import { traceError, traceVerbose } from './trace-log.js';
 import { withRequestDiagnostics, reportRequestFailure, captureResponse } from './request-diagnostics.js';
 import { storeConversationMedia } from './storage/media-store.js';
@@ -799,7 +800,7 @@ export class ModelProviderRegistry {
                 input: inputContext,
                 output: outputContext,
               },
-              reasoning: REASONING_EFFORTS.filter((effort) => model?.reasoning?.includes(effort)),
+              reasoning: modelReasoningOptions(interfaceId).filter((effort) => model?.reasoning?.includes(effort)),
               ...(model?.mediaSizeLimit !== undefined ? { mediaSizeLimit: model.mediaSizeLimit } : {}),
               ...(customJson ? { customJson } : {}),
               ...modelFields,
