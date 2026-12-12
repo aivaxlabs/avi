@@ -68,6 +68,7 @@ Identify:
 - applications, services, packages, libraries, and platform-specific code;
 - entry points and the main runtime or request/data flow;
 - boundaries between UI, domain logic, persistence, integrations, infrastructure, and generated artifacts;
+- shared components, helpers, extensions, and recurring conventions in each area, checking definitions and actual usage;
 - authoritative build, development, formatting, lint, typecheck, test, packaging, and migration commands;
 - where tests live and how focused validation is normally run;
 - high-risk or non-obvious constraints, including external services and required execution environments.
@@ -164,7 +165,7 @@ Nested guidance refines the parent. Do not restate project-wide commands or rule
 
 ### 6. Generate or refresh the Code Map
 
-Use the project discovery from step 2. Create or refresh `<workspace>/AGENTS.CodeMap.md` only when you find project-owned source code, including maintained scripts or infrastructure code. Refresh an expired map by rechecking its facts and links, not by changing dates alone. A current, accurate map can stay unchanged unless the user requests a refresh. Preserve accurate manual additions.
+Use the project discovery from step 2. Create or refresh `<workspace>/AGENTS.CodeMap.md` only when you find project-owned source code, including maintained scripts or infrastructure code. Refresh expired or inaccurate maps. Convert older maps to the list format below, even if still valid. Recheck facts and links before renewing dates. Preserve accurate manual additions and any explicit `embeddable: false`. Leave a current, accurate map already in this format unchanged unless the user requests a refresh.
 
 Use this frontmatter, replacing the example dates with the actual UTC date of generation or review and the expiration date (30 calendar days later unless the user specifies a different validity period):
 
@@ -179,13 +180,38 @@ valid-until: 2026-01-31
 
 Use `YYYY-MM-DD`. `valid-until` is inclusive. These dates are Code Map metadata, not general instruction settings.
 
-Under `# Code Map`, document the following with repository-relative paths and links to authoritative sources:
+Under `# Code Map`, use the heading and plain labels below. Make the lists extensive, not the bullets: cover every relevant area with one short fact, rule, or use per line. Use flat `-` lists, not tables, paragraphs, or nested outlines. Follow this example's format, not its content or length. Omit empty groups.
 
-- **Code layout:** APIs/routes, controllers/handlers, services/domain logic, and repositories/persistence, or their actual equivalents. Point to representative entry points; do not invent layers that are absent.
-- **Architecture and technologies:** languages, runtimes, frameworks, subsystem boundaries, and the main request or data flow.
-- **Build, tests, and deploy:** verified commands or CI jobs, their working directories, and links to the pipeline or deployment documentation. If no deployment process is defined in the repository, say so rather than guessing. Do not execute deployment.
-- **Reusable code:** where helpers, extensions, or utilities live and what belongs there, if present.
-- **Agent context:** key rules and relevant instruction files, skills, workflows, and specialized agents to consult before editing. Point to the authoritative rule rather than copying it, and explain when to consult or invoke each item.
+```markdown
+## Architecture
+Technology stack:
+- C# on .NET 10
+- Sisk Framework with the Cadente server engine (TLS)
+- Entity Framework with the MySQL driver
+
+Folder mapping:
+- /Controllers -> HTTP endpoints
+- /Services -> business logic
+- /Repositories -> database access
+
+Rules:
+- Services implement `IAppService` and are injected into controllers.
+- Controllers call services, never repositories.
+- Services dispose of repositories after use.
+
+Extensions, components, helpers and conventions:
+- Use `SizeHelper` for byte counts, e.g. `10 * SizeHelper.UnitMb` for 10 MB.
+- Date and time conversions: `.ToDateOnly`, `.ToTimeOnly`.
+- Exception origin: `.Origin`.
+- User-facing errors: `.IsUserVisible`, `.UserSafeMessage`.
+```
+
+Map each meaningful folder as `/path -> responsibility` (`/` means the repository root). Link to representative entry points with relative links. Show the main flow and boundaries in concrete rules. Name reusable symbols and say when to use them; add a tiny inline example where it clarifies usage. Group related extensions by purpose instead of just pointing to a utilities folder.
+
+Finish with two more flat lists:
+
+- `Build, tests and deployment:` verified commands or CI jobs, working directories, and links to pipelines or deployment docs. Say if deployment is undefined. Never deploy.
+- `Agent context:` link to applicable instructions, skills, workflows, and specialized agents with a short cue for when to use each.
 
 ### 7. Review the hierarchy as an onboarding path
 
@@ -205,7 +231,7 @@ Remove generic advice, repeated prose, unsupported claims, and instructions alre
 Perform proportionate structural validation:
 
 1. Confirm every created file is inside the intended workspace and is named `AGENTS.md` or is the single root `AGENTS.CodeMap.md`.
-2. Confirm every nested instruction has a concrete `description`. If a Code Map was generated or refreshed, check `embeddable: true`, both dates, and the expected validity period.
+2. Confirm every nested instruction has a concrete `description`. For a new or refreshed Code Map, check `embeddable: true` unless opted out, both dates, and the expected validity period. Scan the lists for missing areas, unnamed helpers, and bullets that should be split.
 3. Verify referenced paths and documentation links exist.
 4. Verify documented scripts against manifests, CI, or tool configuration; distinguish commands actually run from commands verified only by inspection.
 5. Check that instruction scopes do not overlap unnecessarily or contradict parent guidance.

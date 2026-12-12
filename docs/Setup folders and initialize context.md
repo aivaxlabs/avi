@@ -21,7 +21,16 @@ Use Avi's bundled `/init` workflow instead of creating the instruction hierarchy
 
 `/init` inspects the repository, existing instructions, manifests, source layout, commands, tests, and maintained documentation. It then creates or improves a concise root `AGENTS.md` and adds nested `AGENTS.md` files only for materially distinct project areas. If the existing hierarchy is already sufficient, it should leave it unchanged rather than rewrite it cosmetically.
 
-For projects with source code, `/init` also creates or refreshes `AGENTS.CodeMap.md` at the workspace root. It maps APIs, controllers, services, repositories, and shared helpers (or their equivalents); explains the architecture and technologies; points to build, test, and deploy procedures; and lists the rules, skills, workflows, and specialized agents to check before editing. Workspaces without project-owned code do not get an empty map.
+For projects with source code, `/init` also creates or refreshes `AGENTS.CodeMap.md` at the workspace root. It converts older prose and tables to flat lists that cover each project area, with one short item per line. It keeps accurate manual notes. Workspaces without project-owned code do not get an empty map.
+
+Under **Architecture**, look for:
+
+- **Technology stack:** languages, runtimes, frameworks, and drivers.
+- **Folder mapping:** one `/path -> responsibility` per line, starting at the repository root.
+- **Rules:** which parts of the project work together and which boundaries to respect.
+- **Extensions, components, helpers and conventions:** names to search for, when to use them, and short examples.
+
+Two more lists cover build, test, and deployment procedures and the instructions, skills, workflows, and specialized agents to consult before editing.
 
 The map records its issue date (`issued-at`) and its last valid day (`valid-until`) as UTC dates in `YYYY-MM-DD` format, normally 30 days apart. After that date, the agent is prompted to suggest refreshing it with `/init` or manually. To refresh it manually, verify the paths and commands against the current project before updating both dates.
 

@@ -18,6 +18,8 @@ Directory discovery and item reads are asynchronous and bounded by the host's av
 
 Items expose `relativePath` relative to the requested root with `/` separators, `visibility` (`private` for items under `.agents/.user-private`, otherwise `default`), `activationMode` (`always-visible` for automatically embedded ordinary-chat root instructions, otherwise `on-demand`), `invocationMode` (`assistant-only` for skills/workflows with `user-invocable: false`, otherwise null), `parentSkillPath` (the nearest discovered ancestor skill's absolute path, otherwise null), and `createdAt` (ISO file creation time, falling back to modification time, or null when unreadable). Instruction files with `embeddable: false`, including `AGENTS.md`, `MEMORY.md`, and their variants, have `activationMode: on-demand` in every scope. There is no supported user-only metadata flag. `BOTS.md` remains bot-only regardless of the ordinary-chat activation badge.
 
+`AGENTS.CodeMap.md` is an instruction, not a separate item type. The [bundled `/init` workflow](../../Setup%20folders%20and%20initialize%20context.md#initialize-the-project-with-init) writes the map as Markdown lists. Read it as a document, not a structured API response with a fixed set of sections.
+
 ## Registration
 
 ```js

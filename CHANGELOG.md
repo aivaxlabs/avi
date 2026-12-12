@@ -17,9 +17,10 @@
 - **Files annotations** — select text in a file preview or diff and use **Annotate** to add the excerpt and your comment to the chat composer.
 - **Resizable file lists** — drag the divider or use the keyboard to resize the list in Files and Git Review.
 - **Secret directive** — assistant replies can hide individual values behind **View**, copy them with **Copy**, or reveal every secret in the message with **View all**.
-- **Code Map** — `/init` creates `AGENTS.CodeMap.md` for projects with code. It maps architecture, source layout, build, tests, deployment, and agent context. When the map expires (30 days by default), the agent is prompted to suggest refreshing it.
+- **Code Map** — `/init` creates `AGENTS.CodeMap.md` for projects with code. It lists technologies, folder responsibilities, rules, and reusable helpers one item per line, followed by build, test, deployment, and agent references. When the map expires (30 days by default), the agent is prompted to suggest refreshing it.
 
 ### Changed
+- **Desktop runtime** — chat, tools, providers and persistence run in a separate Avi Core process. The installer includes its Bun runtime.
 - **Model slider** — edit models and reasoning efforts side by side, drag rows to reorder levels, and see duplicate or incomplete selections before saving.
 - **Git Review** — generating commit messages or commits now uses the configured auxiliary model, or the current chat model at its lowest supported reasoning effort.
 - **Removed the Context-reflection tools experiment.** Manual quick compression remains available.

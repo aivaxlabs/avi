@@ -17,7 +17,9 @@
     "styles": "cascadium build -d src/styles -x .xcss -o src/renderer/styles.css --p:pretty true --p:filenametag relative",
     "styles:watch": "cascadium watch -d src/styles -x .xcss -o src/renderer/styles.css --p:pretty true --p:filenametag relative",
     "renderer:build": "bun run styles && vite build",
-    "build": "bun scripts/build-renderer.mjs",
+    "core:build": "bun scripts/build-core.mjs",
+    "test:core": "bun run core:build && node scripts/test-bun-core.mjs",
+    "build": "bun run core:build && bun scripts/build-renderer.mjs",
     "syntax": "bun scripts/check-syntax.mjs",
     "test:context": "bun scripts/test-context-injection.mjs",
     "test:specialized-agents": "bun scripts/test-specialized-agents.mjs && electron --no-sandbox scripts/electron-test.mjs scripts/test-specialized-agents-runtime.mjs",
@@ -117,6 +119,11 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "build/core",
+        "to": "core",
+        "filter": ["avi-core", "avi-core.exe", "*-worker.js", "prompts/**/*"]
+      },
       {
         "from": "built-in-plugins",
         "to": "built-in-plugins",

@@ -1,6 +1,6 @@
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync } from './sqlite.js';
 import { formatCheckpoint, availableSnapshots } from './chat/compaction-snapshots.js';
-import { safeStorage } from 'electron';
+import { callDesktopSync } from './core-ipc.js';
 import {
   createCipheriv,
   createDecipheriv,
@@ -4774,8 +4774,10 @@ function stringify(value) {
   return JSON.stringify(value ?? null);
 }
 
+const safeStorage = process.versions.bun ? null : (await import('electron')).safeStorage;
+
 function readSecureFile() {
-  if (!safeStorage.isEncryptionAvailable()) {
+  if (safeStorage && !safeStorage.isEncryptionAvailable()) {
     throw new Error('Electron secure storage encryption is unavailable.');
   }
   try {
@@ -4791,7 +4793,9 @@ function readSecureFileValue(name) {
   const encrypted = readSecureFile()[name];
   if (typeof encrypted !== 'string') return null;
   try {
-    return safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
+    return safeStorage
+      ? safeStorage.decryptString(Buffer.from(encrypted, 'base64'))
+      : callDesktopSync('decrypt', encrypted);
   } catch (error) {
     throw new Error(`The secure storage value "${name}" could not be decrypted.`, { cause: error });
   }
@@ -4805,7 +4809,9 @@ function writeSecureFile(storage) {
 
 function writeSecureFileValue(name, value) {
   const storage = readSecureFile();
-  storage[name] = safeStorage.encryptString(value).toString('base64');
+  storage[name] = safeStorage
+    ? safeStorage.encryptString(value).toString('base64')
+    : callDesktopSync('encrypt', value);
   writeSecureFile(storage);
 }
 

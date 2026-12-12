@@ -1,20 +1,7 @@
+import { desktop, host, plugins } from './core.js';
+import { callDesktopSync } from './core-ipc.js';
+import { resolveCoreWorkerPath } from './core-assets.js';
 import { answerTextFromTextualBlocks } from '../shared/textual-blocks.js';
-import {
-  app,
-  BrowserWindow,
-  clipboard,
-  dialog,
-  globalShortcut,
-  ipcMain,
-  Menu,
-  nativeImage,
-  Notification,
-  powerMonitor,
-  protocol,
-  shell,
-  systemPreferences,
-  Tray,
-} from 'electron';
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import {
   access,
@@ -26,9 +13,8 @@ import {
   readFile,
   realpath,
   rm,
-  writeFile,
 } from 'node:fs/promises';
-import { homedir, hostname, release } from 'node:os';
+import { homedir } from 'node:os';
 import {
   basename,
   dirname,
@@ -38,26 +24,15 @@ import {
   relative,
   resolve,
 } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { normalizeSearchOptions, sortSearchResults } from './search-core.js';
-import { AppUpdater } from './app-updater.js';
 import { KeyboardShortcuts } from './keyboard-shortcuts.js';
 import { WorkspaceManager } from './workspaces.js';
 import {
-  activeProfile,
-  clearProfileInstance,
-  createProfile,
-  deleteProfile,
-  isProfileRunning,
-  listProfiles,
   profilePaths,
-  recordProfileInstance,
-  updateProfile,
 } from './profiles.js';
-import { createProfileAppIcon, createProfileBadge } from './profile-icon.js';
-import { exportProfile, importProfile } from './profile-transfer.js';
 
 const workspaceManager = new WorkspaceManager();
 import {
@@ -178,7 +153,6 @@ import {
   writeContextItem,
 } from './context-injection.js';
 import {
-  createVideoFileResponse,
   dropMissingAttachments,
   filePathToAttachment,
   inspectWorkspaceFiles,
@@ -230,7 +204,6 @@ import {
 import { AIVAX_PROVIDER_ID, aivaxProviderType } from '../providers/aivax.js';
 import { providerTypes } from '../providers/index.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
 const chatBackgroundMimeTypes = Object.freeze({
   '.gif': 'image/gif',
   '.jpeg': 'image/jpeg',
@@ -238,17 +211,18 @@ const chatBackgroundMimeTypes = Object.freeze({
   '.png': 'image/png',
   '.webp': 'image/webp',
 });
-const pluginsDirectory = app.isPackaged
+const pluginsDirectory = host.packaged
   ? join(homedir(), '.aivax', 'plugins')
-  : join(app.getAppPath(), 'plugins');
+  : join(host.appPath, 'plugins');
 const pluginManager = new PluginManager({
+  loadDefinition: plugins.load,
   pluginsDir: pluginsDirectory,
-  legacyPluginsDirs: app.isPackaged
-    ? [join(dirname(process.execPath), 'plugins'), join(homedir(), '.aivax', 'plugins-migration')]
+  legacyPluginsDirs: host.packaged
+    ? [join(dirname(host.execPath), 'plugins'), join(homedir(), '.aivax', 'plugins-migration')]
     : [],
   getBuiltInPluginState,
   setBuiltInPluginState,
-  builtInPluginsDir: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'built-in-plugins'),
+  builtInPluginsDir: join(host.packaged ? process.resourcesPath : host.appPath, 'built-in-plugins'),
   reservedToolNames: [
     ...CLIENT_TOOLS.map((tool) => tool.name),
     'openai_subscription_generate_or_edit_image',
@@ -274,11 +248,8 @@ const pluginManager = new PluginManager({
 let providerRegistry;
 let providerUsageService;
 let routerService;
-let startHidden = process.argv.includes('--hidden');
 const inactiveBots = process.argv.includes('--inactive-bots');
 const memoryTraceEnabled = process.argv.includes('--memory-trace');
-let mainWindow;
-let tray;
 let chatRunner;
 let botManager;
 let quickChatRunner;
@@ -330,17 +301,13 @@ async function synchronizeAivaxSubscriptionModels() {
 
 let reloadSnapshot = null;
 let forcedCleanupRunning = false;
-const quickChatWindows = new Map();
 const quickQuestionSessions = new Set();
-let shutdownStarted = false;
-let shutdownReady = false;
 let isQuitting = false;
+const quickChats = new Set();
 let lastCpuUsage = process.cpuUsage();
 let lastResourceUsage = process.resourceUsage();
 let lastResourceSampleAt = Date.now();
 let resourceSnapshotInterval;
-let updateCheckInterval;
-let appUpdater;
 let memoryTraceProcess;
 let aivaxModelCatalog = [];
 let aivaxModelCatalogExpiresAt = 0;
@@ -353,62 +320,16 @@ let aivaxSubscriptionModelsSyncInterval;
 const botInitialization = Promise.withResolvers();
 const ipcHandlers = new Map();
 const remoteChatEventListeners = new Set();
-const attachmentPreviews = new Map();
 const gitBranchCache = new Map();
 const GIT_BRANCH_CACHE_TTL_MS = 10_000;
 const AIVAX_SUBSCRIPTION_MODELS_SYNC_INTERVAL_MS = 10 * 60 * 1_000;
 const legacyVideoMigrations = new Map();
-const attachmentPreviewLifetimeMs = 60 * 60 * 1_000;
-const attachmentPreviewExtensions = new Set([
-  '.avi',
-  '.avif',
-  '.bmp',
-  '.gif',
-  '.jpeg',
-  '.jpg',
-  '.m4v',
-  '.mkv',
-  '.mov',
-  '.mp4',
-  '.pdf',
-  '.png',
-  '.webm',
-  '.webp',
-]);
 const applicationIpc = {
   handle: (channel, handler) => ipcHandlers.set(channel, (...args) => (
     withRequestDiagnostics({ method: 'AVI', url: channel }, () => handler(...args))
   )),
 };
 const execFileAsync = promisify(execFile);
-
-async function systemHourCycle() {
-  if (process.platform === 'darwin') {
-    if (systemPreferences.getUserDefault('AppleICUForce24HourTime', 'boolean')) return 'h23';
-    if (systemPreferences.getUserDefault('AppleICUForce12HourTime', 'boolean')) return 'h12';
-  }
-  const options = { timeout: 1500, windowsHide: true };
-  if (process.platform === 'win32') {
-    const registry = join(process.env.SystemRoot, 'System32', 'reg.exe');
-    const result = await execFileAsync(registry, ['query', 'HKCU\\Control Panel\\International', '/v', 'sShortTime'], options).catch(() => null);
-    const pattern = result?.stdout.match(/sShortTime\s+REG_SZ\s+([^\r\n]+)/i)?.[1];
-    const hour = pattern?.replace(/'[^']*'/g, '').match(/[hH]/)?.[0];
-    if (hour) return hour === 'H' ? 'h23' : 'h12';
-  }
-  if (process.platform === 'linux' && /gnome/i.test(process.env.XDG_CURRENT_DESKTOP ?? '')) {
-    const result = await execFileAsync('gsettings', ['get', 'org.gnome.desktop.interface', 'clock-format'], options).catch(() => null);
-    if (result?.stdout.includes('24h')) return 'h23';
-    if (result?.stdout.includes('12h')) return 'h12';
-  }
-  return undefined;
-}
-
-function deleteAttachmentPreview(token) {
-  const preview = attachmentPreviews.get(token);
-  if (!preview) return;
-  clearTimeout(preview.expiry);
-  attachmentPreviews.delete(token);
-}
 
 function traceMemorySample(io = {}) {
   const sampledAt = Date.now();
@@ -441,14 +362,8 @@ function traceMemorySample(io = {}) {
   lastResourceSampleAt = sampledAt;
 }
 
-app.on('before-quit', (event) => {
+export async function shutdown() {
   isQuitting = true;
-  globalShortcut.unregisterAll();
-  if (shutdownReady) return;
-  event.preventDefault();
-  if (shutdownStarted) return;
-  shutdownStarted = true;
-  clearInterval(updateCheckInterval);
   clearInterval(resourceSnapshotInterval);
   memoryTraceProcess?.kill();
   clearInterval(threadSearchSyncInterval);
@@ -456,36 +371,20 @@ app.on('before-quit', (event) => {
   clearInterval(aivaxSubscriptionModelsSyncInterval);
   botManager?.stop();
   taskScheduler?.stop();
-  for (const sessionId of [...quickChatWindows.keys(), ...quickQuestionSessions]) {
+  for (const sessionId of [...quickChats, ...quickQuestionSessions]) {
     quickChatRunner?.close(sessionId);
   }
-  Promise.resolve()
-    .then(() => pluginManager.deactivateAll('shutdown'))
-    .then(() => chatRunner?.shutdown())
-    .then(() => mcpManager?.closeAll())
-    .then(() => remoteMcpServer?.close())
-    .then(() => flushSecureStorage())
-    .catch((error) => traceError('app.shutdown-error', {
-      error: error instanceof Error ? error.message : String(error),
-    }))
-    .finally(() => {
-      closeDatabase();
-      clearProfileInstance();
-      shutdownReady = true;
-      app.quit();
-    });
-});
-app.on('activate', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) showMainWindow();
-  else createWindow();
-});
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin' && !getPreferences().desktop?.closeToTray) app.quit();
-});
-await app.whenReady();
-recordProfileInstance();
-for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, () => {});
-if (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin) startHidden = true;
+  try {
+    await pluginManager.deactivateAll('shutdown');
+    await chatRunner?.shutdown();
+    await mcpManager?.closeAll();
+    await remoteMcpServer?.close();
+  } finally {
+    await flushSecureStorage();
+    closeDatabase();
+  }
+}
+
 await initializeSecureStorage();
 runArchiveMaintenance();
 const configuredTraceLevel = getPreferences().tuning.logLevel;
@@ -516,8 +415,8 @@ providerRegistry = new ModelProviderRegistry({
       set: setProviderCredentials,
       delete: deleteProviderCredentials,
     },
-    clipboard: { writeText: (value) => clipboard.writeText(value) },
-    shell: { openExternal: (url) => shell.openExternal(url) },
+    clipboard: { writeText: (value) => callDesktopSync('clipboard', value) },
+    shell: { openExternal: (url) => desktop.call('external', url) },
   },
 });
 if (getAivaxAccessToken()) {
@@ -644,48 +543,21 @@ while ($null -ne $previous) {
   resourceSnapshotInterval.unref();
 }
 logDefaultModelWarnings('startup');
-protocol.handle('avi-attachment', async (request) => {
-  const token = new URL(request.url).hostname;
-  const preview = attachmentPreviews.get(token);
-  if (!preview || preview.expiresAt <= Date.now()) {
-    deleteAttachmentPreview(token);
-    return new Response(null, { status: 404 });
-  }
-  try {
-    const path = await realpath(preview.path);
-    if (!(await lstat(path)).isFile() || !attachmentPreviewExtensions.has(extname(path).toLowerCase())) {
-      deleteAttachmentPreview(token);
-      return new Response(null, { status: 404 });
-    }
-    return createVideoFileResponse(path, request.headers.get('range'));
-  } catch {
-    deleteAttachmentPreview(token);
-    return new Response(null, { status: 404 });
-  }
-});
-appUpdater = new AppUpdater({
-  app,
-  onChange: (state) => sendRendererEvent('app:update', state),
-  requestQuit: () => setTimeout(() => app.quit(), 250),
-});
 const keyboardShortcuts = new KeyboardShortcuts({
-  globalShortcut,
+  globalShortcut: {
+    register: (accelerator, callback, id) => callDesktopSync('registerShortcut', { accelerator, id }),
+    unregister: (accelerator) => callDesktopSync('unregisterShortcut', accelerator),
+  },
   platform: process.platform,
   plugins: pluginManager,
   read: getKeyboardShortcuts,
   write: setKeyboardShortcuts,
   execute: executeShortcut,
-  notify: (channel, payload) => {
-    sendRendererEvent(channel, payload);
-    for (const window of quickChatWindows.values()) {
-      if (!window.isDestroyed()) window.webContents.send(channel, payload);
-    }
-  },
+  notify: (channel, payload) => desktop.notify('event', { channel, payload, all: true }),
 });
-keyboardShortcuts.refresh();
 registerIpc();
-ipcMain.handle('avi:invoke', invokeApplicationRequest);
-await applyLoginSettings();
+initializeServices();
+refreshTrayMenu();
 const abortedInterruptedMessages = abortInterruptedMessages({
   preserveActiveBots: !inactiveBots,
 });
@@ -694,13 +566,6 @@ if (abortedInterruptedMessages > 0) {
     message_count: abortedInterruptedMessages,
     operation: 'startup',
   });
-}
-createTray();
-createWindow();
-if (app.isPackaged && process.env.CHAT_APP_SMOKE_TEST !== '1') {
-  void appUpdater.check();
-  updateCheckInterval = setInterval(() => void appUpdater.check(), 6 * 60 * 60 * 1_000);
-  updateCheckInterval.unref();
 }
 await pluginManager.activateAll();
 keyboardShortcuts.refresh();
@@ -714,7 +579,6 @@ const startBots = inactiveBots ? Promise.resolve() : globalMcpInitialization
   .catch((error) => traceError('bots.start-error', {
   error: error instanceof Error ? error.message : String(error),
   }));
-if (!inactiveBots) powerMonitor.on('resume', () => void botManager.runSchedulerTick({ resumed: true }));
 void startBots.finally(() => botInitialization.resolve());
 void startBots.then(() => botManager.listBotDataByBot()).catch(() => {});
 if (!inactiveBots) void globalMcpInitialization.finally(() => taskScheduler.start());
@@ -818,10 +682,7 @@ async function invokeRemoteApplicationRequest(channel, payload) {
   return handler(null, payload);
 }
 
-async function invokeApplicationRequest(event, { channel, payload } = {}) {
-  if (!event.senderFrame?.url || !isTrustedRendererUrl(event.senderFrame.url)) {
-    return { ok: false, error: { name: 'Error', message: 'Untrusted renderer request.' } };
-  }
+export async function invokeApplicationRequest({ channel, payload, ...event }) {
   const startedAt = Date.now();
   const handler = ipcHandlers.get(channel);
   if (!handler) return { ok: false, error: { name: 'Error', message: `Unknown application request: ${channel}` } };
@@ -866,21 +727,12 @@ async function invokeApplicationRequest(event, { channel, payload } = {}) {
   }
 }
 
-function isTrustedRendererUrl(url) {
-  try {
-    const target = new URL(url);
-    if (process.env.VITE_DEV_SERVER_URL) {
-      return target.origin === new URL(process.env.VITE_DEV_SERVER_URL).origin;
-    }
-    const renderer = new URL(pathToFileURL(join(app.getAppPath(), 'dist', 'index.html')).href);
-    return target.protocol === 'file:' && target.pathname === renderer.pathname;
-  } catch {
-    return false;
-  }
+function sendRendererEvent(channel, payload) {
+  desktop.notify('event', { channel, payload });
 }
 
-function sendRendererEvent(channel, payload) {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+function openMainView(payload) {
+  desktop.notify('navigate', payload);
 }
 
 function sendChatEvent(payload) {
@@ -896,23 +748,7 @@ function sendChatEvent(payload) {
   }
   const clientEvent = projectChatEventForClient(payload);
   sendRendererEvent('chat:event', clientEvent);
-  const quickWindow = quickChatWindows.get(payload.conversationId)
-    ?? quickChatWindows.get(payload.conversation?.id);
-  if (quickWindow && !quickWindow.isDestroyed() && quickWindow.webContents !== mainWindow?.webContents) {
-    quickWindow.webContents.send('chat:event', clientEvent);
-  }
   for (const listener of remoteChatEventListeners) listener(clientEvent);
-}
-
-function openMainView(payload) {
-  showMainWindow();
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const sendNavigation = () => mainWindow?.webContents.send('app:navigate', payload);
-  if (mainWindow.webContents.isLoadingMainFrame()) {
-    mainWindow.webContents.once('did-finish-load', sendNavigation);
-  } else {
-    sendNavigation();
-  }
 }
 
 function sendQuickChatEvent(sessionId, payload) {
@@ -920,32 +756,15 @@ function sendQuickChatEvent(sessionId, payload) {
     sendRendererEvent('quick-question:event', payload);
     return;
   }
-  const quickWindow = quickChatWindows.get(sessionId);
-  if (quickWindow && !quickWindow.isDestroyed()) {
-    quickWindow.webContents.send('quick-chat:event', payload);
-  }
+  desktop.notify('event', { channel: 'quick-chat:event', sessionId, payload });
 }
 
-async function executeShortcut(shortcut, contents = BrowserWindow.getFocusedWindow()?.webContents) {
+async function executeShortcut(shortcut, senderId) {
   if (shortcut.pluginId) {
     await pluginManager.getHandlers('shortcuts', shortcut.contributionId).execute();
     return;
   }
-  if (shortcut.id === 'quick-chat') {
-    void createQuickChatWindow().catch((error) => {
-      traceError('quick-chat.open-failed', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    });
-    return;
-  }
-  if (!contents || contents.isDestroyed()) return;
-  if (shortcut.id.startsWith('zoom.')) {
-    const level = contents.getZoomLevel();
-    contents.setZoomLevel(shortcut.id === 'zoom.reset' ? 0 : Math.max(-5, Math.min(5, level + (shortcut.id === 'zoom.in' ? 0.5 : -0.5))));
-    return;
-  }
-  contents.send('shortcuts:execute', { id: shortcut.id });
+  return desktop.call('shortcut', { shortcut, senderId });
 }
 
 async function createQuickChatWindow(projectPath) {
@@ -965,153 +784,48 @@ async function createQuickChatWindow(projectPath) {
     conversationType: 'quick',
     titleStatus: 'pending',
   });
-  const icon = nativeImage.createFromPath(join(__dirname, '../../assets/icon/avi-bg.png'));
-  const quickWindow = new BrowserWindow({
-    title: 'Quick chat',
-    width: 720,
-    height: 780,
-    minWidth: 420,
-    minHeight: 520,
-    frame: true,
-    show: false,
-    maximizable: true,
-    fullscreenable: false,
-    icon,
-    webPreferences: {
-      preload: join(__dirname, '../preload/preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  quickChatWindows.set(conversation.id, quickWindow);
-  quickWindow.setMenu(null);
-  quickWindow.on('closed', () => {
-    quickChatWindows.delete(conversation.id);
-    const current = getConversation(conversation.id);
-    if (!current?.isQuickChat) return;
-    chatRunner.stop(conversation.id);
-    chatRunner.removeConversationSemaphores([conversation.id]);
-    deleteConversation(conversation.id, { hard: true });
-  });
-  quickWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  quickWindow.webContents.on('will-navigate', (event, url) => {
-    if (!isTrustedRendererUrl(url)) {
-      event.preventDefault();
-      if (/^https?:/.test(url)) void shell.openExternal(url);
-    }
-  });
-  quickWindow.once('ready-to-show', () => quickWindow.show());
-  if (process.env.VITE_DEV_SERVER_URL) {
-    const url = new URL(process.env.VITE_DEV_SERVER_URL);
-    url.searchParams.set('window', 'quick-chat');
-    url.searchParams.set('conversation', conversation.id);
-    void quickWindow.loadURL(url.href);
-  } else {
-    void quickWindow.loadFile(join(app.getAppPath(), 'dist', 'index.html'), {
-      query: { window: 'quick-chat', conversation: conversation.id },
-    });
+  quickChats.add(conversation.id);
+  try {
+    return await desktop.call('openQuickWindow', { id: conversation.id });
+  } catch (error) {
+    closeQuickChat(conversation.id);
+    throw error;
   }
-  return { conversationId: conversation.id, sessionId: conversation.id };
 }
 
-function createWindow() {
-  if (mainWindow && !mainWindow.isDestroyed()) return showMainWindow();
-  const icon = nativeImage.createFromPath(join(__dirname, '../../assets/icon/avi-bg.png'));
-  Menu.setApplicationMenu(null);
-  mainWindow = new BrowserWindow({
-    title: 'Avi',
-    width: 1180,
-    height: 780,
-    x: 160,
-    y: 100,
-    show: false,
-    icon,
-    ...getNativeWindowOptions(),
-    webPreferences: {
-      preload: join(__dirname, '../preload/preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-  mainWindow.setMenu(null);
-  mainWindow.on('page-title-updated', (event) => {
-    if (!activeProfile.isDefault) event.preventDefault();
-  });
-  applyProfileIdentity();
-  // Windows drops overlay icons set before the taskbar button exists or after the window was hidden to the tray.
-  mainWindow.on('show', applyProfileIdentity);
-  mainWindow.on('close', (event) => {
-    if (!isQuitting && getPreferences().desktop?.closeToTray) {
-      event.preventDefault();
-      mainWindow.hide();
-    }
-  });
-  const closeQuickQuestions = () => {
-    for (const sessionId of quickQuestionSessions) quickChatRunner?.close(sessionId);
-    quickQuestionSessions.clear();
-  };
-  mainWindow.webContents.on('did-start-navigation', (details) => {
-    if (details.isMainFrame && !details.isSameDocument) closeQuickQuestions();
-  });
-  mainWindow.on('closed', () => {
-    closeQuickQuestions();
-    mainWindow = null;
-  });
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) void shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!isTrustedRendererUrl(url)) {
-      event.preventDefault();
-      if (/^https?:/.test(url)) void shell.openExternal(url);
-    }
-  });
-  mainWindow.once('ready-to-show', () => {
-    if (!startHidden) mainWindow.show();
-  });
-  if (process.env.CHAT_APP_OPEN_DEVTOOLS === '1') {
-    mainWindow.webContents.once('dom-ready', () => mainWindow.webContents.openDevTools());
-  }
-  if (process.env.CHAT_APP_SMOKE_TEST === '1') {
-    const smokeTimeout = setTimeout(() => {
-      console.error('Avi smoke test timed out.');
-      process.exitCode = 1;
-      app.quit();
-    }, 20_000);
-    mainWindow.webContents.on('did-fail-load', (_event, code, description) => {
-      console.error(`Avi renderer failed to load: ${code} ${description}`);
-    });
-    mainWindow.webContents.once('did-finish-load', async () => {
-      clearTimeout(smokeTimeout);
-      try {
-        const passed = await mainWindow.webContents.executeJavaScript(
-          'window.chatApp?.models?.list().then(Array.isArray).catch(() => false)',
-        );
-        console.log(passed ? 'Avi smoke test passed.' : 'Avi smoke test failed.');
-        process.exitCode = passed ? 0 : 1;
-      } catch (error) {
-        console.error(error);
-        process.exitCode = 1;
-      }
-      app.quit();
-    });
-  }
-  initializeServices();
-  if (process.env.VITE_DEV_SERVER_URL) void mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL);
-  else void mainWindow.loadFile(join(app.getAppPath(), 'dist', 'index.html'));
+export function closeQuickChat(id) {
+  quickChats.delete(id);
+  if (!getConversation(id)?.isQuickChat) return;
+  chatRunner.stop(id);
+  chatRunner.removeConversationSemaphores([id]);
+  deleteConversation(id, { hard: true });
 }
+
+export function closeQuestions() {
+  for (const id of quickQuestionSessions) quickChatRunner.close(id);
+  quickQuestionSessions.clear();
+}
+
+export function resume() {
+  if (!inactiveBots) return botManager.runSchedulerTick({ resumed: true });
+}
+
+export function startupState() {
+  return {
+    pid: process.pid,
+    bun: process.versions.bun,
+    desktop: getPreferences().desktop,
+    logLevel: configuredTraceLevel,
+  };
+}
+
+export { flushSecureStorage };
 
 function initializeServices() {
   if (!mcpManager) {
     mcpManager = new McpManager({
       sendEvent: (payload) => sendRendererEvent('mcp:event', payload),
-      openExternal: (url) => shell.openExternal(url),
+      openExternal: (url) => desktop.call('external', url),
     });
   }
   if (!chatRunner) {
@@ -1147,14 +861,13 @@ function initializeServices() {
         if (
           payload.type !== 'question-request'
           || !getPreferences().desktop?.notifyOnCompletion
-          || !Notification.isSupported()
         ) return;
 
         try {
-          new Notification({
+          desktop.notify('notification', {
             title: getConversation(payload.conversationId)?.title || 'Avi',
             body: payload.questions?.[0]?.question?.trim() || 'The agent is waiting for your answer.',
-          }).show();
+          });
         } catch (error) {
           traceError('desktop.question-notification-error', {
             conversation_id: payload.conversationId,
@@ -1163,7 +876,7 @@ function initializeServices() {
         }
       },
       sendCompletionNotification: ({ conversation, message }) => {
-        if (!getPreferences().desktop?.notifyOnCompletion || !Notification.isSupported()) return;
+        if (!getPreferences().desktop?.notifyOnCompletion) return;
         try {
           const body = answerTextFromTextualBlocks(message.content)
             .replace(/```+[^\n`]*/g, '')
@@ -1180,10 +893,10 @@ function initializeServices() {
             .replace(/`([^`]+)`/g, '$1')
             .replace(/\s+/g, ' ')
             .trim();
-          new Notification({
+          desktop.notify('notification', {
             title: conversation?.title || 'Avi',
             body: body || 'Response completed.',
-          }).show();
+          });
         } catch (error) {
           traceError('desktop.completion-notification-error', {
             conversation_id: conversation?.id,
@@ -1207,17 +920,16 @@ function initializeServices() {
   if (!botManager) {
     botManager = new BotManager({
       notifyImportantMessage: ({ bot, content }) => {
-        if (!Notification.isSupported()) return;
         try {
           const body = (Array.isArray(content) ? content : []).flatMap((item) => (
             item?.type === 'text' && String(item.text ?? '').trim()
               ? [String(item.text).replace(/\s+/g, ' ').trim()]
               : item?.type === 'file' ? [`File: ${basename(String(item.file ?? ''))}`] : []
           )).join(' ');
-          new Notification({
+          desktop.notify('notification', {
             title: bot.name || 'Avi',
             body: body || 'Important message received.',
-          }).show();
+          });
         } catch (error) {
           traceError('desktop.important-message-notification-error', {
             conversation_id: bot.conversationId,
@@ -1268,7 +980,7 @@ function initializeServices() {
     chatRunner.quickChatRunner = quickChatRunner;
   }
   pluginManager.setRuntimeServices({
-    appInfo: () => ({ name: app.getName(), version: app.getVersion(), platform: process.platform }),
+    appInfo: () => ({ name: host.name, version: host.version, platform: process.platform }),
     chatRunner,
     botManager,
     providerRegistry,
@@ -1452,35 +1164,7 @@ function cleanupConversation(conversationId) {
   ]);
 }
 
-function createTray() {
-  if (tray) return;
-  const iconPath = join(__dirname, '../../assets/icon/avi-bg.png');
-  const trayIcon = nativeImage.createFromPath(iconPath);
-  tray = new Tray(trayIcon);
-  tray.setToolTip('Avi');
-  applyProfileIdentity();
-  refreshTrayMenu();
-  tray.on('click', showMainWindow);
-}
-
-function applyProfileIdentity() {
-  if (activeProfile.isDefault) return;
-  const label = `Avi - ${activeProfile.name}`;
-  const iconPath = join(__dirname, '../../assets/icon/avi-bg.png');
-  tray?.setImage(createProfileAppIcon(iconPath, activeProfile.color, 32));
-  tray?.setToolTip(label);
-  if (process.platform === 'darwin') app.dock?.setIcon(createProfileAppIcon(iconPath, activeProfile.color));
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  mainWindow.setTitle(label);
-  if (process.platform === 'win32') {
-    mainWindow.setOverlayIcon(createProfileBadge(activeProfile.color), `Profile: ${activeProfile.name}`);
-  } else if (process.platform === 'linux') {
-    mainWindow.setIcon(createProfileAppIcon(iconPath, activeProfile.color));
-  }
-}
-
 function refreshTrayMenu() {
-  if (!tray) return;
   const recentChats = listConversations({ limit: 5 }).map((conversation) => {
     const run = chatRunner?.runs.get(conversation.id);
     const status = ['approval', 'question'].includes(run?.phase)
@@ -1492,100 +1176,10 @@ function refreshTrayMenu() {
           : 'done';
     return {
       label: `${conversation.title} - ${status}`,
-      click: () => openMainView({ view: 'conversation', conversationId: conversation.id }),
+      id: conversation.id,
     };
   });
-  tray.setContextMenu(Menu.buildFromTemplate([
-    ...(recentChats.length > 0 ? [...recentChats, { type: 'separator' }] : []),
-    { label: 'Quick chat', click: () => {
-      void createQuickChatWindow().catch((error) => {
-        traceError('quick-chat.open-failed', {
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
-    } },
-    { label: 'Open Avi', click: showMainWindow },
-    { type: 'separator' },
-    { label: 'Settings', click: () => openMainView({ view: 'settings' }) },
-    { label: 'Exit', click: () => { isQuitting = true; app.quit(); } },
-  ]));
-}
-
-export function showMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return createWindow();
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
-}
-
-async function applyLoginSettings() {
-  const openAtLogin = Boolean(getPreferences().desktop?.openAtLogin);
-  const profileArguments = activeProfile.isDefault ? [] : [`--profile=${activeProfile.id}`];
-  if (process.platform === 'win32' || (process.platform === 'darwin' && activeProfile.isDefault)) {
-    app.setLoginItemSettings({
-      openAtLogin,
-      openAsHidden: openAtLogin,
-      args: openAtLogin ? [...profileArguments, '--hidden'] : [],
-      ...(activeProfile.isDefault ? {} : { name: `net.aivax.avi.profile.${activeProfile.id}` }),
-    });
-    return;
-  }
-  // macOS login items start the app bundle without arguments, so only the Default profile can open at login there.
-  if (process.platform === 'darwin') return;
-  const autostartDirectory = join(homedir(), '.config', 'autostart');
-  const autostartPath = join(
-    autostartDirectory,
-    activeProfile.isDefault ? 'net.aivax.avi.desktop' : `net.aivax.avi.profile.${activeProfile.id}.desktop`,
-  );
-  if (!openAtLogin) {
-    await rm(autostartPath, { force: true });
-    return;
-  }
-  await mkdir(autostartDirectory, { recursive: true });
-  const executable = process.execPath.replaceAll('"', '\"');
-  await writeFile(autostartPath, [
-    '[Desktop Entry]',
-    'Type=Application',
-    activeProfile.isDefault ? 'Name=Avi' : `Name=Avi - ${activeProfile.name}`,
-    `Exec="${executable}" ${[...profileArguments, '--hidden'].join(' ')}`,
-    'Terminal=false',
-    'X-GNOME-Autostart-enabled=true',
-    '',
-  ].join('\n'));
-}
-
-function getNativeWindowOptions() {
-  const options = { transparent: false, titleBarStyle: 'default' };
-  if (!getPreferences().desktop.sidebarTransparency) return options;
-  if (process.platform === 'win32') {
-    const windowsBuild = Number(release().split('.')[2] ?? 0);
-    return {
-      ...options,
-      backgroundColor: '#00000000',
-      backgroundMaterial: windowsBuild >= 22_000 ? 'tabbed' : 'acrylic',
-    };
-  }
-  if (process.platform === 'darwin') {
-    return {
-      ...options,
-      backgroundColor: '#00000000',
-      vibrancy: 'sidebar',
-      visualEffectState: 'followWindow',
-    };
-  }
-  return options;
-}
-
-function applyNativeWindowEffect() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const options = getNativeWindowOptions();
-  if (process.platform === 'win32') {
-    mainWindow.setBackgroundColor(options.backgroundColor ?? '#00000000');
-    mainWindow.setBackgroundMaterial(options.backgroundMaterial ?? 'none');
-  } else if (process.platform === 'darwin') {
-    mainWindow.setBackgroundColor(options.backgroundColor ?? '#00000000');
-    mainWindow.setVibrancy(options.vibrancy ?? null);
-  }
+  desktop.notify('tray', recentChats);
 }
 
 function logDefaultModelWarnings(operation) {
@@ -1607,8 +1201,7 @@ function logDefaultModelWarnings(operation) {
 
 function registerIpc() {
   const ownedQuickChatSession = (event, sessionId) => {
-    const quickWindow = quickChatWindows.get(sessionId);
-    if (!quickWindow || quickWindow.webContents !== event.sender) {
+    if (!sessionId || event?.quickSession !== sessionId || !quickChats.has(sessionId)) {
       throw new Error('Quick chat session is not owned by this window.');
     }
     return sessionId;
@@ -1622,7 +1215,7 @@ function registerIpc() {
     if (!conversation) throw new Error('This Quick chat cannot be converted to a thread.');
     const refreshed = await refreshConversationProject(conversation);
     openMainView({ view: 'conversation', conversationId: refreshed.id });
-    quickChatWindows.get(id)?.close();
+    desktop.notify('closeQuickWindow', id);
     return { conversation: refreshed };
   });
   applicationIpc.handle('quick-chat:state', (event, sessionId) => (
@@ -1648,7 +1241,7 @@ function registerIpc() {
     })
   ));
   const assertMainWindow = (event) => {
-    if (!event?.sender || event.sender !== mainWindow?.webContents) {
+    if (!event?.main) {
       throw new Error('Quick questions are only available in the main window.');
     }
   };
@@ -1693,7 +1286,7 @@ function registerIpc() {
   applicationIpc.handle('shortcuts:execute', (event, id) => {
     const shortcut = keyboardShortcuts.shortcuts.find((item) => item.id === id && item.active);
     if (!shortcut) throw new Error('Shortcut is disabled or unavailable.');
-    return executeShortcut(shortcut, event?.sender);
+    return executeShortcut(shortcut, event?.senderId);
   });
   applicationIpc.handle('app:state', async () => ({
     ...runtimePreferences(),
@@ -1711,24 +1304,14 @@ function registerIpc() {
       id: pluginId,
     })),
     platform: process.platform,
-    hourCycle: await systemHourCycle(),
+    hourCycle: await desktop.call('hourCycle'),
     defaultProject: await inspectProjectFolder(homedir()),
-    windowMaterial: getNativeWindowOptions().backgroundMaterial ?? null,
+    windowMaterial: await desktop.call('material'),
   }));
-  applicationIpc.handle('app:update-state', () => appUpdater.snapshot());
-  applicationIpc.handle('app:check-for-updates', () => appUpdater.check());
-  applicationIpc.handle('app:install-update', () => appUpdater.install());
-  applicationIpc.handle('app:open-external', (_event, url) => {
-    const target = new URL(url);
-    if (!['http:', 'https:'].includes(target.protocol)) {
-      throw new Error('Only HTTP and HTTPS links can be opened.');
-    }
-    return shell.openExternal(target.href);
-  });
   applicationIpc.handle('app:favicon', (_event, url) => getFaviconDataUrl(url));
   applicationIpc.handle('appearance:create-theme', (_event, draft) => createCustomTheme(pluginManager, draft));
   applicationIpc.handle('appearance:select-background', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    const { canceled, filePaths } = await desktop.call('openDialog', {
       defaultPath: homedir(),
       properties: ['openFile'],
       filters: [{
@@ -1777,8 +1360,7 @@ function registerIpc() {
   });
   applicationIpc.handle('desktop:save', async (_event, settings) => {
     const saved = setDesktopSettings(settings);
-    await applyLoginSettings();
-    applyNativeWindowEffect();
+    await desktop.call('desktopSettings', saved);
     return saved;
   });
   applicationIpc.handle('tuning:shells', () => {
@@ -1875,7 +1457,7 @@ function registerIpc() {
     let accessToken;
     try {
       accessToken = await authorizeAivax({
-        openExternal: (url) => shell.openExternal(url),
+        openExternal: (url) => desktop.call('external', url),
         signal: authorization.signal,
       });
     } finally {
@@ -2018,7 +1600,7 @@ function registerIpc() {
   applicationIpc.handle('remote:copy-key', (_event, id) => {
     const apiKey = getRemoteApiKeys().find((key) => key.id === id);
     if (!apiKey) throw new Error('Remote API key not found.');
-    clipboard.writeText(apiKey.value);
+    callDesktopSync('clipboard', apiKey.value);
     return { copied: true };
   });
   applicationIpc.handle('remote:rotate-key', (_event, id) => {
@@ -2433,7 +2015,7 @@ function registerIpc() {
       })
   ));
   applicationIpc.handle('bots:choose-folder', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    const { canceled, filePaths } = await desktop.call('openDialog', {
       defaultPath: homedir(),
       properties: ['openDirectory'],
     });
@@ -2470,7 +2052,7 @@ function registerIpc() {
   const pendingSearches = new Map();
   const runChatSearch = (query) => new Promise((resolve, reject) => {
     if (!searchWorker) {
-      searchWorker = new Worker(new URL('./search-worker.js', import.meta.url), {
+      searchWorker = new Worker(resolveCoreWorkerPath('search-worker.js'), {
         workerData: { databasePath: profilePaths().database },
       });
       searchWorker.unref();
@@ -2560,7 +2142,7 @@ function registerIpc() {
     if (inFlight) return inFlight;
     const task = new Promise((resolve, reject) => {
       if (!overviewWorker) {
-        const worker = overviewWorker = new Worker(new URL('./overview-worker.js', import.meta.url));
+        const worker = overviewWorker = new Worker(resolveCoreWorkerPath('overview-worker.js'));
         worker.unref();
         worker.on('message', ({ id, overview, error }) => {
           const settle = pendingOverviews.get(id);
@@ -2843,13 +2425,13 @@ function registerIpc() {
   applicationIpc.handle('plugins:install-chrome-extension', async () => {
     const extensionPath = join(pluginManager.builtInPluginsDir, 'chrome-integration', 'extension');
     await access(join(extensionPath, 'manifest.json'));
-    clipboard.writeText(extensionPath);
-    const error = await shell.openPath(extensionPath);
+    callDesktopSync('clipboard', extensionPath);
+    const error = await desktop.call('openPath', extensionPath);
     if (error) throw new Error(error);
     return { extensionPath };
   });
   applicationIpc.handle('plugins:sideload', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    const { canceled, filePaths } = await desktop.call('openDialog', {
       defaultPath: homedir(),
       properties: ['openFile'],
       filters: [{ name: 'Plugin packages', extensions: ['js', 'zip'] }],
@@ -2857,7 +2439,7 @@ function registerIpc() {
     if (canceled) return null;
     return applyPluginChange(await pluginManager.sideload(filePaths[0], {
       confirmDowngrade: async ({ name, installedVersion, incomingVersion }) => {
-        const { response } = await dialog.showMessageBox(mainWindow, {
+        const { response } = await desktop.call('messageBox', {
           type: 'warning',
           title: 'Install older plugin version?',
           message: `${name} ${incomingVersion} is older than the installed version ${installedVersion}.`,
@@ -2884,7 +2466,7 @@ function registerIpc() {
   applicationIpc.handle('plugins:remove', async (_event, { id }) => {
     const plugin = pluginManager.list().find((entry) => entry.id === id);
     if (!plugin) throw new Error(`Plugin "${String(id ?? '')}" is not managed by Avi.`);
-    const { response } = await dialog.showMessageBox(mainWindow, {
+    const { response } = await desktop.call('messageBox', {
       type: 'warning',
       title: 'Remove plugin?',
       message: `Remove ${plugin.name || plugin.id}?`,
@@ -2896,24 +2478,11 @@ function registerIpc() {
     });
     return response === 1 ? applyPluginChange(await pluginManager.remove(id)) : null;
   });
-  applicationIpc.handle('plugins:docs', async () => {
-    const docsPath = app.isPackaged
-      ? join(process.resourcesPath, 'docs', 'Plugins.md')
-      : join(app.getAppPath(), 'docs', 'Plugins.md');
-    const error = await shell.openPath(docsPath);
-    if (error) throw new Error(`Could not open plugin documentation: ${error}`);
-    return true;
-  });
-  applicationIpc.handle('plugins:restart-avi', () => {
-    app.relaunch();
-    app.quit();
-    return true;
-  });
   applicationIpc.handle('plugins:reload-window', () => {
     reloadSnapshot = chatRunner.reloadSnapshot();
     pluginManager.reloadRequired = false;
     setTimeout(() => {
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.reload();
+      desktop.notify('reload');
     }, 0);
     return true;
   });
@@ -3174,7 +2743,7 @@ function registerIpc() {
   });
 
   applicationIpc.handle('files:select', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    const { canceled, filePaths } = await desktop.call('openDialog', {
       defaultPath: homedir(),
       properties: ['openFile', 'multiSelections'],
     });
@@ -3183,38 +2752,11 @@ function registerIpc() {
   applicationIpc.handle('files:materialize-video', (_event, attachment) => (
     materializeVideoAttachment(attachment)
   ));
-  applicationIpc.handle('attachments:preview', async (event, attachment = {}) => {
-    if (
-      !(['image_url', 'video_url'].includes(attachment.kind) || attachment.mime === 'application/pdf')
-      || typeof attachment.path !== 'string'
-    ) {
-      throw new Error('A local image, video, or PDF attachment is required.');
-    }
-    const path = await realpath(attachment.path);
-    if (!(await lstat(path)).isFile() || !attachmentPreviewExtensions.has(extname(path).toLowerCase())) {
-      throw new Error('The attachment is not a supported image, video, or PDF file.');
-    }
-    const token = crypto.randomUUID();
-    const preview = {
-      path,
-      ownerId: event.sender.id,
-      expiresAt: Date.now() + attachmentPreviewLifetimeMs,
-      expiry: null,
-    };
-    attachmentPreviews.set(token, preview);
-    preview.expiry = setTimeout(() => deleteAttachmentPreview(token), attachmentPreviewLifetimeMs);
-    preview.expiry.unref();
-    return {
-      token,
-      url: `avi-attachment://${token}/${attachment.kind === 'video_url' ? 'video' : attachment.kind === 'image_url' ? 'image' : 'document.pdf'}`,
-      expiresAt: preview.expiresAt,
-    };
-  });
   applicationIpc.handle('attachments:open', async (_event, filePath) => {
     if (typeof filePath !== 'string' || !isAbsolute(filePath)) {
       throw new TypeError('Attachment path must be absolute.');
     }
-    const error = await shell.openPath(await realpath(filePath));
+    const error = await desktop.call('openPath', await realpath(filePath));
     if (error) throw new Error(`Could not open attachment: ${error}`);
     return true;
   });
@@ -3239,13 +2781,8 @@ function registerIpc() {
         ]);
         break;
       default:
-        clipboard.writeBuffer('text/uri-list', Buffer.from(`${pathToFileURL(materialized.path).href}\r\n`));
+        callDesktopSync('uri', pathToFileURL(materialized.path).href);
     }
-    return true;
-  });
-  applicationIpc.handle('attachments:release-preview', (event, token) => {
-    const preview = attachmentPreviews.get(token);
-    if (preview?.ownerId === event.sender.id) deleteAttachmentPreview(token);
     return true;
   });
   applicationIpc.handle('attachments:read', async (_event, payload = {}) => {
@@ -3326,7 +2863,7 @@ function registerIpc() {
         allowOutsideRoot: payload.allowExternalReference === true,
       },
     );
-    const error = await shell.openPath(filePath);
+    const error = await desktop.call('openPath', filePath);
     if (error) throw new Error(`Could not open "${payload.filePath}": ${error}`);
     return true;
   });
@@ -3339,11 +2876,11 @@ function registerIpc() {
         allowOutsideRoot: payload.allowExternalReference === true,
       },
     );
-    shell.showItemInFolder(await realpath(filePath));
+    desktop.notify('reveal', await realpath(filePath));
     return true;
   });
   applicationIpc.handle('files:copy-path', (_event, payload = {}) => {
-    clipboard.writeText(resolveWorkspacePath(
+    callDesktopSync('clipboard', resolveWorkspacePath(
       payload.folderPath,
       payload.filePath,
       {
@@ -3352,146 +2889,6 @@ function registerIpc() {
       },
     ));
     return true;
-  });
-  applicationIpc.handle('attachments:image-action', async (_event, payload = {}) => {
-    const imageExtensions = ['.bmp', '.gif', '.jpeg', '.jpg', '.png', '.webp'];
-
-    if (typeof payload.path !== 'string') {
-      const match = /^data:image\/([a-z+]+);base64,/i.exec(payload.dataUrl ?? '');
-      if (!match) throw new TypeError('An image path or data URL is required.');
-
-      const bytes = Buffer.from(payload.dataUrl.slice(match[0].length), 'base64');
-      switch (payload.action) {
-        case 'copy-image': {
-          const image = nativeImage.createFromBuffer(bytes);
-          if (image.isEmpty()) throw new Error('Could not read image for clipboard.');
-          clipboard.writeImage(image);
-          return true;
-        }
-        case 'save-as': {
-          const extension = match[1].toLowerCase() === 'jpeg' ? 'jpg' : match[1].toLowerCase();
-          const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-            defaultPath: extname(payload.name ?? '') ? payload.name : `${payload.name || 'image'}.${extension}`,
-          });
-          if (!canceled && filePath) await writeFile(filePath, bytes);
-          return !canceled;
-        }
-        default:
-          throw new TypeError('Unsupported action for an embedded image.');
-      }
-    }
-
-    if (!isAbsolute(payload.path)) throw new TypeError('Image path must be absolute.');
-    const resolvedImagePath = await realpath(payload.path);
-    if (
-      !(await lstat(resolvedImagePath)).isFile()
-      || !imageExtensions.includes(extname(resolvedImagePath).toLowerCase())
-    ) {
-      throw new TypeError('Attachment must be a supported image file.');
-    }
-
-    switch (payload.action) {
-      case 'open': {
-        const error = await shell.openPath(resolvedImagePath);
-        if (error) throw new Error(`Could not open image: ${error}`);
-        return true;
-      }
-      case 'reveal':
-        shell.showItemInFolder(resolvedImagePath);
-        return true;
-      case 'copy-image': {
-        const image = nativeImage.createFromPath(resolvedImagePath);
-        if (image.isEmpty()) throw new Error('Could not read image for clipboard.');
-        clipboard.writeImage(image);
-        return true;
-      }
-      case 'copy-path':
-        clipboard.writeText(resolvedImagePath);
-        return true;
-      case 'save-as': {
-        const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-          defaultPath: basename(resolvedImagePath),
-        });
-        if (!canceled && filePath) await copyFile(resolvedImagePath, filePath);
-        return !canceled;
-      }
-      default:
-        throw new TypeError('Unsupported image action.');
-    }
-  });
-  const describeProfiles = () => ({
-    activeId: activeProfile.id,
-    profiles: listProfiles().map((profile) => ({ ...profile, running: isProfileRunning(profile) })),
-  });
-  const findProfile = (id) => {
-    const profile = listProfiles().find((entry) => entry.id === id);
-    if (!profile) throw new Error('Profile not found.');
-    return profile;
-  };
-  const changedProfiles = () => {
-    const state = describeProfiles();
-    sendRendererEvent('profiles:changed', state);
-    return state;
-  };
-  applicationIpc.handle('profiles:list', () => describeProfiles());
-  applicationIpc.handle('profiles:create', (_event, payload = {}) => {
-    createProfile(payload);
-    return changedProfiles();
-  });
-  applicationIpc.handle('profiles:update', (_event, payload = {}) => {
-    updateProfile(payload.id, payload);
-    applyProfileIdentity();
-    return changedProfiles();
-  });
-  applicationIpc.handle('profiles:delete', async (_event, payload = {}) => {
-    const profile = findProfile(payload.id);
-    const { response } = await dialog.showMessageBox(mainWindow, {
-      type: 'warning',
-      title: 'Remove profile?',
-      message: `Remove ${profile.name}?`,
-      detail: 'This permanently deletes its conversations, settings, bots, media, and credentials.',
-      buttons: ['Cancel', 'Remove'],
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    if (response !== 1) return describeProfiles();
-    deleteProfile(profile.id);
-    return changedProfiles();
-  });
-  applicationIpc.handle('profiles:open', (_event, payload = {}) => {
-    const profile = findProfile(payload.id);
-    if (profile.id === activeProfile.id) {
-      showMainWindow();
-      return describeProfiles();
-    }
-    const argumentsForProfile = [
-      ...(app.isPackaged ? [] : [app.getAppPath()]),
-      ...(profile.isDefault ? [] : [`--profile=${profile.id}`]),
-    ];
-    spawn(process.execPath, argumentsForProfile, { detached: true, stdio: 'ignore', env: process.env }).unref();
-    return describeProfiles();
-  });
-  applicationIpc.handle('profiles:export', async (_event, payload = {}) => {
-    const profile = findProfile(payload.id);
-    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
-      title: `Export ${profile.name}`,
-      defaultPath: join(app.getPath('downloads'), `Avi profile - ${profile.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')}.aviprofile`),
-      filters: [{ name: 'Avi profile', extensions: ['aviprofile'] }],
-    });
-    if (canceled || !filePath) return null;
-    if (profile.id === activeProfile.id) await flushSecureStorage();
-    return exportProfile(profile, filePath);
-  });
-  applicationIpc.handle('profiles:import', async () => {
-    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-      title: 'Import profile',
-      properties: ['openFile'],
-      filters: [{ name: 'Avi profile', extensions: ['aviprofile'] }],
-    });
-    if (canceled || !filePaths[0]) return null;
-    const profile = await importProfile(filePaths[0]);
-    return { ...changedProfiles(), importedId: profile.id };
   });
   applicationIpc.handle('workspaces:get', async (_event, payload = {}) => workspaceManager.inspect(payload.path));
   applicationIpc.handle('workspaces:save', async (_event, payload = {}) => {
@@ -3511,14 +2908,7 @@ function registerIpc() {
       payload.projectPath,
     ));
   });
-  applicationIpc.handle('projects:select', async (event, payload = {}) => {
-    const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
-    const { canceled, filePaths } = await dialog.showOpenDialog(owner, {
-      defaultPath: payload.defaultPath || homedir(),
-      properties: ['openDirectory'],
-    });
-    return canceled ? null : inspectProjectFolder(filePaths[0]);
-  });
+  applicationIpc.handle('projects:inspect', (_event, path) => inspectProjectFolder(path));
   applicationIpc.handle('context:folders', async () => {
     const startedAt = Date.now();
     traceVerbose('context.page-opened', { operation: 'context:folders' });
@@ -3713,7 +3103,7 @@ function registerIpc() {
     const isSkillFolder = /^skill\.md$/i.test(basename(target))
       && basename(skillDirectory).toLowerCase() !== 'skills'
       && dirname(skillDirectory).split(/[\\/]/).some((part) => part.toLowerCase() === 'skills');
-    await shell.trashItem(isSkillFolder ? skillDirectory : target);
+    await desktop.call('trash', isSkillFolder ? skillDirectory : target);
     clearContextCaches();
     traceVerbose('context.item-deleted', { operation: 'context:delete', skill_folder: isSkillFolder });
     return true;
@@ -3723,7 +3113,7 @@ function registerIpc() {
     return true;
   });
   applicationIpc.handle('context:open', async (_event, targetPath) => {
-    const error = await shell.openPath(resolve(targetPath));
+    const error = await desktop.call('openPath', resolve(targetPath));
     if (error) throw new Error(`Could not open "${targetPath}": ${error}`);
     return true;
   });

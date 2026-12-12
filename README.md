@@ -242,6 +242,12 @@ No environment variables are required for normal development. Providers and MCP 
 
 Focused orchestration checks: `bun run test:side-chat` runs database and child-thread tests under Electron; `bun run test:rubber-duck` checks the current 20-turn default and 10–500 bounds. `bun run test:bots` covers bot scheduling, Activity, persistence, tools, and Core API; `bun scripts/test-bot-composer.mjs` checks the shared command catalog separately. Bot RPC tests use the required binary ORPC transport, not legacy JSON-RPC WebSocket messages.
 
+### Desktop processes
+
+Electron owns windows, native integrations, OS encryption and the trusted plugin host. It starts one Avi Core child per instance. Chat, providers, tools, MCP and SQLite run in Bun. The renderer still uses `window.chatApp`; the private parent/child pipes do not listen on a network port.
+
+Development runs `src/main/core.js` with Bun on PATH. `bun run build` compiles the native executable and builds the renderer. Run `node scripts/test-bun-core.mjs` after building to check the compiled child with a disposable profile. Package on the target OS and architecture. Keep the executable, prompts and workers together under `resources/core` outside ASAR. Installed users do not need Bun.
+
 ### Isolated Electron smoke check
 
 Build the renderer with `bun run build`, then run the smoke in a disposable profile when another Avi instance is open. In Git Bash on Windows:
