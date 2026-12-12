@@ -18,6 +18,12 @@ export function readAppearance() {
   const backgroundFile = /^chat-background\.(gif|jpe?g|png|webp)$/.test(stored.backgroundFile)
     ? stored.backgroundFile
     : null;
+  const backgroundFit = ['cover', 'fit', 'none'].includes(stored.backgroundFit)
+    ? stored.backgroundFit
+    : 'cover';
+  const backgroundPosition = ['centered', 'right', 'left'].includes(stored.backgroundPosition)
+    ? stored.backgroundPosition
+    : 'centered';
   const backgroundBlendMode = [
     'normal',
     'multiply',
@@ -46,6 +52,8 @@ export function readAppearance() {
     themeId,
     scheme,
     backgroundFile,
+    backgroundFit,
+    backgroundPosition,
     backgroundBlendMode,
     backgroundOpacity,
   };

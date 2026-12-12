@@ -1,0 +1,186 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="300" viewBox="-1000 0 2000 300">
+  <style>
+    :root {
+      --sky: #ffdfbd;
+      --sun: #f6ae62;
+      --peak: #d4dfe2;
+      --ridge: #aec7ce;
+      --hill: #8daeb6;
+      --woods: #638e95;
+      --pine: #28595c;
+      --fir: #17454a;
+      --snow: #fffdf7;
+      --shade: #c8dfe7;
+      --bank: #a9cbd5;
+      --wall: #d16c53;
+      --side: #943f38;
+      --tower: #e59e61;
+      --star: #ca782e;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --sky: #41748a;
+        --sun: #fff2cc;
+        --peak: #345566;
+        --ridge: #264255;
+        --hill: #1b3646;
+        --woods: #112838;
+        --pine: #102635;
+        --fir: #091b25;
+        --snow: #97b9ca;
+        --shade: #37566d;
+        --bank: #172f41;
+        --wall: #984648;
+        --side: #552e3c;
+        --tower: #996451;
+        --star: #fff0c1;
+      }
+    }
+  </style>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="var(--sky)" stop-opacity="0"/>
+      <stop offset=".52" stop-color="var(--sky)" stop-opacity=".26"/>
+      <stop offset="1" stop-color="var(--sky)" stop-opacity=".97"/>
+    </linearGradient>
+    <linearGradient id="snow" x2=".1" y2="1">
+      <stop stop-color="var(--snow)"/>
+      <stop offset="1" stop-color="var(--shade)"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff1b9"/>
+      <stop offset=".23" stop-color="#ffc477" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#fc983b" stop-opacity="0"/>
+    </radialGradient>
+    <path id="star" d="M0-7Q.5-.5 5 0Q.5.5 0 7Q-.5.5-5 0Q-.5-.5 0-7"/>
+    <path id="spruce" d="M0-96Q-3-77-10-67l5-1q-4 11-11 19l8-2q-4 11-13 20l10-2Q-16-21-26-11q10 3 24-1V0h4v-12q12 4 23 1-8-8-14-22l9 2Q12-41 8-51l7 2Q8-59 5-68l5 1Q3-81 0-96"/>
+    <g id="pine">
+      <use href="#spruce"/>
+      <path d="M0-96q-3 19-10 29l9-4 7 2-7-6ZM-5-68q-4 11-11 19l11-4 4-5-9 4ZM-8-51q-4 11-13 20l12-3 8-7-12 4Zm-3 18q-6 14-15 22l12-4L0-25l-17 6Z" fill="var(--snow)" opacity=".65"/>
+    </g>
+    <g id="grove">
+      <use href="#spruce" transform="translate(-53) scale(.47 .62)"/>
+      <use href="#spruce" transform="translate(-34) scale(.54 .48)"/>
+      <use href="#spruce" transform="translate(-18) scale(.49 .84)"/>
+      <use href="#spruce" transform="scale(.54 .68)"/>
+      <use href="#spruce" transform="translate(20) scale(.6 1)"/>
+      <use href="#spruce" transform="translate(38) scale(.48 .54)"/>
+      <use href="#spruce" transform="translate(53) scale(.35 .72)"/>
+    </g>
+    <g id="window">
+      <circle r="15" fill="url(#glow)" opacity=".7"/>
+      <rect x="-3.5" y="-5" width="7" height="10" rx="1" fill="#ffe6a0"/>
+      <path d="M0-5V5M-4-1h8" stroke="#ae5c39" stroke-width=".85"/>
+    </g>
+    <g id="house">
+      <path d="M-20 0v-29L0-57l20 28V0" fill="currentColor"/>
+      <path d="M20 0v-30h37V0" fill="var(--side)"/>
+      <path d="M-24-26 0-60h40l23 34H19L0-51l-18 25" fill="var(--fir)"/>
+      <path d="M-26-27Q-2-64 1-63h39q4 0 24 33l-1 2q-8-2-17 0t-24-1L0-56l-23 31Z" fill="url(#snow)"/>
+      <path d="M32-52v-17h8v17l-5 2Z" fill="var(--side)"/>
+      <path d="M30-69q4-5 12 0v2H30" fill="var(--snow)"/>
+      <use href="#window" transform="translate(0 -34) scale(.78)"/>
+      <use href="#window" x="-11" y="-15"/>
+      <use href="#window" x="31" y="-15"/>
+      <use href="#window" x="46" y="-15"/>
+      <path d="M2 0v-16a5 5 0 0 1 10 0V0" fill="var(--fir)"/>
+      <circle cx="9" cy="-8" r="1" fill="#ffce85"/>
+    </g>
+    <g id="light">
+      <circle r="8" fill="url(#glow)"/>
+      <circle r="1.65" fill="#fff2b7"/>
+    </g>
+    <g id="lantern">
+      <path d="M-2 0v-3h1v-28h-3l-1-10 5-5 5 5-1 10H1v28h1v3" fill="var(--fir)"/>
+      <circle cy="-36" r="24" fill="url(#glow)"/>
+      <rect x="-3" y="-40" width="6" height="8" rx="1" fill="#fff2bd"/>
+    </g>
+  </defs>
+  <rect x="-1000" width="2000" height="190" fill="url(#sky)"/>
+  <circle cx="-159" cy="86" r="85" fill="url(#glow)" opacity=".4"/>
+  <circle cx="-159" cy="86" r="23" fill="var(--sun)"/>
+  <g fill="var(--star)">
+    <use href="#star" x="-377" y="57"/>
+    <use href="#star" x="-244" y="98"/>
+    <use href="#star" x="-72" y="52"/>
+    <use href="#star" x="46" y="90"/>
+    <use href="#star" x="217" y="41"/>
+    <use href="#star" x="302" y="66"/>
+  </g>
+  <path d="M-1000 113l129-45 174 79 157-55 88 18 113-37 94 46 45-16 112 41 84-30 62 11 189-52 112 36 119-53 124 68 182-62 216 51V300h-2000Z" fill="var(--peak)"/>
+  <path d="M-1000 140q122-62 302-4t308-24Q-286 106-99 172 31 145 159 138T391 89q87 6 189 54t279-19q55-9 141 16V300h-2000Z" fill="var(--ridge)"/>
+  <path d="M-1000 169Q-810 103-610 179T-273 133Q-184 112 6 187q111-15 280-55t334 46q171-101 380-9V300h-2000Z" fill="var(--hill)"/>
+  <g fill="var(--woods)">
+    <use href="#grove" x="-612" y="199"/>
+    <use href="#grove" transform="translate(-489 189) scale(1 .8)"/>
+    <use href="#grove" x="-364" y="167"/>
+    <use href="#grove" transform="translate(-264 172) scale(.68 .59)"/>
+    <use href="#grove" transform="translate(-177 196) scale(.8 .56)"/>
+    <use href="#grove" transform="translate(-28 214) scale(1 .72)"/>
+    <use href="#grove" x="227" y="195"/>
+    <use href="#grove" transform="translate(340 172) scale(1 .61)"/>
+    <use href="#grove" x="454" y="173"/>
+    <use href="#grove" transform="translate(584 192) scale(1.2 1.3)"/>
+    <path d="M-1000 190Q-890 126-720 171T-435 158Q-324 130-176 178T150 181Q351 132 514 158T810 155Q910 122 1000 190V300H-1000Z"/>
+  </g>
+  <path d="M-1000 197Q-891 145-678 188T-418 173Q-337 145-150 192T234 185Q449 140 594 189T817 174Q874 154 1000 197V300H-1000Z" fill="url(#snow)"/>
+  <g color="var(--wall)" fill="var(--pine)">
+    <use href="#house" transform="translate(-534 204) scale(.86)"/>
+    <use href="#pine" transform="translate(-328 189) scale(1.1 1.29)"/>
+    <use href="#house" transform="translate(-269 199) scale(.74)"/>
+    <use href="#house" transform="translate(-190 209) scale(-.62 .62)" color="var(--tower)"/>
+    <use href="#pine" transform="translate(-159 216) scale(.7 .9)"/>
+    <use href="#house" transform="translate(183 192) scale(-.78 .78)"/>
+    <use href="#pine" transform="translate(214 194) scale(.82)"/>
+    <use href="#house" transform="translate(290 184) scale(.65)" color="var(--tower)"/>
+    <use href="#pine" transform="translate(389 192) scale(1.1 1.36)"/>
+    <use href="#house" transform="translate(502 207) scale(-1 1)"/>
+  </g>
+  <path d="M-1000 211Q-820 153-550 198T-252 194Q-124 202-35 229 129 210 256 184T502 211Q637 155 805 202T1000 211V300H-1000Z" fill="var(--shade)"/>
+  <g transform="translate(-94 203)">
+    <path d="M-12 0v-84h24V0" fill="var(--tower)"/>
+    <path d="M12 0v-84h8V0" fill="var(--side)"/>
+    <path d="M-17-82Q-5-97 2-140 7-102 25-82Z" fill="var(--fir)"/>
+    <path d="M-17-82Q-5-97 2-140-1-103-10-84Z" fill="var(--snow)"/>
+    <circle cx="2" cy="-140" r="2.3" fill="#ffcd81"/>
+    <circle cy="-68" r="8.5" fill="#ffdc92" stroke="var(--side)" stroke-width="2"/>
+    <path d="M-4-71 0-68v-6" fill="none" stroke="var(--side)" stroke-width="1.5"/>
+    <use href="#window" y="-46"/>
+  </g>
+  <g color="var(--wall)" fill="var(--pine)">
+    <use href="#house" transform="translate(-68 229) scale(-1.07 1.07)"/>
+    <use href="#pine" transform="translate(-131 235) scale(.9 1.1)"/>
+    <use href="#house" transform="translate(-12 242) scale(.84)" color="var(--tower)"/>
+    <use href="#house" transform="translate(152 227) scale(1.04)"/>
+    <use href="#pine" transform="translate(232 222) scale(1.07 1.38)"/>
+    <use href="#house" transform="translate(324 215) scale(-.96 .96)"/>
+    <use href="#house" transform="translate(-314 225) scale(1.08)"/>
+  </g>
+  <path d="M-1000 231Q-790 190-610 224T-276 217Q-196 202-86 225T159 222Q316 186 534 224T800 216Q920 204 1000 231V300H-1000Z" fill="url(#snow)"/>
+  <path d="M41 236Q-88 245 26 253T-38 300H88Q161 259 63 252T41 236" fill="var(--bank)" opacity=".7"/>
+  <use href="#lantern" transform="translate(21 241) scale(.56)"/>
+  <use href="#lantern" transform="translate(-22 253) scale(.78)"/>
+  <use href="#lantern" x="100" y="273"/>
+  <g transform="translate(79 242)">
+    <use href="#pine" transform="scale(1.87 1.6)" fill="var(--fir)"/>
+    <circle cy="-155" r="31" fill="url(#glow)"/>
+    <path d="M0-167 3-159 11-159 4-153 7-145 0-150-7-145-4-153-11-159-3-159Z" fill="#ffdd89"/>
+    <path d="M-14-111Q4-113 10-122M-23-82Q3-87 17-101M-33-53Q4-61 25-78M-39-20Q9-27 31-49" fill="none" stroke="#edb56c" stroke-width="1.1"/>
+    <use href="#light" x="-10" y="-112"/><use href="#light" x="6" y="-119"/>
+    <use href="#light" x="-19" y="-83"/><use href="#light" x="-4" y="-88"/><use href="#light" x="11" y="-96"/>
+    <use href="#light" x="-26" y="-55"/><use href="#light" x="-9" y="-60"/><use href="#light" x="7" y="-66"/><use href="#light" x="22" y="-76"/>
+    <use href="#light" x="-32" y="-21"/><use href="#light" x="-16" y="-25"/><use href="#light" y="-30"/><use href="#light" x="15" y="-37"/><use href="#light" x="29" y="-47"/>
+  </g>
+  <g fill="var(--fir)">
+    <use href="#grove" transform="translate(-758 267) scale(1.7 1.8)"/>
+    <use href="#pine" transform="translate(-455 270) scale(2.1 2.38)"/>
+    <use href="#pine" transform="translate(-394 260) scale(1.58)"/>
+    <use href="#pine" transform="translate(-201 275) scale(1.44 1.6)"/>
+    <use href="#pine" transform="translate(-154 272) scale(1.07)"/>
+    <use href="#pine" transform="translate(276 259) scale(1.25)"/>
+    <use href="#pine" transform="translate(346 267) scale(1.84 2.11)"/>
+    <use href="#pine" transform="translate(418 250) scale(1.35 1.57)"/>
+    <use href="#grove" transform="translate(696 257) scale(2 1.52)"/>
+  </g>
+  <path d="M-1000 247Q-787 193-626 246T-339 231Q-203 223-42 300H-1000ZM1000 247Q826 216 632 257T413 233Q319 204 83 300H1000Z" fill="var(--bank)"/>
+</svg>

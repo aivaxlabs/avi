@@ -1,0 +1,227 @@
+.settings-page .appearance-theme-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.theme-creator-dialog {
+  width: min(760px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: --text-1;
+  background: --background-2;
+  border: 1px solid --border-color;
+  border-radius: 14px;
+  box-shadow: 0 16px 56px rgb(0 0 0 / 22%);
+  animation: dialog-surface-in var(--duration-fast) var(--ease-smooth-out);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 32%);
+    animation: dialog-backdrop-in var(--duration-fast) var(--ease-smooth-out);
+  }
+
+  &[data-closing] {
+    animation: dialog-surface-out var(--duration-quick) var(--ease-smooth-out) forwards;
+
+    &::backdrop {
+      animation: dialog-backdrop-out var(--duration-quick) var(--ease-smooth-out) forwards;
+    }
+  }
+
+  > form {
+    display: flex;
+    flex-direction: column;
+    max-height: inherit;
+
+    > .dialog-header,
+    > .dialog-footer {
+      flex: none;
+      margin: 0;
+      padding: 14px 20px;
+    }
+
+    > .dialog-header {
+      border-bottom: 1px solid --border-color;
+
+      h2 {
+        margin: 0;
+        font-size: --font-md;
+      }
+    }
+
+    > .dialog-footer {
+      flex-wrap: wrap;
+      justify-content: space-between;
+      border-top: 1px solid --border-color;
+      color: --text-3;
+
+      > span {
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+
+  .theme-creator-body {
+    display: grid;
+    grid-template-columns: minmax(160px, 1fr) minmax(0, 2fr);
+    gap: 24px;
+    min-height: 0;
+    padding: 18px 20px 20px;
+    overflow: auto;
+
+    @media (max-width: 620px) {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 16px;
+    }
+  }
+
+  .theme-creator-fields {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+  }
+
+  .theme-creator-field {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+    color: --text-2;
+
+    > .input,
+    > .select {
+      width: 100%;
+      min-width: 0;
+    }
+
+    input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: --control-accent;
+    }
+  }
+
+  .theme-creator-color,
+  .theme-creator-contrast-label,
+  .theme-creator-sample-header,
+  .theme-creator-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .theme-creator-color input {
+    width: 56px;
+    padding-inline: 6px;
+    cursor: pointer;
+  }
+
+  .theme-creator-contrast-label,
+  .theme-creator-sample-header {
+    justify-content: space-between;
+  }
+
+  .theme-creator-actions {
+    margin-inline-start: auto;
+  }
+
+  .theme-creator-error {
+    color: --danger-color;
+  }
+
+  .theme-creator-sample {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    min-width: 0;
+
+    h3 {
+      margin: 0;
+      font-size: --font-sm;
+      font-weight: 600;
+    }
+  }
+
+  .theme-creator-preview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr);
+    min-height: 196px;
+    overflow: hidden;
+    font-family: --font-ui;
+    color: --text-1;
+    background: --background-1;
+    border: 1px solid --border-color;
+    border-radius: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .theme-creator-preview-sidebar,
+  .theme-creator-preview-chat {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    min-width: 0;
+    padding: 12px;
+  }
+
+  .theme-creator-preview-sidebar {
+    background: --background-2;
+    border-inline-end: 1px solid --border-color;
+
+    > span {
+      padding: 5px 6px;
+      color: --primary-color;
+      background: --background-3;
+      border-radius: 6px;
+    }
+
+    > small {
+      color: --text-3;
+    }
+  }
+
+  .theme-creator-preview-chat {
+    grid-template-rows: auto auto 1fr auto;
+
+    > p {
+      margin: 0;
+      color: --text-2;
+    }
+  }
+
+  .theme-creator-preview-link {
+    color: --link-color;
+    text-decoration: underline;
+  }
+
+  .theme-creator-preview-composer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 6px 8px;
+    color: --text-3;
+    border: 1px solid --border-color;
+    border-radius: 10px;
+
+    > span:last-child {
+      padding: 3px 7px;
+      color: --control-primary-text;
+      background: --control-primary-background;
+      border-radius: --control-radius;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-creator-dialog,
+  .theme-creator-dialog::backdrop,
+  .theme-creator-dialog[data-closing],
+  .theme-creator-dialog[data-closing]::backdrop {
+    animation: none;
+  }
+}

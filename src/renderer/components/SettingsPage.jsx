@@ -19,6 +19,7 @@ import {
   FolderOpen,
   Github,
   Globe2,
+  GripVertical,
   Info,
   Keyboard,
   Link,
@@ -47,9 +48,10 @@ import aviIconUrl from '../../../assets/icon/avi.png';
 import { questionAfkTimeoutOptions } from '../../shared/questions.js';
 import { mediaSizeLimitOptions } from '../../shared/attachments.js';
 import { classNames, formatTokens } from '../lib/format.js';
+import { modelReasoningOptions } from '../../shared/model-reasoning.js';
 import { intelligenceLevelLimits, titleCaseEffort } from '../lib/models.js';
 import { AivaxFeaturesSettings } from './AivaxFeaturesSettings.jsx';
-import { AppearanceSettings } from './AppearanceSettings.jsx';
+import { BackgroundSettings, ThemeSettings } from './AppearanceSettings.jsx';
 import { MaintenanceSettings } from './MaintenanceSettings.jsx';
 import { FolderNavigation } from './FolderNavigation.jsx';
 import { ContextEditorDialog } from './ContextEditorDialog.jsx';
@@ -73,13 +75,18 @@ const contextSortOptions = [
   { value: 'name-asc', label: 'A-Z' },
   { value: 'name-desc', label: 'Z-A' },
 ];
-const reasoningEfforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const capabilityOptions = [
   { value: 'images', label: 'Images' },
   { value: 'video', label: 'Video' },
   { value: 'audio', label: 'Audio' },
   { value: 'pdfFiles', label: 'PDF files' },
 ];
+const personalizationTabs = [
+  ['personality', 'Personality'],
+  ['theme', 'Theme'],
+  ['background', 'Background'],
+];
+
 const personalityDescriptions = Object.freeze({
   none: 'Uses only Avi base instructions without an additional personality.',
   candid: 'Direct and encouraging, with clear feedback and concrete next steps.',
@@ -221,8 +228,33 @@ function MultiSelect({ label, onChange, options, values }) {
   );
 }
 
+function sliderDefaultEffort(reasoning = []) {
+  return reasoning.includes('medium') ? 'medium' : reasoning[0] ?? null;
+}
+
+function sliderIssue(levels, models) {
+  if (!levels.length) return '';
+  const modelsById = new Map(models.map((model) => [model.id, model]));
+  const selections = new Map();
+  for (const [index, level] of levels.entries()) {
+    if (!level.modelId) return `Choose a model for level ${index + 1}.`;
+    const model = modelsById.get(level.modelId);
+    const effort = level.reasoningEffort ?? sliderDefaultEffort(model?.reasoning);
+    const key = JSON.stringify([level.modelId, effort]);
+    if (selections.has(key)) {
+      return `Levels ${selections.get(key)} and ${index + 1} match. Change the model or reasoning effort.`;
+    }
+    selections.set(key, index + 1);
+  }
+  if (levels.length < intelligenceLevelLimits.min) {
+    return `Add at least ${intelligenceLevelLimits.min} levels or remove all levels.`;
+  }
+  return '';
+}
+
 function DefaultModelField({
   description,
+  slider = false,
   label,
   models,
   onChange,
@@ -246,12 +278,12 @@ function DefaultModelField({
     }
     return groups;
   }, new Map());
-  return (
-    <div className="settings-field settings-field-wide default-model-field">
-      <span>{label}</span>
+  const controls = (
       <div className="default-model-row">
         <select className="select"
-          aria-label={label}
+          aria-label={slider ? `${label} model` : label}
+          aria-invalid={slider && !value?.modelId}
+          title={slider ? selectedModel?.name ?? value?.modelId : undefined}
           value={value?.modelId ?? ''}
           onChange={(event) => {
             const model = models.find((item) => item.id === event.target.value);
@@ -265,6 +297,9 @@ function DefaultModelField({
           }}
         >
           <option value="">{required ? 'Select a model' : 'None'}</option>
+          {slider && value?.modelId && !selectedModel && (
+            <option value={value.modelId}>{value.modelId} (unavailable)</option>
+          )}
           {[...modelsByProvider].map(([providerId, group]) => (
             <optgroup key={providerId} label={group.label}>
               {group.models.map((model) => (
@@ -273,23 +308,43 @@ function DefaultModelField({
             </optgroup>
           ))}
         </select>
-        <select className="select"
-          aria-label={`${label} reasoning effort`}
+        <ReasoningSelect
+          label={label}
+          slider={slider}
           disabled={!selectedModel}
-          value={value?.reasoningEffort ?? ''}
-          onChange={(event) => onChange({
-            ...value,
-            reasoningEffort: event.target.value || null,
-          })}
-        >
-          <option value="">Default reasoning</option>
-          {supportedReasoning.map((effort) => (
-            <option key={effort} value={effort}>{effort}</option>
-          ))}
-        </select>
+          efforts={supportedReasoning}
+          value={value?.reasoningEffort}
+          onChange={(reasoningEffort) => onChange({ ...value, reasoningEffort })}
+        />
       </div>
+  );
+  if (slider) return controls;
+  return (
+    <div className="settings-field settings-field-wide default-model-field">
+      <span>{label}</span>
+      {controls}
       <small>{description}</small>
     </div>
+  );
+}
+
+function ReasoningSelect({ label, slider, disabled, efforts, value, onChange }) {
+  const defaultEffort = slider && sliderDefaultEffort(efforts);
+  return (
+    <select className="select"
+      aria-label={`${label} reasoning effort`}
+      disabled={disabled || (slider && !efforts.length && !value)}
+      value={value ?? ''}
+      onChange={(event) => onChange(event.target.value || null)}
+    >
+      <option value="">{defaultEffort ? `Default (${titleCaseEffort(defaultEffort)})` : 'Default reasoning'}</option>
+      {slider && value && !efforts.includes(value) && (
+        <option value={value}>{titleCaseEffort(value)} (unavailable)</option>
+      )}
+      {efforts.map((effort) => (
+        <option key={effort} value={effort}>{slider ? titleCaseEffort(effort) : effort}</option>
+      ))}
+    </select>
   );
 }
 
@@ -420,6 +475,7 @@ export function SettingsPage({
   desktop,
   updateState = null,
   onAppearanceChange,
+  onCreateTheme,
   onBackgroundSelect,
   onBackgroundRemove,
   onDesktopChange,
@@ -482,6 +538,7 @@ export function SettingsPage({
   const [copiedProviderValue, setCopiedProviderValue] = useState('');
   const [settingsQuery, setSettingsQuery] = useState('');
   const [previewScheme, setPreviewScheme] = useState(appearance.scheme);
+  const [personalizationTab, setPersonalizationTab] = useState('personality');
   const [tuningDraft, setTuningDraft] = useState(tuning);
   const [defaultModelsDraft, setDefaultModelsDraft] = useState(defaultModels);
   const [defaultModelsSaved, setDefaultModelsSaved] = useState(false);
@@ -502,24 +559,19 @@ export function SettingsPage({
       rules: current.rules.map((rule, ruleIndex) => ruleIndex === index ? { ...rule, ...changes } : rule),
     }));
   };
-  const updateIntelligenceLevel = (index, changes) => {
+  const levels = defaultModelsDraft?.intelligence?.levels ?? [];
+  const levelError = view === 'default-models' ? sliderIssue(levels, models) : '';
+  const [levelDrag, setLevelDrag] = useState(null);
+  const changeLevels = (nextLevels) => {
     setDefaultModelsSaved(false);
-    setDefaultModelsDraft((current) => ({
-      ...current,
-      intelligence: {
-        levels: current.intelligence.levels.map((level, levelIndex) => (
-          levelIndex === index ? { ...level, ...changes } : level
-        )),
-      },
-    }));
+    setDefaultModelsDraft((current) => ({ ...current, intelligence: { levels: nextLevels } }));
   };
   const moveIntelligenceLevel = (from, to) => {
-    setDefaultModelsSaved(false);
-    setDefaultModelsDraft((current) => {
-      const levels = [...current.intelligence.levels];
-      [levels[from], levels[to]] = [levels[to], levels[from]];
-      return { ...current, intelligence: { levels } };
-    });
+    if (to < 0 || to >= levels.length || from === to) return;
+    const reordered = [...levels];
+    const [moved] = reordered.splice(from, 1);
+    reordered.splice(to, 0, moved);
+    changeLevels(reordered);
   };
   const [tuningSaved, setTuningSaved] = useState(false);
   const [terminalShells, setTerminalShells] = useState(null);
@@ -1025,7 +1077,7 @@ export function SettingsPage({
     shortcuts: 'Customize shortcuts, desktop access, and plugin contributions.',
     general: 'Configure chat behavior and desktop integration.',
     tuning: 'Adjust context, tool execution, parallel work, and diagnostics.',
-    personalization: 'Choose Avi’s personality, response detail, theme, and color scheme.',
+    personalization: 'Customize how Avi responds and how the app looks.',
     about: 'Project information, version, and links.',
   }[view];
   const showInlineBack = !['shortcuts', 'list', 'routers', 'context-folders', 'mcp', 'plugins', 'remote', 'aivax', 'maintenance', 'profiles', 'default-models', 'general', 'tuning', 'personalization', 'about'].includes(view)
@@ -1098,7 +1150,7 @@ export function SettingsPage({
               Tuning
             </button>
           )}
-          {(!settingsQuery || 'personalization personality verbosity response detail low medium high terse balanced verbose audit teaching hand-off theme themes color scheme light dark monokai absolute code goblin axion github catppuccin latte mocha solarized nord tokyo night darcula intellij jetbrains preview'.includes(settingsQuery)) && (
+          {(!settingsQuery || 'personalization personality verbosity response detail low medium high terse balanced verbose audit teaching hand-off theme themes color mode color scheme sidebar transparency light dark monokai absolute code goblin axion github catppuccin latte mocha solarized nord tokyo night darcula intellij jetbrains preview chat background image image fit image position cover fit pattern centered right left blend mode opacity'.includes(settingsQuery)) && (
             <button
               className={view === 'personalization' ? 'active' : undefined}
               type="button"
@@ -2303,43 +2355,74 @@ export function SettingsPage({
                   aria-labelledby="models-tab-slider" hidden={modelsTab !== 'slider'}>
                   <div className="settings-section-heading">
                     <h3>Intelligence levels</h3>
-                    <p>Between 3 and 10 levels for the composer intelligence slider. Each level selects a model and an optional reasoning effort.</p>
+                    <p>{levels.length
+                      ? 'Level 1 is on the left of the composer slider. Drag levels or use the arrows to reorder them.'
+                      : 'The composer uses Advanced mode. Add 3 to 10 levels to enable the slider.'}</p>
                   </div>
-                  {(defaultModelsDraft.intelligence?.levels ?? []).map((level, index, levels) => {
-                    const levelModel = models.find((model) => model.id === level.modelId);
-                    const levelEffort = level.reasoningEffort
-                      ?? (levelModel?.reasoning.includes('medium')
-                        ? 'medium'
-                        : levelModel?.reasoning[0] ?? null);
-                    const levelSummary = levelModel
-                      ? `${levelModel.name} - ${titleCaseEffort(levelEffort) || 'Default'}`
-                      : `Level ${index + 1}`;
-                    return (
+                  <div className="settings-section-card settings-row-card slider-levels">
+                    {levels.length > 0 && (
+                      <div className="slider-columns" aria-hidden="true">
+                        <span>Level</span>
+                        <div className="default-model-row"><span>Model</span><span>Reasoning effort</span></div>
+                      </div>
+                    )}
+                    {levels.map((level, index) => (
                       <div
-                        className="settings-section-card settings-form settings-row-card"
                         key={level.id}
+                        className={classNames('slider-level', levelDrag?.over === index && 'drop-target')}
+                        onDragOver={(event) => {
+                          if (!levelDrag) return;
+                          event.preventDefault();
+                          event.dataTransfer.dropEffect = 'move';
+                          if (levelDrag.over !== index) setLevelDrag({ ...levelDrag, over: index });
+                        }}
+                        onDrop={(event) => {
+                          if (!levelDrag) return;
+                          event.preventDefault();
+                          moveIntelligenceLevel(levelDrag.from, index);
+                          setLevelDrag(null);
+                        }}
                       >
+                        <span>
+                          <button
+                            type="button" className="icon-button tiny" draggable
+                            aria-label={`Reorder level ${index + 1}`}
+                            title="Drag or use the up and down arrow keys to reorder"
+                            onKeyDown={(event) => {
+                              if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+                              event.preventDefault();
+                              moveIntelligenceLevel(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+                            }}
+                            onDragStart={(event) => {
+                              event.dataTransfer.effectAllowed = 'move';
+                              event.dataTransfer.setData('text/plain', level.id);
+                              event.dataTransfer.setDragImage(event.currentTarget.closest('.slider-level'), 16, 16);
+                              setLevelDrag({ from: index });
+                            }}
+                            onDragEnd={() => setLevelDrag(null)}
+                          >
+                            <GripVertical size={15} />
+                          </button>
+                          {index + 1}
+                        </span>
                         <DefaultModelField
                           label={`Level ${index + 1}`}
-                          description="Select the model and reasoning effort used at this slider position."
                           models={models}
                           required
-                          value={level.modelId ? {
-                            modelId: level.modelId,
-                            reasoningEffort: level.reasoningEffort,
-                          } : null}
-                          onChange={(value) => updateIntelligenceLevel(index, {
+                          slider
+                          value={level}
+                          onChange={(value) => changeLevels(levels.with(index, {
+                            id: level.id,
                             modelId: value?.modelId ?? '',
                             reasoningEffort: value?.reasoningEffort ?? null,
-                          })}
+                          }))}
                         />
-                        <div className="settings-card-row">
-                          <span>{levelSummary}</span>
-                          <span>
+                        <span>
                             <button
                               className="icon-button tiny"
                               type="button"
                               disabled={index === 0}
+                              title="Move up"
                               aria-label={`Move level ${index + 1} up`}
                               onClick={() => moveIntelligenceLevel(index, index - 1)}
                             >
@@ -2349,6 +2432,7 @@ export function SettingsPage({
                               className="icon-button tiny"
                               type="button"
                               disabled={index === levels.length - 1}
+                              title="Move down"
                               aria-label={`Move level ${index + 1} down`}
                               onClick={() => moveIntelligenceLevel(index, index + 1)}
                             >
@@ -2358,54 +2442,28 @@ export function SettingsPage({
                               className="icon-button tiny danger"
                               type="button"
                               disabled={levels.length === intelligenceLevelLimits.min}
+                              title={levels.length === intelligenceLevelLimits.min ? 'At least 3 levels required' : 'Remove level'}
                               aria-label={`Remove level ${index + 1}`}
                               onClick={() => {
-                                setDefaultModelsSaved(false);
-                                setDefaultModelsDraft((current) => ({
-                                  ...current,
-                                  intelligence: {
-                                    levels: current.intelligence.levels.filter(
-                                      (_, levelIndex) => levelIndex !== index,
-                                    ),
-                                  },
-                                }));
+                                if (level.modelId && !window.confirm(`Remove level ${index + 1} from the slider?`)) return;
+                                changeLevels(levels.toSpliced(index, 1));
                               }}
                             >
                               <Trash2 size={13} />
                             </button>
-                          </span>
-                        </div>
+                        </span>
                       </div>
-                    );
-                  })}
-                  <div className="settings-section-card settings-form settings-row-card">
-                    <div className="settings-card-row">
-                      <span>
-                        {(defaultModelsDraft.intelligence?.levels?.length ?? 0) === 0
-                          ? 'No intelligence levels configured. The composer model picker stays in advanced mode.'
-                          : `${defaultModelsDraft.intelligence.levels.length} of ${intelligenceLevelLimits.max} levels configured.`}
-                      </span>
+                    ))}
+                    <div className="slider-add">
+                      <span>{levels.length} of {intelligenceLevelLimits.max} levels · Minimum {intelligenceLevelLimits.min}</span>
                       <button
                         className="button"
                         type="button"
-                        disabled={(defaultModelsDraft.intelligence?.levels?.length ?? 0)
-                          >= intelligenceLevelLimits.max}
-                        onClick={() => {
-                          setDefaultModelsSaved(false);
-                          setDefaultModelsDraft((current) => ({
-                            ...current,
-                            intelligence: {
-                              levels: [
-                                ...(current.intelligence?.levels ?? []),
-                                {
-                                  id: crypto.randomUUID(),
-                                  modelId: '',
-                                  reasoningEffort: null,
-                                },
-                              ],
-                            },
-                          }));
-                        }}
+                        disabled={levels.length >= intelligenceLevelLimits.max}
+                        onClick={() => changeLevels([
+                          ...levels,
+                          { id: crypto.randomUUID(), modelId: '', reasoningEffort: null },
+                        ])}
                       >
                         <Plus size={13} />
                         Add level
@@ -2999,10 +3057,46 @@ export function SettingsPage({
 
             {view === 'personalization' && tuningDraft && (
               <div className="settings-tuning">
-                <section className="settings-section">
+                <div className="maintenance-tabs" role="tablist" aria-label="Personalization">
+                  {personalizationTabs.map(([tab, label], index) => (
+                    <button
+                      key={tab}
+                      id={`personalization-tab-${tab}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={personalizationTab === tab}
+                      aria-controls={`personalization-panel-${tab}`}
+                      tabIndex={personalizationTab === tab ? 0 : -1}
+                      onClick={() => setPersonalizationTab(tab)}
+                      onKeyDown={(event) => {
+                        const tabCount = personalizationTabs.length;
+                        let nextIndex;
+                        switch (event.key) {
+                          case 'ArrowLeft': nextIndex = (index - 1 + tabCount) % tabCount; break;
+                          case 'ArrowRight': nextIndex = (index + 1) % tabCount; break;
+                          case 'Home': nextIndex = 0; break;
+                          case 'End': nextIndex = tabCount - 1; break;
+                          default: return;
+                        }
+                        event.preventDefault();
+                        setPersonalizationTab(personalizationTabs[nextIndex][0]);
+                        event.currentTarget.parentElement.children[nextIndex].focus();
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <section
+                  className="settings-section"
+                  role="tabpanel"
+                  id="personalization-panel-personality"
+                  aria-labelledby="personalization-tab-personality"
+                  hidden={personalizationTab !== 'personality'}
+                >
                   <div className="settings-section-heading">
                     <h3>Personality</h3>
-                    <p>Choose the communication style applied globally to every conversation.</p>
+                    <p>Choose Avi’s communication style and response detail. Use Save changes to apply both.</p>
                   </div>
                   <div className="settings-section-card settings-form">
                     <label className="settings-field settings-field-wide">
@@ -3045,20 +3139,41 @@ export function SettingsPage({
                     </label>
                   </div>
                 </section>
-                <AppearanceSettings
-                  appearance={appearance}
-                  backgroundUrl={backgroundUrl}
-                  previewScheme={previewScheme}
-                  themeCatalog={pluginCatalog.themes ?? []}
-                  desktop={desktop}
-                  onDesktopChange={onDesktopChange}
-                  onChange={(next) => {
-                    setPreviewScheme(next.scheme);
-                    onAppearanceChange(next);
-                  }}
-                  onBackgroundSelect={onBackgroundSelect}
-                  onBackgroundRemove={onBackgroundRemove}
-                />
+                <div
+                  className="settings-section"
+                  role="tabpanel"
+                  id="personalization-panel-theme"
+                  aria-labelledby="personalization-tab-theme"
+                  hidden={personalizationTab !== 'theme'}
+                >
+                  <ThemeSettings
+                    appearance={appearance}
+                    previewScheme={previewScheme}
+                    themeCatalog={pluginCatalog.themes ?? []}
+                    onCreateTheme={onCreateTheme}
+                    desktop={desktop}
+                    onDesktopChange={onDesktopChange}
+                    onChange={(next) => {
+                      setPreviewScheme(next.scheme);
+                      onAppearanceChange(next);
+                    }}
+                  />
+                </div>
+                <div
+                  className="settings-section"
+                  role="tabpanel"
+                  id="personalization-panel-background"
+                  aria-labelledby="personalization-tab-background"
+                  hidden={personalizationTab !== 'background'}
+                >
+                  <BackgroundSettings
+                    appearance={appearance}
+                    backgroundUrl={backgroundUrl}
+                    onChange={onAppearanceChange}
+                    onBackgroundSelect={onBackgroundSelect}
+                    onBackgroundRemove={onBackgroundRemove}
+                  />
+                </div>
               </div>
             )}
 
@@ -3598,9 +3713,9 @@ export function SettingsPage({
                       <span className="model-option-label">Reasoning</span>
                       <MultiSelect
                         label="Reasoning"
-                        options={reasoningEfforts.map((effort) => ({
+                        options={modelReasoningOptions(selectedType?.id).map((effort) => ({
                           value: effort,
-                          label: effort,
+                          label: effort === 'persistent' ? titleCaseEffort(effort) : effort,
                         }))}
                         values={modelDraft.reasoning}
                         onChange={(reasoning) => updateModelDraft({ reasoning })}
@@ -3735,7 +3850,9 @@ export function SettingsPage({
         {view === 'bots' && <footer className="settings-actions" ref={setBotFooter} />}
         {(view === 'provider' || view === 'model' || view === 'router' || ['general', 'tuning', 'personalization'].includes(view) || view === 'default-models') && (
           <footer className="settings-actions">
-            <span className="settings-error" role="alert">{error}</span>
+            <span className="settings-error" role="alert">
+              {view === 'default-models' && levelError ? `Model slider: ${levelError}` : error}
+            </span>
             <div>
               <button
                 className="button primary"
@@ -3750,14 +3867,14 @@ export function SettingsPage({
                           ? routerDraft.models.length !== 2 || routerDraft.models.some((entry) => !entry)
                           : routerDraft.models.length === 0)
                         : view === 'default-models'
-                          ? !defaultModelsDraft || invalidModelRules
+                          ? !defaultModelsDraft || invalidModelRules || Boolean(levelError)
                           || (defaultModelsDraft.subagents.enabled && [
                             defaultModelsDraft.subagents.small,
                             defaultModelsDraft.subagents.medium,
                             defaultModelsDraft.subagents.large,
                           ].some((selection) => !selection))
                           : !tuningDraft
-                          || !selectedTerminalShell
+                          || (view === 'general' && !selectedTerminalShell)
                           || !Number.isInteger(tuningDraft.terminalTimeoutSeconds)
                           || tuningDraft.terminalTimeoutSeconds < 5
                           || tuningDraft.terminalTimeoutSeconds > 300

@@ -1,0 +1,126 @@
+.chat-view-slot .chat-area::before,
+.chat-view-slot .chat-area::after,
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::before,
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::after {
+  pointer-events: none;
+}
+
+.chat-workspace > .chat-view-slot:has(> .chat-area) {
+  position: relative;
+}
+
+.chat-workspace > .chat-view-slot:has(> .chat-area:not(.chat-empty-home))::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px 4px;
+  height: 30px;
+  opacity: .8;
+  pointer-events: none;
+  /* 2026-12-10: Start at the left edge so even tile counts don't cut the end sprays in half. */
+  background: url('./holly.svg') left bottom / auto 100% round no-repeat;
+}
+
+/* 2026-12-10: Code has less room under the composer; keep its footer and scrollbar clear. */
+:root[data-theme='code'] .chat-workspace > .chat-view-slot:has(> .chat-area:not(.chat-empty-home))::after {
+  right: calc(var(--code-surface-gap) + 16px);
+  bottom: calc(var(--code-surface-gap) + 3px);
+  height: 16px;
+}
+
+.chat-view-slot > .chat-area::before {
+  --merry-fall: 320px;
+  --merry-wind: 10px;
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--merry-fall)) -22px 0;
+  z-index: 1;
+  opacity: .4;
+  background-image: url('./flurries.svg'), var(--merry-crystals, none);
+  background-position: 12% 15px, 62% 82px;
+  background-size: auto var(--merry-fall);
+  animation: merry-drift 35s linear -7s infinite;
+}
+
+/* 2026-12-11: Both snow textures repeat after one drift, outside the reading column. */
+.chat-view-slot > .chat-area:not(.chat-empty)::before {
+  --merry-crystals: url('./snowflakes.svg');
+  mask-image: linear-gradient(to right,
+    black, transparent max(32px, 50% - 430px),
+    transparent min(100% - 32px, 50% + 430px), black);
+}
+
+/* 2026-12-11: Inside the isolated chat, paint above the theme surface but below the user's wallpaper (z-index: 0). */
+.chat-view-slot > .chat-area::after {
+  content: '';
+  z-index: -1;
+  background: url('./village.svg') center bottom / auto 100% no-repeat;
+}
+
+/* 2026-12-11: The home composer grows with the draft. Paint only in the remaining flex space. */
+.chat-view-slot > .chat-empty-home::after {
+  flex: 1;
+  background-size: auto min(100%, 38vh, 360px);
+  background-repeat: repeat-x;
+}
+
+/* 2026-12-11: Fade only the scenery where it would show through a translucent wallpaper. */
+.chat-view-slot > .chat-empty-home:has(> .chat-background-image)::after {
+  mask-image: linear-gradient(to right, black 50%, transparent 72%);
+}
+
+/* 2026-12-11: Keep the village outside the centered 820px transcript, even when a panel narrows the chat. */
+.chat-view-slot > .chat-area:not(.chat-empty-home)::after {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: clamp(0px, 50% - 430px, 960px);
+  aspect-ratio: 2.1;
+  max-height: 40vh;
+  mask-image: linear-gradient(to right, black 66%, transparent);
+}
+
+@keyframes merry-drift {
+  0% { transform: translate(0, 0); }
+  50% { transform: translate(var(--merry-wind), calc(var(--merry-fall) / 2)); }
+  100% { transform: translate(0, var(--merry-fall)); }
+}
+
+:root[data-color-scheme='light'] .chat-view-slot > .chat-area::before {
+  filter: brightness(.66) sepia(.28) hue-rotate(156deg);
+}
+
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame {
+  position: relative;
+}
+
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::before,
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+}
+
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::before {
+  inset: -11px clamp(5px, 2.5%, 18px) auto;
+  height: 17px;
+  background: url('./snow-cap.svg') center / 100% 100% no-repeat;
+  filter: drop-shadow(0 1px 1px rgb(58 86 104 / .24));
+}
+
+.chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::after {
+  inset: auto clamp(62px, 20%, 124px) -12px;
+  height: 17px;
+  background: url('./strand.svg') left top / 188px 17px round no-repeat;
+  opacity: .94;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-view-slot > .chat-area::before {
+    content: none;
+    animation: none;
+  }
+
+  .chat-view-slot :where(.chat-area > .composer-wrap:not(.inline-composer-wrap)) .composer-frame::after {
+    background-image: url('./strand.svg#still');
+  }
+}

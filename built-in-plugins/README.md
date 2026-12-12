@@ -6,6 +6,8 @@ Prepare with `bun run built-ins:prepare`. Each plugin owns its dependencies and 
 
 Validate platform selection and installer failures locally with `bun scripts/test-prepare-built-in-plugins.mjs`. This simulates Windows/macOS/Linux on x64/ARM64 without downloading dependencies; it does not replace native-platform packaging or desktop-permission validation.
 
+Merry Christmas is an optional, disabled-by-default built-in that contributes a static stylesheet for the main Desktop window. It works independently of the selected theme and uses the normal plugin window reload flow.
+
 ## Sources
 
 - Browser MCP: not distributed with Avi and the exception to the no-runtime-download rule above. On its first activation the plugin installs the latest `@cypherpotato/browser-mcp` into `~/.aivax/browser-mcp` with npm, bun or pnpm, whichever runs first (about 359 MiB uncompressed on Windows x64, mostly the package's own Electron). It then starts that Electron with the package as its app, because the package launcher needs a Node.js executable that may not exist, and contributes the daemon as a managed active `streamable-http` MCP server. Activation waits for the daemon when the package is already installed, because Avi connects an active server only once; after the first installation the server connects on the next restart. `node scripts/test-browser-mcp-plugin.mjs` exercises the real install and daemon; it needs network access, so it is not part of `test:built-ins`.

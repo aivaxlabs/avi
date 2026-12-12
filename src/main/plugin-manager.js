@@ -35,6 +35,7 @@ const CONTRIBUTION_TYPES = Object.freeze([
   'auxiliaryPanels',
   'shortcuts',
   'themes',
+  'stylesheets',
   'personalities',
   'providers',
 ]);
@@ -59,6 +60,7 @@ const CONTRIBUTION_FIELDS = Object.freeze({
   tools: new Set(['name', 'description', 'inputSchema', 'forcedTruncationLength', 'execute']),
   auxiliaryPanels: new Set(['id', 'title', 'load', 'invokeAction']),
   shortcuts: new Set(['id', 'title', 'pattern', 'supportsGlobal', 'global', 'execute']),
+  stylesheets: new Set(['id', 'css']),
   themes: new Set(['id', 'name', 'tagline', 'css', 'emptyChatBackground']),
   personalities: new Set(['id', 'name', 'description', 'instructions']),
   providers: new Set([
@@ -81,6 +83,7 @@ const HANDLER_KEYS = Object.freeze({
   auxiliaryPanels: new Set(['load', 'invokeAction']),
   shortcuts: new Set(['execute']),
   themes: new Set(),
+  stylesheets: new Set(),
   personalities: new Set(),
   providers: new Set(['createBody', 'request', 'eventsFrom', 'getContributions', 'getState', 'invokeAction', 'refresh', 'remove', 'releaseSession']),
 });
@@ -92,7 +95,7 @@ const DISABLED_ENTRYPOINT = 'plugin.js.disabled';
 const MANIFEST = '.avi-plugin.json';
 const MAX_ZIP_ENTRIES = 1_000;
 const MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024;
-const RENDERER_CONTRIBUTION_TYPES = Object.freeze(['themes', 'personalities', 'auxiliaryPanels', 'providers']);
+const RENDERER_CONTRIBUTION_TYPES = Object.freeze(['themes', 'stylesheets', 'personalities', 'auxiliaryPanels', 'providers']);
 const RENDERER_CAPABILITIES = Object.freeze(['panels.register', 'providers.types.register']);
 
 export class PluginManager {
@@ -124,7 +127,7 @@ export class PluginManager {
     this.builtInState = {};
     this.loadTimeoutMs = loadTimeoutMs;
     this.reservedIds = Object.fromEntries(
-      ['auxiliaryPanels', 'themes', 'personalities', 'providers', 'shortcuts'].map((type) => [
+      ['auxiliaryPanels', 'themes', 'stylesheets', 'personalities', 'providers', 'shortcuts'].map((type) => [
         type,
         new Set((reservedIds[type] ?? []).map((id) => String(id).toLowerCase())),
       ]),
@@ -250,7 +253,7 @@ export class PluginManager {
     const claimed = Object.fromEntries([
       ['plugins', new Map()],
       ['tools', new Map([...this.reservedToolNames].map((name) => [name, 'Avi']))],
-      ...['auxiliaryPanels', 'themes', 'personalities', 'providers', 'shortcuts'].map((type) => [
+      ...['auxiliaryPanels', 'themes', 'stylesheets', 'personalities', 'providers', 'shortcuts'].map((type) => [
         type,
         new Map([...this.reservedIds[type]].map((id) => [id, 'Avi'])),
       ]),
@@ -531,7 +534,7 @@ export class PluginManager {
     return { id: plugin.id, restartRequired: this.restartRequired, reloadRequired: this.reloadRequired };
   }
 
-  async sideload(sourcePath, { confirmDowngrade = async () => false } = {}) {
+  async sideload(sourcePath, { confirmDowngrade = async () => false, createOnly = false } = {}) {
     const source = resolve(sourcePath);
     const extension = extname(source).toLowerCase();
     if (!['.js', '.zip'].includes(extension) || basename(source).startsWith('.')) {
@@ -579,15 +582,22 @@ export class PluginManager {
       const stagedEntrypoint = join(stagedPackage, ENTRYPOINT);
       await this.#assertManagedRegularFile(stagedEntrypoint);
       const candidate = await this.#loadWithTimeout(stagedEntrypoint, basename(source));
-      if (this.builtInIds.has(candidate.id.toLowerCase())) {
+      const key = candidate.id.toLowerCase();
+      if (this.builtInIds.has(key)) {
         throw new Error(`Plugin ID "${candidate.id}" is reserved by a built-in plugin.`);
       }
-      const matches = this.inventory.filter((plugin) => plugin.id.toLowerCase() === candidate.id.toLowerCase());
+      const matches = this.inventory.filter((plugin) => plugin.id.toLowerCase() === key);
       if (matches.length > 1) {
         throw new Error(`Plugin ID "${candidate.id}" has multiple case-insensitive installation directories. Remove the duplicates before installing.`);
       }
       const existing = matches[0];
-      const destination = existing?.directory ?? join(this.pluginsDir, candidate.id.toLowerCase());
+      if (createOnly) {
+        const installedNames = await readdir(this.pluginsDir);
+        if (existing || installedNames.some((name) => name.toLowerCase() === key)) {
+          throw new Error(`Plugin ID "${candidate.id}" already exists.`);
+        }
+      }
+      const destination = existing?.directory ?? join(this.pluginsDir, key);
       const installedVersion = existing ? semver.valid(String(existing.version)) : null;
       if (installedVersion && semver.lt(this.#semanticVersion(candidate.version), installedVersion)) {
         const confirmed = await confirmDowngrade({
@@ -610,27 +620,39 @@ export class PluginManager {
       if (existing?.enabled === false) {
         await rename(join(stagedPackage, ENTRYPOINT), join(stagedPackage, DISABLED_ENTRYPOINT));
       }
-      try {
-        await lstat(destination);
-        backup = join(this.pluginsDir, `.backup-${candidate.id}-${randomUUID()}`);
-        await rename(destination, backup);
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error;
-      }
-      try {
-        await rename(stagedPackage, destination);
-      } catch (error) {
-        if (backup) {
-          try {
-            await rename(backup, destination);
-            backup = null;
-          } catch (rollbackError) {
-            throw new Error(
-              `Plugin installation failed and the previous version could not be restored. Recovery copy: ${backup}. Install error: ${error instanceof Error ? error.message : String(error)}. Rollback error: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}.`,
-            );
+      if (createOnly) {
+        await mkdir(destination);
+        try {
+          for (const entry of await readdir(stagedPackage)) {
+            await rename(join(stagedPackage, entry), join(destination, entry));
           }
+        } catch (error) {
+          await rm(destination, { recursive: true, force: true });
+          throw error;
         }
-        throw error;
+      } else {
+        try {
+          await lstat(destination);
+          backup = join(this.pluginsDir, `.backup-${candidate.id}-${randomUUID()}`);
+          await rename(destination, backup);
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error;
+        }
+        try {
+          await rename(stagedPackage, destination);
+        } catch (error) {
+          if (backup) {
+            try {
+              await rename(backup, destination);
+              backup = null;
+            } catch (rollbackError) {
+              throw new Error(
+                `Plugin installation failed and the previous version could not be restored. Recovery copy: ${backup}. Install error: ${error instanceof Error ? error.message : String(error)}. Rollback error: ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}.`,
+              );
+            }
+          }
+          throw error;
+        }
       }
       if (backup) {
         try {
@@ -643,7 +665,6 @@ export class PluginManager {
           });
         }
       }
-      const key = candidate.id.toLowerCase();
       if (this.importedIds.has(key)) {
         // Relative imports are cached by URL without the entrypoint cache-busting query, so a
         // replaced package with extra modules would keep running old module code until restart.
@@ -785,7 +806,7 @@ export class PluginManager {
     const claimed = Object.fromEntries([
       ['plugins', new Map()],
       ['tools', new Map([...this.reservedToolNames].map((name) => [name, 'Avi']))],
-      ...['auxiliaryPanels', 'themes', 'personalities', 'providers', 'shortcuts'].map((type) => [
+      ...['auxiliaryPanels', 'themes', 'stylesheets', 'personalities', 'providers', 'shortcuts'].map((type) => [
         type,
         new Map([...this.reservedIds[type]].map((id) => [id, 'Avi'])),
       ]),
@@ -1235,6 +1256,9 @@ export class PluginManager {
         this.#requireText(descriptor.title, `Panel "${identity}" title`);
         if (typeof handlers.load !== 'function') throw new Error(`Panel "${identity}" requires a load function.`);
       }
+      if (type === 'stylesheets') {
+        this.#requireText(descriptor.css, `Stylesheet "${identity}" css`);
+      }
       if (type === 'themes') {
         this.#requireText(descriptor.name, `Theme "${identity}" name`);
         this.#requireText(descriptor.tagline, `Theme "${identity}" tagline`);
@@ -1294,7 +1318,7 @@ export class PluginManager {
     for (const item of plugin.contributions.tools) {
       this.#claimId(claimed.tools, item.public.name ?? item.public.id, plugin.id, 'tool');
     }
-    for (const type of ['auxiliaryPanels', 'themes', 'personalities', 'providers', 'shortcuts']) {
+    for (const type of ['auxiliaryPanels', 'themes', 'stylesheets', 'personalities', 'providers', 'shortcuts']) {
       for (const item of plugin.contributions[type]) {
         const id = type === 'providers'
           ? item.public.descriptor.id
