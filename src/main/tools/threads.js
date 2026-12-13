@@ -64,9 +64,10 @@ async function startSubagent({
     .filter((conversation) => conversation.isSubagent)
     .filter((subagent) => chatRunner.runs.has(subagent.id))
     .length;
-  if (runningSubagents >= (tuning?.maxConcurrentSubagents ?? 128)) {
+  const limit = tuning?.maxConcurrentSubagents ?? 16;
+  if (runningSubagents >= limit) {
     throw new Error(
-      `The limit of ${tuning?.maxConcurrentSubagents ?? 128} running sub-agents has been reached.`,
+      `The limit of ${limit} running sub-agents has been reached.`,
     );
   }
 

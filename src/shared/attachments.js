@@ -1,6 +1,6 @@
 export const attachmentContentSizeLimit = 20 * 1024 * 1024;
 
-export const defaultMediaSizeLimit = 10 * 1024 * 1024;
+export const defaultMediaSizeLimit = 20 * 1024 * 1024;
 
 export const mediaSizeLimitOptions = Object.freeze([
   { value: 5 * 1024 * 1024, label: '5 MB' },

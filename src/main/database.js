@@ -15,7 +15,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { availableParallelism, homedir } from 'node:os';
+import { homedir } from 'node:os';
 import {
   basename,
   isAbsolute,
@@ -71,7 +71,7 @@ const defaultTuningSettings = Object.freeze({
   chatReasoningTraces: 'visible',
   continuationRepliesEnabled: true,
   defaultMemoryInstructionsEnabled: true,
-  asyncMemoryHintsEnabled: false,
+  asyncMemoryHintsEnabled: true,
   automaticCompactionThreshold: 0.9,
   contextDiscovery: 'minimal',
   passiveToolGroups: true,
@@ -82,15 +82,15 @@ const defaultTuningSettings = Object.freeze({
   terminalShell: 'auto',
   questionAfkTimeoutSeconds: 120,
   terminalTimeoutSeconds: 30,
-  maxConcurrentSubagents: 128,
+  maxConcurrentSubagents: 16,
   rubberDuckMaxTurns: 20,
   quickChatInstructions: '',
   logLevel: 'minimal',
-  maxParallelThreads: Math.min(1024, Math.max(1, availableParallelism() * 4)),
+  maxParallelThreads: 32,
   eventLoopWatchdogMs: 1_000,
 });
 const defaultRemoteSettings = Object.freeze({
-  enabled: true,
+  enabled: false,
   port: 18992,
 });
 const defaultAivaxSettings = Object.freeze({
@@ -131,19 +131,19 @@ const defaultSemanticGrepStatus = Object.freeze({
   error: null,
 });
 const defaultDesktopSettings = Object.freeze({
-  closeToTray: false,
+  closeToTray: true,
   openAtLogin: false,
-  notifyOnCompletion: false,
-  sidebarTransparency: false,
+  notifyOnCompletion: true,
+  sidebarTransparency: true,
 });
 const defaultArchiveSettings = Object.freeze({
-  archiveAfterDays: 7,
-  deleteArchivedAfterDays: 30,
-  deleteDisposableAfterDays: 1,
-  botHistoryRetentionDays: 7,
+  archiveAfterDays: 30,
+  deleteArchivedAfterDays: 120,
+  deleteDisposableAfterDays: 7,
+  botHistoryRetentionDays: 30,
 });
 const archiveRetentionOptions = Object.freeze([7, 30, null]);
-const archivedDeletionOptions = Object.freeze([30, 60, null]);
+const archivedDeletionOptions = Object.freeze([30, 60, 120, null]);
 const disposableDeletionOptions = Object.freeze([1, 7, 30, null]);
 const botHistoryRetentionOptions = Object.freeze([3, 7, 30]);
 const subagentNames = Object.freeze([...new Set([
@@ -4374,21 +4374,15 @@ function normalizeArchiveSettings(value, strict = false) {
 
 function normalizeDesktopSettings(value, strict = false) {
   const settings = value && typeof value === 'object' ? value : {};
-  const normalized = {
-    closeToTray: settings.closeToTray === true,
-    openAtLogin: settings.openAtLogin === true,
-    notifyOnCompletion: settings.notifyOnCompletion === true,
-    sidebarTransparency: settings.sidebarTransparency === true,
-  };
-  if (strict && (
-    typeof settings.closeToTray !== 'boolean'
-    || typeof settings.openAtLogin !== 'boolean'
-    || typeof settings.notifyOnCompletion !== 'boolean'
-    || typeof settings.sidebarTransparency !== 'boolean'
-  )) {
-    throw new Error('Desktop settings are invalid.');
+  const normalized = { ...defaultDesktopSettings };
+  for (const key of Object.keys(defaultDesktopSettings)) {
+    if (typeof settings[key] === 'boolean') {
+      normalized[key] = settings[key];
+    } else if (strict) {
+      throw new Error('Desktop settings are invalid.');
+    }
   }
-  return { ...defaultDesktopSettings, ...normalized };
+  return normalized;
 }
 
 function normalizeRemoteSettings(value, strict = false) {

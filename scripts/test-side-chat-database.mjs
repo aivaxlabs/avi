@@ -3,7 +3,7 @@ import {
   mkdtempSync,
   rmSync,
 } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const testProfile = mkdtempSync(join(tmpdir(), 'aivax-side-chat-test-'));
@@ -15,6 +15,15 @@ process.env.USERPROFILE = resolvedProfile;
 let database;
 try {
   database = await import('../src/main/database.js');
+  const defaults = database.getPreferences();
+  assert.deepEqual(defaults.desktop, {
+    closeToTray: true,
+    openAtLogin: false,
+    notifyOnCompletion: true,
+    sidebarTransparency: true,
+  });
+  assert.deepEqual(database.getRemoteSettings(), { enabled: false, port: 18992 });
+
   const { ChatRunner } = await import('../src/main/chat-runner.js');
   const {
     createConversation,
@@ -41,22 +50,22 @@ try {
     chatReasoningTraces: 'visible',
     continuationRepliesEnabled: true,
     defaultMemoryInstructionsEnabled: true,
-    asyncMemoryHintsEnabled: false,
+    asyncMemoryHintsEnabled: true,
     automaticCompactionThreshold: 0.9,
     contextDiscovery: 'minimal',
     passiveToolGroups: true,
     toolOutputLimit: 8_192,
-    mediaSizeLimit: 10 * 1024 * 1024,
+    mediaSizeLimit: 20 * 1024 * 1024,
     defaultPermissionMode: 'approve_for_me',
     messageDeliveryMode: 'queue',
     terminalShell: 'auto',
     terminalTimeoutSeconds: 30,
     questionAfkTimeoutSeconds: 120,
-    maxConcurrentSubagents: 128,
+    maxConcurrentSubagents: 16,
     rubberDuckMaxTurns: 20,
     quickChatInstructions: '',
     logLevel: 'minimal',
-    maxParallelThreads: Math.min(1024, availableParallelism() * 4),
+    maxParallelThreads: 32,
     eventLoopWatchdogMs: 1_000,
   });
   assert.deepEqual(setTuningSettings({
@@ -1567,6 +1576,20 @@ try {
   assert.equal(getConversation(third.conversation.id), null);
   assert.equal(getConversation(subagent.conversation.id), null);
   assert.equal(getConversation(spawnedThreadId), null);
+  const desktopOverride = { closeToTray: false, openAtLogin: false, notifyOnCompletion: false, sidebarTransparency: false };
+  const archiveOverride = { archiveAfterDays: 7, deleteArchivedAfterDays: 30, deleteDisposableAfterDays: 1, botHistoryRetentionDays: 7 };
+  const tuningOverride = { ...defaults.tuning, asyncMemoryHintsEnabled: false, mediaSizeLimit: 10 * 1024 * 1024, maxConcurrentSubagents: 128, maxParallelThreads: 8 };
+  database.setDesktopSettings(desktopOverride);
+  database.setArchiveSettings(archiveOverride);
+  database.setTuningSettings(tuningOverride);
+  database.setRemoteSettings({ enabled: true });
+  database.closeDatabase();
+  database = await import('../src/main/database.js?defaults-reopen');
+  assert.deepEqual(database.getPreferences().desktop, desktopOverride, 'stored desktop choices survive reopening');
+  assert.deepEqual(database.getPreferences().archive, archiveOverride, 'stored archive choices survive reopening');
+  assert.deepEqual(database.getPreferences().tuning, tuningOverride, 'stored tuning choices survive reopening');
+  assert.deepEqual(database.getRemoteSettings(), { enabled: true, port: 18992 }, 'stored remote choice survives reopening');
+
   console.log('Child-thread database and sub-agent tool flow passed.');
 } finally {
   database?.closeDatabase();

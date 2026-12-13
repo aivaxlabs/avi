@@ -2833,7 +2833,7 @@ export function SettingsPage({
                       <input
                         className="toggle"
                         type="checkbox"
-                        checked={tuningDraft.asyncMemoryHintsEnabled ?? false}
+                        checked={tuningDraft.asyncMemoryHintsEnabled ?? true}
                         onChange={(event) => {
                           setTuningSaved(false);
                           setTuningDraft((current) => ({
@@ -2959,7 +2959,7 @@ export function SettingsPage({
                   </div>
                   <div className="settings-section-card settings-form">
                     <label className="settings-field settings-field-wide">
-                      <span>Max concurrent sub-agents per thread</span>
+                      <span>Max concurrent sub-agents</span>
                       <input className="input"
                         type="number"
                         min="1"

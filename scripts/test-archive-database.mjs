@@ -100,10 +100,10 @@ try {
   } = database;
 
   assert.deepEqual(getArchiveSettings(), {
-    archiveAfterDays: 7,
-    deleteArchivedAfterDays: 30,
-    deleteDisposableAfterDays: 1,
-    botHistoryRetentionDays: 7,
+    archiveAfterDays: 30,
+    deleteArchivedAfterDays: 120,
+    deleteDisposableAfterDays: 7,
+    botHistoryRetentionDays: 30,
   });
   assert.deepEqual(getAivaxSettings(), {
     memoryEnabled: false,

@@ -10,6 +10,7 @@ const retentionOptions = [
 const archivedDeletionOptions = [
   { value: '30', label: 'After 30 days' },
   { value: '60', label: 'After 60 days' },
+  { value: '120', label: 'After 120 days' },
   { value: 'never', label: 'Never' },
 ];
 const disposableDeletionOptions = [

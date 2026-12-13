@@ -286,7 +286,7 @@ interface ModelConfig {
 }
 ```
 
-`customJson` is an optional serialized JSON object. Provider normalization rejects invalid JSON or non-object values and omits empty values. Built-in request formats merge it recursively into the request body after the provider's `customJson` field; plugin provider types receive it on `model` and decide whether to apply it.
+`mediaSizeLimit` overrides the global media size limit for this model. When omitted, the global default is 20 MiB. `customJson` is an optional serialized JSON object. Provider normalization rejects invalid JSON or non-object values and omits empty values. Built-in request formats merge it recursively into the request body after the provider's `customJson` field; plugin provider types receive it on `model` and decide whether to apply it.
 
 ### ModelSnapshot
 

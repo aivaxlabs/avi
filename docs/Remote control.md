@@ -8,7 +8,7 @@ Avi shares its conversation read state with compatible OpenCode V2 clients. Queu
 
 ## Enable the server
 
-Local Remote Control is enabled by default. On startup, Avi creates a `Default` API key if enabled without any keys. Saved disabled preferences are respected.
+Local Remote Control is disabled by default. When enabled without any keys, Avi creates a `Default` API key on startup. Saved disabled preferences are respected.
 
 The page has two tabs: **Local** and **Manage Keys**.
 
