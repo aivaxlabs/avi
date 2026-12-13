@@ -2,9 +2,12 @@
 
 ## [Canary]
 
+## [0.16.0] — 2026-12-13
+
 ### Added
+- **Proactive Activations** — the auxiliary model looks for useful follow-ups every three hours by default (**Few**). Each review can activate up to three bots. Switch to hourly reviews or disable them under **Settings → Bots → Activation settings**.
 - **Compaction snapshots** — after a checkpoint, Avi tells the model to resume unfinished work and lists temporary JSON snapshots it can search for details missing from the summary.
-- **Missed bot routines** — opt in under **Settings → Bots → Activation settings → Catch up on missed routines** to recover eligible routines missed while Avi was closed or suspended, once per routine. Occurrences scheduled outside the bot or global activation window are skipped even when the option is off; eligible pending work still waits for current admission rules.
+- **Missed bot routines** — by default, Avi catches up once per eligible routine missed while it was closed or suspended. It skips occurrences outside the bot or global activation window. To opt out, turn off **Settings → Bots → Activation settings → Catch up on missed routines**.
 - **OpenAI Subscription models** — added GPT-6.3 Astra in standard and 1M-context versions, both with Fast variants.
 - **Persistent reasoning** — choose a deadline from 30 minutes to 24 hours under **Effort → Persistent** on GPT-6.3 Astra. Compatible custom Responses API models can enable the 24-hour option in the model editor. Tool calls and automatic compaction do not request extra time.
 - **Merry Christmas** — the optional plugin adds a snowy village to New chat, behind your wallpaper. On wide chats the village stays beside your messages, with soft lights below the composer and holly along the bottom.
@@ -20,7 +23,7 @@
 - **Code Map** — `/init` creates `AGENTS.CodeMap.md` for projects with code. It lists technologies, folder responsibilities, rules, and reusable helpers one item per line, followed by build, test, deployment, and agent references. When the map expires (30 days by default), the agent is prompted to suggest refreshing it.
 
 ### Changed
-- **Desktop runtime** — chat, tools, providers and persistence run in a separate Avi Core process. The installer includes its Bun runtime.
+- **Default settings** — new profiles enable asynchronous memory hints, set the media limit to 20 MiB, allow 16 concurrent sub-agents and 32 parallel threads, keep Avi in the tray on close, show completion and question notifications, and enable sidebar transparency. Remote Control starts disabled. Conversation retention defaults are 30 days before archiving, 120 days from archiving to deletion, 7 days for disposable conversations, and 30 days for bot history. Existing saved preferences are preserved. See [Advanced settings](docs/Advanced%20settings.md), [Archive](docs/Archive.md), [Bots](docs/Bots.md), and [Remote control](docs/Remote%20control.md).
 - **Model slider** — edit models and reasoning efforts side by side, drag rows to reorder levels, and see duplicate or incomplete selections before saving.
 - **Git Review** — generating commit messages or commits now uses the configured auxiliary model, or the current chat model at its lowest supported reasoning effort.
 - **Removed the Context-reflection tools experiment.** Manual quick compression remains available.
@@ -34,6 +37,7 @@
 - **Rubber Duck reviews** — assess proposals, decisions, and completed work against the request, with explicit checks for overengineering, missed reuse, and unsupported assumptions. Reports distinguish evidence from recommendations and suggest simpler options when they meet the same need.
 
 ### Fixed
+- **Message editing** — editing a sent message keeps pending messages in Queue and Steer in their original order.
 - **Git Review** — Generate commits and Generate commits + push now identify the `/multi-commit` workflow by its absolute path from the available command catalog, so the planning chat can read the selected workflow.
 - **Bot statistics** — opening and refreshing statistics now runs in the background without blocking the window on history scans or pricing calculations.
 - **Remote control** — settings now open without crashing when an HTTPS tunnel is saved for OpenCode.
