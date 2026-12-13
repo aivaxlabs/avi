@@ -896,6 +896,15 @@ db.exec(`
   WHERE key IN ('accessToken', 'account', 'activeWorkspaceId');
 `);
 
+// 2026-12-13: Pending prompts enter history at delivery, which can be later than their rowid suggests.
+const historyFromMessage = `
+  WHERE conversation_id = ?
+    AND status NOT IN ('queued', 'steered')
+    AND (created_at, rowid) >= (
+      SELECT created_at, rowid FROM messages WHERE id = ? AND conversation_id = ?
+    )
+`;
+
 const statements = {
   setValue: db.prepare(`
     INSERT INTO session_values (key, value, updated_at)
@@ -1548,32 +1557,16 @@ const statements = {
   updateMessageContinuations: db.prepare('UPDATE messages SET continuations = ? WHERE id = ?'),
   deleteMessage: db.prepare('DELETE FROM messages WHERE id = ?'),
   listMessagesFrom: db.prepare(`
-    SELECT id FROM messages
-    WHERE conversation_id = ?
-      AND rowid >= (
-        SELECT rowid FROM messages WHERE id = ? AND conversation_id = ?
-      )
-    ORDER BY rowid ASC
+    SELECT id FROM messages ${historyFromMessage}
+    ORDER BY created_at ASC, rowid ASC
   `),
   clearCheckpointFrom: db.prepare(`
     UPDATE conversations
     SET context_checkpoint = '', checkpoint_snapshots = '[]', checkpoint_message_id = NULL, context_tokens = 0
     WHERE id = ?
-      AND checkpoint_message_id IN (
-        SELECT id FROM messages
-        WHERE conversation_id = ?
-          AND rowid >= (
-            SELECT rowid FROM messages WHERE id = ? AND conversation_id = ?
-          )
-      )
+      AND checkpoint_message_id IN (SELECT id FROM messages ${historyFromMessage})
   `),
-  deleteMessagesFrom: db.prepare(`
-    DELETE FROM messages
-    WHERE conversation_id = ?
-      AND rowid >= (
-        SELECT rowid FROM messages WHERE id = ? AND conversation_id = ?
-      )
-  `),
+  deleteMessagesFrom: db.prepare(`DELETE FROM messages ${historyFromMessage}`),
   updateQueuePosition: db.prepare(`
     UPDATE messages
     SET queue_position = ?, updated_at = ?

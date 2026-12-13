@@ -54,7 +54,7 @@ The base prompt keeps the main implementation with the agent and encourages para
 
 ## `chat:replace-user-message`
 
-Replaces an editable user message, deletes subsequent run history, and sends the replacement. An existing Goal keeps its state, specification, and revision; a new Goal is created only when `workMode` is `"goal"` and the thread has no Goal. The replacement user message persists its model, reasoning effort, work mode, and Ultra flag; these parameters become the restored composer selection when the thread is reopened.
+Replaces an editable user message, deletes subsequent run history, and sends the replacement. Pending `queued` and `steered` messages retain their IDs, delivery modes, and order. An existing Goal keeps its state, specification, and revision; a new Goal is created only when `workMode` is `"goal"` and the thread has no Goal. The replacement user message persists its model, reasoning effort, work mode, and Ultra flag; these parameters become the restored composer selection when the thread is reopened.
 
 ### Params
 

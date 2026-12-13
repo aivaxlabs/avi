@@ -444,6 +444,9 @@ export const messagingMethods = {
     this.emit(conversation.id, { type: 'message', message: userMessage });
     const queue = this.getQueuedItems(conversation.id, model);
     this.pausedQueues.delete(conversation.id);
+    if (replacementSendToken === REPLACEMENT_SEND_TOKEN) {
+      this.emit(conversation.id, queueOrderEvent(pendingOrder(queue)));
+    }
     this.start({
       conversationId: conversation.id,
       model,
@@ -613,18 +616,11 @@ export const messagingMethods = {
       this.cancelSemaphore(conversationId);
       this.stop(conversationId, { includeSubagents: true, stoppedByUser: true, pauseGoal: false });
       await Promise.allSettled(activeRuns.map((run) => run.completion));
-      for (const id of conversationIds) this.pausedQueues.delete(id);
 
-      const pendingIds = new Set(getPendingMessages(conversationId).map((message) => message.id));
       const deletedMessageIds = deleteMessagesFrom(conversationId, messageId);
       for (const deletedMessageId of deletedMessageIds) {
-        this.emit(conversationId, {
-          type: 'message-delete',
-          messageId: deletedMessageId,
-          ...(pendingIds.has(deletedMessageId) ? { wasPending: true } : {}),
-        });
+        this.emit(conversationId, { type: 'message-delete', messageId: deletedMessageId });
       }
-      this.emit(conversationId, queueOrderEvent(pendingOrder([])));
       const existingGoal = getGoalForConversation(conversationId);
       const goalId = workMode === 'goal' && (!existingGoal || existingGoal.status === 'discarded')
         ? (await this.startGoal({

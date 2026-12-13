@@ -541,12 +541,18 @@ try {
   const replacementEvents = [];
   const replacementRequests = [];
   const replacementSignals = [];
+  let finishReplacement;
   const replacementRunner = buildRunner({
     getContributions: () => ({ tools: [] }),
     stream: ({ signal, messages }) => {
       replacementSignals.push(signal);
       replacementRequests.push(messages);
-      if (replacementRequests.length > 1) {
+      if (replacementRequests.length === 2) {
+        return new Promise((resolveStream) => {
+          finishReplacement = () => resolveStream({ assistantContent: 'Edited answer', toolCalls: [] });
+        });
+      }
+      if (replacementRequests.length > 2) {
         return Promise.resolve({
           assistantContent: 'Replacement answer',
           toolCalls: [],
@@ -571,12 +577,12 @@ try {
     text: 'Original editable prompt',
   });
   await waitFor(() => replacementSignals.length === 1);
-  await replacementRunner.send({
+  const queuedTail = await replacementRunner.send({
     conversationId: replacementConversation.id,
     model: model.id,
     text: 'Queued tail',
   });
-  await replacementRunner.send({
+  const steeredTail = await replacementRunner.send({
     conversationId: replacementConversation.id,
     model: model.id,
     text: 'Steered tail',
@@ -595,23 +601,47 @@ try {
   });
   assert.equal(replacementSignals[0].aborted, true);
   assert.equal(replaced.queued, false);
-  await waitFor(() => !replacementRunner.runs.has(replacementConversation.id));
+  await waitFor(() => Boolean(finishReplacement));
+  assert.deepEqual(
+    Object.fromEntries(
+      database.getPendingMessages(replacementConversation.id)
+        .map(({ id, status }) => [id, status]),
+    ),
+    {
+      [steeredTail.message.id]: 'steered',
+      [queuedTail.message.id]: 'queued',
+    },
+  );
+  assert.deepEqual(
+    replacementEvents.findLast((event) => event.type === 'queue-order'),
+    {
+      type: 'queue-order',
+      steerMessageIds: [steeredTail.message.id],
+      queuedMessageIds: [queuedTail.message.id],
+      messageIds: [steeredTail.message.id, queuedTail.message.id],
+      conversationId: replacementConversation.id,
+    },
+  );
   assert.deepEqual(
     replacementRequests[1]
       .filter((message) => message.role === 'user')
       .map((message) => message.content),
     ['Edited prompt'],
   );
+  finishReplacement();
+  await waitFor(() => !replacementRunner.runs.has(replacementConversation.id));
   assert.deepEqual(
-    getMessages(replacementConversation.id).map((message) => (
-      message.role === 'user' ? message.content : message.status
-    )),
-    ['Edited prompt', 'completed'],
+    getMessages(replacementConversation.id)
+      .filter((message) => message.role === 'user')
+      .map((message) => message.id),
+    [replaced.message.id, steeredTail.message.id, queuedTail.message.id],
   );
   assert.equal(replacementRunner.pausedQueues.has(replacementConversation.id), false);
-  assert.equal(
-    replacementEvents.filter((event) => event.type === 'message-delete').length,
-    4,
+  assert.deepEqual(
+    replacementEvents
+      .filter((event) => event.type === 'message-delete')
+      .map((event) => event.messageId),
+    [originalReplacement.message.id, originalReplacement.assistantMessage.id],
   );
   assert.deepEqual(
     replacementEvents.findLast((event) => event.type === 'queue-order'),
@@ -622,6 +652,20 @@ try {
       messageIds: [],
       conversationId: replacementConversation.id,
     },
+  );
+
+  const secondEdit = await replacementRunner.replaceUserMessage({
+    conversationId: replacementConversation.id,
+    messageId: steeredTail.message.id,
+    model: model.id,
+    text: 'Edited after delivery',
+  });
+  await waitFor(() => !replacementRunner.runs.has(replacementConversation.id));
+  assert.deepEqual(
+    getMessages(replacementConversation.id)
+      .filter((message) => message.role === 'user')
+      .map((message) => message.id),
+    [replaced.message.id, secondEdit.message.id],
   );
 
   if (!queueSteerOnly) {
