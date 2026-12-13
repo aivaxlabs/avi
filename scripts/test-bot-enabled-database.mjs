@@ -13,6 +13,9 @@ process.env.USERPROFILE = resolvedProfile;
 let database;
 try {
   database = await import('../src/main/database.js');
+  assert.equal(database.getBotSettings().catchUpMissedRoutines, true, 'new profiles enable missed routine recovery');
+  assert.equal(database.getBotSettings().proactiveActivations, 'few', 'new profiles enable a few proactive activations');
+  database.setBotSettings({ catchUpMissedRoutines: false, proactiveActivations: 'disabled' });
   const { BotManager, resolveBotDataFolder } = await import('../src/main/bot-manager.js');
   const {
     createBot,
@@ -30,6 +33,8 @@ try {
     iconSeed: 'enabled-bot',
     model: 'test/model',
   });
+  assert.equal(database.getBotSettings().catchUpMissedRoutines, false, 'creating a bot preserves the global recovery opt-out');
+  assert.equal(database.getBotSettings().proactiveActivations, 'disabled', 'creating a bot preserves the global proactive opt-out');
   const otherConversation = createConversation({ model: 'test/model', projectPath: resolvedProfile });
   const otherBot = createBot({
     conversationId: otherConversation.id,
@@ -243,6 +248,8 @@ try {
   legacy.prepare('UPDATE bots SET permission_mode = ? WHERE id = ?').run('invalid', bot.id);
   legacy.close();
   database = await import('../src/main/database.js?permission-normalization');
+  assert.equal(database.getBotSettings().catchUpMissedRoutines, false, 'stored recovery opt-out survives reopening');
+  assert.equal(database.getBotSettings().proactiveActivations, 'disabled', 'stored proactive opt-out survives reopening');
   assert.equal(database.getBot(bot.id).permissionMode, 'approve_for_me', 'invalid stored modes use the safe default');
   database.closeDatabase();
   const legacySchema = new DatabaseSync(join(resolvedProfile, '.aivax', 'aivax.sqlite'));
@@ -264,10 +271,29 @@ try {
     reorderedBotIds,
     'display order survives closing and reopening the database',
   );
-  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'catchUpMissedRoutines', 'executionMode', 'maxConcurrentBots']);
+  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'catchUpMissedRoutines', 'executionMode', 'maxConcurrentBots', 'proactiveActivations']);
   assert.equal(database.getBotSettings().catchUpMissedRoutines, true);
+  assert.equal(database.getBotSettings().proactiveActivations, 'disabled', 'stored proactive opt-out survives unrelated settings updates');
   assert.equal(database.setBotSettings({ catchUpMissedRoutines: false }).catchUpMissedRoutines, false);
   assert.equal(Object.hasOwn(database.getBot(bot.id), 'catchUpMissedRoutines'), false);
+
+  assert.equal(database.setBotSettings({ proactiveActivations: 'few' }).proactiveActivations, 'few');
+  database.closeDatabase();
+  database = await import('../src/main/database.js?proactive-activations-reopen');
+  assert.equal(database.getBotSettings().proactiveActivations, 'few', 'proactive activation setting survives reopening the database');
+  assert.equal(database.setBotSettings({ proactiveActivations: 'more' }).proactiveActivations, 'more');
+  assert.equal(
+    database.setBotSettings({ catchUpMissedRoutines: true }).proactiveActivations,
+    'more',
+    'unrelated global settings patches preserve the proactive activation choice',
+  );
+  assert.throws(
+    () => database.setBotSettings({ proactiveActivations: 'invalid' }),
+    /Proactive activations/,
+    'invalid proactive activation values are rejected',
+  );
+  assert.equal(database.getBotSettings().proactiveActivations, 'more', 'rejected values do not change the saved proactive activation setting');
+  assert.equal(database.setBotSettings({ proactiveActivations: 'disabled' }).proactiveActivations, 'disabled');
 
   console.log('Bot enabled, Snooze, and permission migration database tests passed.');
 } finally {

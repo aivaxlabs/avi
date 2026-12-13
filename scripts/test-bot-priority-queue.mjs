@@ -200,10 +200,10 @@ try {
   };
 
   await recoveryManager.updateBotConfig(bot.id, { activationWindow: null });
-  assert.equal(database.getBotSettings().catchUpMissedRoutines, false);
+  database.setBotSettings({ catchUpMissedRoutines: false });
   seedDowntime();
   await recoveryManager.tick({ now, resumed: true });
-  assert.equal(requests.length, 0, 'global recovery is disabled by default');
+  assert.equal(requests.length, 0, 'global recovery can be disabled');
 
   database.setBotSettings({ catchUpMissedRoutines: true });
   const blocker = await recoveryManager.createBotFromConfig({ name: 'Busy bot', model: bot.model });

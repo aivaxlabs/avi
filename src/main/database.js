@@ -1902,10 +1902,14 @@ export function setBotSettings(value) {
 function normalizeBotSettings(value) {
   const {
     maxConcurrentBots = 2,
-    catchUpMissedRoutines = false,
+    catchUpMissedRoutines = true,
+    proactiveActivations = 'few',
     executionMode = 'orchestrator',
     activationWindow = null,
   } = value ?? {};
+  if (!['disabled', 'few', 'more'].includes(proactiveActivations)) {
+    throw new Error('Proactive activations must be disabled, few or more.');
+  }
   if (typeof catchUpMissedRoutines !== 'boolean') {
     throw new Error('Catch up on missed routines must be true or false.');
   }
@@ -1930,6 +1934,7 @@ function normalizeBotSettings(value) {
   return {
     maxConcurrentBots,
     catchUpMissedRoutines,
+    proactiveActivations,
     executionMode,
     activationWindow: activationWindow === null ? null : normalizeActivationWindow(activationWindow),
   };
@@ -4325,6 +4330,14 @@ export function getSemaphoreState() {
 export function setSemaphoreState(state) {
   writeJson('semaphores', state);
   return state;
+}
+
+export function getLastProactiveRoundAt() {
+  return readJson('lastProactiveRoundAt');
+}
+
+export function setLastProactiveRoundAt(time) {
+  writeJson('lastProactiveRoundAt', time);
 }
 
 export function getBotSchedulerSnoozeUntil() {

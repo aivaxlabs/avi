@@ -18,7 +18,9 @@ import {
   clearBotImportantUnread,
   getBotSettings,
   getConversation,
+  getLastProactiveRoundAt,
   getLatestBoundaryMessageId,
+  getLatestMessage,
   getMessage,
   getMessages,
   enqueueBotPriorityItem,
@@ -34,6 +36,7 @@ import {
   setBotConversation,
   setBotRoutineSchedule,
   setBotSchedulerSnoozeUntil,
+  setLastProactiveRoundAt,
   updateBot,
   updateBotScheduler,
   updateConversation,
@@ -60,6 +63,7 @@ import {
   routineNextRunAt,
   serializeRoutines,
 } from './bot-routines.js';
+import { suggestBotActivations } from './bot-proactive.js';
 import { readWatchedFile, watchFile } from './watched-file.js';
 import { profilePaths } from './profiles.js';
 import { taskTools } from './tools/tasks.js';
@@ -72,6 +76,7 @@ import {
 } from '../shared/bot-chat.js';
 
 const TICK_INTERVAL_MS = 30_000;
+const PROACTIVE_INTERVAL_MS = { few: 3 * 3_600_000, more: 3_600_000 };
 const SNOOZE_DURATIONS_MINUTES = new Set([60, 360, 1_440]);
 const DEFAULT_BOT_INSTRUCTIONS = '# Instructions\n\nDurable instructions for this bot. Update this file directly; it is reloaded automatically.\n\nRecord user-requested preference changes in MEMORY.md instead of here when they are general working style rather than bot identity.\n';
 const WORK_FILES = Object.freeze({
@@ -185,6 +190,7 @@ export class BotManager {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.cancelProactiveRound();
     this.activationQueue.clear();
     this.continueAfterRun.clear();
     this.activating.clear();
@@ -943,6 +949,10 @@ export class BotManager {
           continue;
         }
         const now = new Date();
+        if (options.proactive && !this.isProactiveSuggestionCurrent(bot, options.proactive, now)) {
+          this.activationQueue.delete(botId);
+          continue;
+        }
         if (this.getSchedulerSnooze().active || !isWithinActivationWindow(getBotSettings().activationWindow, now)) break;
         if (this.getBotSnooze(botId).active || !isWithinActivationWindow(bot.activationWindow, now)) continue;
         const running = listBots().filter((item) => (
@@ -1017,6 +1027,86 @@ export class BotManager {
       this.broadcast('bots:updated');
     }
     this.scheduleSignature = scheduleSignature;
+    if (this.timer && !this.proactiveRound) {
+      this.proactiveRound = this.runProactiveRound(now).finally(() => { this.proactiveRound = null; });
+    }
+  }
+
+  cancelProactiveRound() {
+    this.proactiveController?.abort();
+    for (const [id, request] of this.activationQueue) {
+      if (request.proactive) this.activationQueue.delete(id);
+    }
+  }
+
+  canReviewBot(bot, now) {
+    const files = this.botFiles.get(bot.id);
+    return bot.enabled && bot.status === 'active'
+      && files && !files.instructionsError && !files.routinesErrors.length
+      && isWithinActivationWindow(bot.activationWindow, now)
+      && !this.getBotSnooze(bot.id).active && !this.isBotBusy(bot)
+      && !listBotPriorityItems(bot.id).length
+      && !this.observeBotRoutines(bot, files.routines, now).due.length;
+  }
+
+  isProactiveSuggestionCurrent(bot, proactive, now) {
+    const settings = getBotSettings();
+    return !proactive.signal.aborted && settings.proactiveActivations === proactive.mode
+      && now.getTime() < proactive.expiresAt && !this.getSchedulerSnooze().active
+      && isWithinActivationWindow(settings.activationWindow, now)
+      && bot?.updatedAt === proactive.updatedAt && this.botFiles.get(bot.id) === proactive.files
+      && this.canReviewBot(bot, now)
+      && getLatestMessage(bot.conversationId, { visibleOnly: true })?.id === proactive.messageId;
+  }
+
+  async runProactiveRound(now) {
+    try {
+      const { proactiveActivations: mode, activationWindow } = getBotSettings();
+      const interval = PROACTIVE_INTERVAL_MS[mode];
+      if (!interval || this.getSchedulerSnooze().active || !isWithinActivationWindow(activationWindow, now)) return;
+      const last = getLastProactiveRoundAt();
+      if (last !== null && now.getTime() - last < interval) return;
+      const model = this.chatRunner.getPreferences().defaultModels?.auxiliary;
+      if (!model?.modelId) return;
+      const selection = this.chatRunner.registry.resolve(model.modelId);
+      if (!selection) return;
+
+      const candidates = new Map();
+      const bots = [];
+      for (const bot of listBots()) {
+        if (this.activationQueue.has(bot.id) || this.activating.has(bot.id) || !this.canReviewBot(bot, now)) continue;
+        const latest = getLatestMessage(bot.conversationId, { visibleOnly: true });
+        if (latest && (latest.role !== 'assistant' || latest.status !== 'completed' || latest.stoppedByUser)) continue;
+        const files = this.botFiles.get(bot.id);
+        candidates.set(bot.id, { updatedAt: bot.updatedAt, files, messageId: latest?.id });
+        bots.push({
+          id: bot.id,
+          name: bot.name,
+          instructions: files.instructions.slice(0, 4000),
+          routines: files.routines.slice(0, 12).map(({ name, cron, enabled, prompt }) => ({
+            name, cron, enabled, prompt: prompt.slice(0, 400),
+          })),
+          lastActivationAt: bot.lastActivationAt,
+          lastWork: latest ? { at: latest.updatedAt, excerpt: latest.content.slice(-1200) } : null,
+        });
+      }
+      if (!bots.length) return;
+
+      const { signal } = this.proactiveController = new AbortController();
+      // 2026-12-13: Count attempts, including empty or failed reviews, so ticks and restarts cannot cause a retry storm.
+      setLastProactiveRoundAt(now.getTime());
+      const suggestions = await suggestBotActivations({ selection, reasoningEffort: model.reasoningEffort, bots, now, signal });
+      if (signal.aborted) return;
+      for (const [id, text] of suggestions) {
+        if (this.activationQueue.has(id) || this.activating.has(id)) continue;
+        const proactive = { ...candidates.get(id), text, mode, signal, expiresAt: now.getTime() + interval };
+        if (!this.isProactiveSuggestionCurrent(getBot(id), proactive, new Date())) continue;
+        this.activationQueue.set(id, { trigger: 'proactive', proactive });
+      }
+      if (suggestions.size) await this.drainActivationQueue();
+    } catch (error) {
+      if (!this.proactiveController?.signal.aborted) traceError('bots.proactive-error', { type: error.name });
+    }
   }
 
   hasWaitingPriorityWork(botId) {
@@ -1121,6 +1211,7 @@ export class BotManager {
     chained = false,
     dueRoutines = null,
     observedRoutines = false,
+    proactive = null,
   } = {}) {
     const bot = this.ensureBotConversation(getBot(botId));
     if (!bot) throw new Error('Bot not found.');
@@ -1167,7 +1258,8 @@ export class BotManager {
     let claimedExplicit = null;
     try {
       const folders = await ensureBotFolders(bot);
-      const selection = this.selectActivation(bot, { chained, dueRoutines });
+      if (proactive && !this.isProactiveSuggestionCurrent(getBot(bot.id), proactive, new Date())) return null;
+      const selection = proactive ? { kind: 'proactive' } : this.selectActivation(bot, { chained, dueRoutines });
       if (!selection) return null;
       if (selection.item) {
         claimedItem = claimBotPriorityItem(selection.item.id, randomUUID());
@@ -1197,6 +1289,9 @@ export class BotManager {
           ...claimedItem.entries.map((entry) => entry.text),
           '</priority-item>',
         );
+      }
+      if (proactive) {
+        activationPrompt.push(`<proactive-suggestion>${escapeMarkupText(proactive.text)}</proactive-suggestion>`);
       }
       activationPrompt.push('</bot-activation>');
       if (this.activating.get(bot.id) !== activation || !getBot(bot.id)) return null;

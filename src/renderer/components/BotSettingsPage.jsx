@@ -89,6 +89,19 @@ export function BotSettingsPage({ footerTarget }) {
               </select>
               <small>Used only when a bot has no individual override.</small>
             </label>
+            <label className="settings-field settings-field-wide">
+              <span>Proactive Activations</span>
+              <select className="select" name="proactiveActivations" disabled={busy} value={draft.proactiveActivations}
+                onChange={(event) => {
+                  setNotice('');
+                  setDraft({ ...draft, proactiveActivations: event.target.value });
+                }}>
+                <option value="disabled">Disabled</option>
+                <option value="few">Few</option>
+                <option value="more">More</option>
+              </select>
+              <small>The auxiliary model reviews instructions, routines and recent work every 3 hours (Few) or every hour (More). It can activate up to 3 bots per review.</small>
+            </label>
             <label className="settings-toggle-row">
               <span><strong>Global activation window</strong><small>Complements each bot’s schedule, including manual new activations. It does not restrict ongoing work.</small></span>
               <input type="checkbox" className="toggle" disabled={busy} checked={windowDraft !== null}
