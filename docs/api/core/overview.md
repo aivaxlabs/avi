@@ -106,10 +106,6 @@ The optional top-level `settings` array adds application-rendered sections to th
 
 Plugins are not sandboxed. They can use Node.js, access files and network resources available to Avi, and inspect process data. Install only reviewed code. Panels remain declarative and cannot inject renderer JavaScript. HTML [action pages](./action-pages.md) run plugin HTML, CSS, and JavaScript only inside a sandboxed, opaque-origin iframe that reaches the plugin solely through `window.avi.invoke()`. Provider credentials exposed through `avi.providers` are write-only.
 
-## Process boundary
-
-Avi Core runs in a separate Bun process. The Electron host loads plugin modules and executes their callbacks; Avi Core validates registrations and owns application state. Use the API handles rather than relying on shared object identity across calls. The private Core transport is not a plugin API or a network endpoint.
-
 ## Electron main-process modules
 
 Plugin code runs in Avi's Electron main process after the app is ready, so it can `import('electron')` and use main-process modules such as `BrowserWindow`, `screen`, `globalShortcut`, `desktopCapturer`, and `nativeImage`. This is how a plugin owns its desktop runtime without bundling a second Electron. No capability is required, and the Plugin API does not wrap these modules.

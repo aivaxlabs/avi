@@ -4,8 +4,6 @@ Plugins extend Avi with trusted JavaScript executed in the Electron main process
 
 > **Security boundary:** plugins are not sandboxed. Importing a plugin executes code with Avi's operating-system and main-process privileges. Review all source before installation.
 
-Plugin modules execute in Electron, not in the Bun child that owns chat and persistence. Calls to the Core API cross a private process boundary. Use detached data and registered handlers rather than passing native Electron objects to Avi.
-
 Plugins can import `electron` to create their own windows, global shortcuts, screen captures, and other main-process resources; Avi does not provide a wrapper for them. Release those resources on deactivation and leave Avi's windows and shortcuts untouched; see [Electron main-process modules](./api/core/overview.md#electron-main-process-modules).
 
 The current public contract is **Plugin API v2**. Avi accepts a range of API versions, from `minApiVersion` to `apiVersion` in the factory argument (currently v2–v2); see [API version compatibility](#api-version-compatibility).

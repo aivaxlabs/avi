@@ -1,4 +1,4 @@
-import { DatabaseSync } from './sqlite.js';
+import { DatabaseSync } from 'node:sqlite';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { parentPort } from 'node:worker_threads';

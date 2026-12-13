@@ -35,7 +35,7 @@ export class KeyboardShortcuts {
       try {
         const registered = this.globalShortcut.register(accelerator, () => {
           Promise.resolve(this.execute(shortcut)).catch((error) => this.notify('shortcuts:error', error.message));
-        }, shortcut.id);
+        });
         if (!registered) return { ...shortcut, active: true, globalRegistered: false, error: 'Unavailable on the desktop; shortcut remains active inside Avi.' };
         this.registered.add(accelerator);
         return { ...shortcut, active: true, globalRegistered: true };

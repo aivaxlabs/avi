@@ -43,7 +43,7 @@ const getLexicalStatement = (db, termCount) => {
   if (!collection.has(termCount)) {
     const predicates = Array.from(
       { length: termCount },
-      (_, index) => `(m.content LIKE @term${index} ESCAPE '\\' OR c.title LIKE @term${index} ESCAPE '\\')`,
+      () => "(m.content LIKE ? ESCAPE '\\' OR c.title LIKE ? ESCAPE '\\')",
     ).join(' AND ');
     collection.set(termCount, db.prepare(`
       SELECT m.id, m.conversation_id, m.role, m.content,
@@ -167,12 +167,12 @@ export function searchChatsIn(db, payload) {
   if (!normalized) return listSearchThreadsIn(db, options);
 
   const terms = normalized.split(/\s+/).filter(Boolean);
-  const parameters = Object.fromEntries(terms.map((term, index) => [
-    `term${index}`,
-    `%${escapeLikeTerm(term)}%`,
-  ]));
+  const parameters = terms.flatMap((term) => {
+    const pattern = `%${escapeLikeTerm(term)}%`;
+    return [pattern, pattern];
+  });
   return rankLexicalRows(
-    getLexicalStatement(db, terms.length).all({ ...filterParameters(options), ...parameters }),
+    getLexicalStatement(db, terms.length).all(filterParameters(options), ...parameters),
     normalized,
     terms,
     options.sort,

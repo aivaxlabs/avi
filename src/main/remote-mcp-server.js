@@ -211,9 +211,7 @@ function assertRemoteUploadSizes(attachments) {
     if (bytes > 10 * 1024 * 1024) throw new Error('Each uploaded file must be 10 MB or smaller.');
   }
 }
-import { resolveCorePromptPath } from './core-assets.js';
-
-const REMOTE_MCP_INSTRUCTIONS = readFileSync(resolveCorePromptPath('mgmt-instructions.md'), 'utf8');
+const REMOTE_MCP_INSTRUCTIONS = readFileSync(new URL('../prompts/mgmt-instructions.md', import.meta.url), 'utf8');
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 const MAX_OPENCODE_REQUEST_BODY_BYTES = 10 * 1024 * 1024;
 const MAX_WEBSOCKET_PAYLOAD_BYTES = 1024 * 1024;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DatabaseSync } from '../src/main/sqlite.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Worker } from 'node:worker_threads';
 import { listSearchThreadsIn, searchChatsIn } from '../src/main/search-core.js';
 import {
@@ -180,7 +180,7 @@ try {
   updateDb.close();
 
   const refreshedWorkerResult = await workerRequest(2);
-  await worker.terminate();
+  worker.terminate();
   assert.equal(refreshedWorkerResult.id, 2);
   assert.equal(refreshedWorkerResult.results[0].conversationId, 'conversation-1');
   assert.equal(refreshedWorkerResult.results[0].title, 'Updated conversation');

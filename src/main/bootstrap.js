@@ -49,7 +49,7 @@ rotateTraceLog()
     });
     app.whenReady()
       .then(async () => {
-        runtime = await import('./desktop.js');
+        runtime = await import('./runtime.js');
         if (secondInstanceRequested) runtime.showMainWindow();
       })
       .catch((error) => {

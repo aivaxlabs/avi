@@ -8,7 +8,6 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
 
 assert.ok(!/chisel/i.test(JSON.stringify(pkg)), 'package.json no longer references Chisel');
-assert.ok(pkg.build.extraResources.some(({ from, to }) => from === 'build/core' && to === 'core'));
 assert.equal(pkg.build.beforePack, undefined, 'no beforePack hook');
 for (const section of ['win', 'mac', 'linux']) {
   const extra = pkg.build[section]?.extraResources;
@@ -78,7 +77,6 @@ for (const relativeDir of runtimeDirs) {
         || specifier.startsWith('../')
         || specifier.startsWith('/')
         || specifier === 'electron'
-        || specifier === 'bun:sqlite'
         || specifier.startsWith('node:')
         || builtinSet.has(specifier)
       ) {

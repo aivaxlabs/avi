@@ -107,7 +107,6 @@ export class PluginManager {
     setBuiltInPluginState,
     reservedIds = {},
     reservedToolNames = [],
-    loadDefinition,
     loadTimeoutMs = 10_000,
   }) {
     if (!pluginsDir) throw new Error('Plugin directory is required.');
@@ -126,7 +125,6 @@ export class PluginManager {
     this.setBuiltInPluginState = setBuiltInPluginState;
     this.builtInIds = new Set();
     this.builtInState = {};
-    this.loadDefinition = loadDefinition;
     this.loadTimeoutMs = loadTimeoutMs;
     this.reservedIds = Object.fromEntries(
       ['auxiliaryPanels', 'themes', 'stylesheets', 'personalities', 'providers', 'shortcuts'].map((type) => [
@@ -1021,9 +1019,6 @@ export class PluginManager {
     }
     const moduleUrl = pathToFileURL(sourcePath);
     moduleUrl.searchParams.set('avi', `${Date.now()}-${randomUUID()}`);
-    if (this.loadDefinition) {
-      return this.#validateDefinition(await this.loadDefinition(moduleUrl.href), sourcePath);
-    }
     const module = await import(moduleUrl.href);
     const definition = typeof module.default === 'function'
       ? await module.default(pluginApi)
