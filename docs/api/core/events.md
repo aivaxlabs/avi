@@ -71,6 +71,8 @@ Unknown internal chat event types are exposed under `chat.<normalized-type>` so 
 
 `run.state.changed` also covers automatic follow-ups, such as replies to sub-agent reports. A run starting does not imply that the user sent a message or that the transcript jumps to the end.
 
+When a pending message switches models, later pending messages that inherit the new model emit `message.updated` with their updated model and reasoning effort.
+
 `message.updated` includes `data.previousStatus: 'queued'` when an existing queued message is promoted to steer. `message.deleted` includes `data.wasPending: true` when the deleted message was queued or steered. Both fields are optional.
 
 ### Conceptual work events

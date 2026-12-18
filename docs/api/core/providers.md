@@ -74,8 +74,8 @@ Scanning only discovers IDs; it never changes the saved configuration. Read the 
 | Capability | Values | Default | Effect |
 | --- | --- | --- | --- |
 | `session` | `stateless`, `stateful` | `stateless` | A stateful provider may keep a live model session between rounds and runs. |
-| `retries` | `avi`, `provider` | `avi` | With `provider`, normal chats make one attempt and do not replay failures; Goal mode keeps its own recovery retries. |
-| `compaction` | `avi` | `avi` | Avi always compacts. Providers must not summarize or drop history on their own and should report context overflow as `context_length_exceeded`. |
+| `retries` | `avi`, `provider` | `avi` | With `avi`, stream errors such as `smart_route_stream_commit_failure` trigger automatic retries within the existing limit. With `provider`, normal chats make one attempt and do not replay failures; Goal mode keeps its own recovery retries. |
+| `compaction` | `avi` | `avi` | Avi always compacts. Providers must not summarize or drop history on their own and should report context overflow as `context_length_exceeded`. Avi also accepts `context_too_large` and treats either code as a 400 error when the stream omits the status. |
 | `instructions` | `system`, `context` | `system` | Describes where the provider places Avi's instructions. It is shown to users; Avi's request contract is unchanged. |
 | `toolExecution` | `avi` | `avi` | Avi always executes tools, approvals, permissions, and interceptors. Providers return tool calls and never run them. |
 

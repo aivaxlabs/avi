@@ -21,7 +21,7 @@ assert.equal(initial.at(-1), enableTool);
 for (const name of Object.values(PASSIVE_TOOL_GROUPS).flat()) {
   assert.ok(!names(initial).includes(name), `${name} must be hidden initially.`);
 }
-for (const name of ['chat_spawn_subagent', 'chat_send_prompt', 'chat_inspect_thread', 'sleep', 'run_in_terminal']) {
+for (const name of ['chat_spawn_subagent', 'chat_send_prompt', 'chat_inspect_thread', 'sleep', 'notify_me', 'run_in_terminal']) {
   assert.ok(names(initial).includes(name), `${name} must stay visible.`);
 }
 assert.deepEqual(

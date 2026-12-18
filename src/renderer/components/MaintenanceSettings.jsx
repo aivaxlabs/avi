@@ -3,23 +3,20 @@ import { useEffect, useState } from 'react';
 import { SemaphoreSettings } from './SemaphoreSettings.jsx';
 
 const retentionOptions = [
+  { value: '1', label: 'After 24 hours' },
   { value: '7', label: 'After 7 days' },
   { value: '30', label: 'After 30 days' },
   { value: 'never', label: 'Never' },
 ];
 const archivedDeletionOptions = [
+  { value: '1', label: 'After 24 hours' },
   { value: '30', label: 'After 30 days' },
   { value: '60', label: 'After 60 days' },
   { value: '120', label: 'After 120 days' },
   { value: 'never', label: 'Never' },
 ];
-const disposableDeletionOptions = [
-  { value: '1', label: 'After 1 day' },
-  { value: '7', label: 'After 7 days' },
-  { value: '30', label: 'After 30 days' },
-  { value: 'never', label: 'Never' },
-];
 const botHistoryRetentionOptions = [
+  { value: '1', label: 'Keep 24 hours' },
   { value: '3', label: 'Keep 3 days' },
   { value: '7', label: 'Keep 7 days' },
   { value: '30', label: 'Keep 30 days' },
@@ -210,7 +207,7 @@ export function MaintenanceSettings({ folderPath, archiveOnly = false, onThreads
                       )
                     }
                   >
-                    {disposableDeletionOptions.map((option) => (
+                    {retentionOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>

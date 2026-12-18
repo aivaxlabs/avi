@@ -402,6 +402,14 @@ export const threadListingTools = [
   },
 ];
 
+function withMonitorDelivery(execute) {
+  return (input, context) => {
+    const scheduler = context.chatRunner?.taskScheduler;
+    if (!scheduler) return execute(input, context);
+    return scheduler.deliverMonitorPrompt(context.conversationId, input.threadId, () => execute(input, context));
+  };
+}
+
 export const threadActionTools = [
   {
     name: 'chat_create_thread',
@@ -1027,7 +1035,7 @@ export const threadActionTools = [
       },
       required: ['threadId', 'prompt'],
     },
-    execute: async ({ threadId, prompt, low_priority = false }, {
+    execute: withMonitorDelivery(async ({ threadId, prompt, low_priority = false }, {
       chatRunner,
       conversationId,
       permissionMode,
@@ -1112,7 +1120,7 @@ export const threadActionTools = [
         `Message ID: ${result.message.id}`,
         `Status: ${status}`,
       ].join('\n');
-    },
+    }),
   },
   {
     name: 'chat_approve_tool_call',

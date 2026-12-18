@@ -1,6 +1,11 @@
 import { fileBase64JsonValue, sendJsonRequest } from '../main/json-request-body.js';
-import { applyCustomJson, defineProvider, prepareProviderInvocation } from '../main/provider-api.js';
+import { applyCustomJson, defineProvider, isContextLengthCode, prepareProviderInvocation } from '../main/provider-api.js';
 import { PERSISTENT_DEADLINE } from '../shared/model-reasoning.js';
+
+function streamErrorCode(error) {
+  if (isContextLengthCode(error?.type)) return error.type;
+  return error?.code ?? (error?.type === 'overloaded_error' ? 'server_is_overloaded' : 'stream_error');
+}
 
 function resolveMediaContent(item) {
   const media = item[item.type];
@@ -403,8 +408,7 @@ export const responsesApi = {
       const error = payload.response?.error ?? payload.error ?? payload;
       return [{
         type: 'error',
-        code: error?.code
-          ?? (error?.type === 'overloaded_error' ? 'server_is_overloaded' : 'stream_error'),
+        code: streamErrorCode(error),
         message: error?.message ?? error?.error ?? 'The provider returned an error while streaming.',
         status: error?.status ?? error?.status_code ?? payload?.status,
       }];
@@ -496,8 +500,7 @@ export const chatCompletionsApi = {
     if (payload?.error) {
       events.push({
         type: 'error',
-        code: payload.error.code
-          ?? (payload.error.type === 'overloaded_error' ? 'server_is_overloaded' : 'stream_error'),
+        code: streamErrorCode(payload.error),
         message: payload.error.message ?? payload.error.error ?? String(payload.error),
         status: payload.error.status ?? payload.error.status_code ?? payload.status,
       });

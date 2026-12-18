@@ -26,9 +26,30 @@ export function pendingOrder(items) {
   };
 }
 
-export function persistPendingOrder(conversationId, items) {
+export function pendingModelChanges(items, index, activeModel, registry) {
+  const changes = new Map();
+  if (index < 0 || index >= items.length - 1) return changes;
+
+  const source = items[index];
+  const previousModel = items[index - 1]?.model ?? activeModel;
+  if (!source.model || source.model === previousModel) return changes;
+
+  const supportedEfforts = new Set(registry.resolve(source.model)?.model.reasoning);
+  const fallbackEffort = supportedEfforts.has(source.reasoningEffort) ? source.reasoningEffort : null;
+  for (const item of items.slice(index + 1)) {
+    if (item.model === source.model) continue;
+    const effort = item.reasoningEffort;
+    changes.set(item.userMessageId, {
+      model: source.model,
+      reasoningEffort: !effort || supportedEfforts.has(effort) ? effort : fallbackEffort,
+    });
+  }
+  return changes;
+}
+
+export function persistPendingOrder(conversationId, items, modelChanges) {
   const order = pendingOrder(items);
-  updateQueuedMessageOrder(conversationId, order);
+  updateQueuedMessageOrder(conversationId, order, modelChanges);
   return order;
 }
 

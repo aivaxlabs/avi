@@ -52,7 +52,7 @@ Before sending a message, review:
 - **Ask for approval** — ask before writes, not reads;
 - **Approve for me** — allow safe writes within the requested scope and ask before dangerous, destructive, or potentially irreversible actions;
 - **Full access** — run tool calls within the requested scope without tool confirmation; make a backup when practical;
-- Normal, Plan, Goal, and Ultra modes;
+- Normal, Plan, Goal, Ultra, and Pursuit modes. Pursuit combines Goal and Ultra; enter `/pursuit` or choose **Pursuit** from the composer’s **+** menu. You can also enable Goal and Ultra in either order to get the same mode.
 - attachments, audio, and the selected folder.
 
 Start with **Approve for me**. These are agent policies; approval decisions depend on tool classification and applicable exemptions, and Read-only does not detect misclassified writes. Full access does not override higher-level runtime restrictions such as Plan mode. See [Tool approvals](Advanced%20settings.md#tool-approvals).

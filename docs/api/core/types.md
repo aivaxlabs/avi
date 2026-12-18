@@ -129,7 +129,7 @@ interface SemaphoreSnapshot {
 
 ### GoalSnapshot
 
-Attached to `ThreadSnapshot.goal` when the thread runs under a Goal.
+Attached to `ThreadSnapshot.goal` when the thread runs under a Goal. `tokensTransacted` counts recorded assistant input and output tokens across the Goal, including earlier iterations; it may exceed `tokenLimit` because a complete response is counted. `activeElapsedMs` excludes paused time, and sub-agent token usage is not counted separately. Reaching either configured limit pauses the Goal.
 
 ```ts
 interface GoalSnapshot {
@@ -145,6 +145,8 @@ interface GoalSnapshot {
   resumedAt: string | null;
   resultSummary: string | null;
   tokensTransacted: number | null;
+  tokenLimit: number | null;
+  timeLimitMs: number | null;
   startedAt: string;
   updatedAt: string;
   endedAt: string | null;

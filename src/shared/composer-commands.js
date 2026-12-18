@@ -18,6 +18,12 @@ export const composerCommands = [
     availableInBot: false,
   },
   {
+    id: 'pursuit',
+    name: 'pursuit',
+    description: 'Combine Goal and Ultra to pursue an objective with a team of agents',
+    availableInBot: false,
+  },
+  {
     id: 'efforts',
     name: 'effort',
     description: 'Set the reasoning effort for the selected model',

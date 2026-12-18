@@ -294,6 +294,7 @@ contextBridge.exposeInMainWorld('chatApp', {
     copyKey: (id) => invoke('remote:copy-key', id),
     rotateKey: (id) => invoke('remote:rotate-key', id),
     removeKey: (id) => invoke('remote:remove-key', id),
+    createAviAppPairing: (keyId) => invoke('remote:avi-app-pair', keyId),
     createOpenCodePairing: (options) => invoke('remote:opencode-pair', options),
   },
   chat: {
@@ -312,6 +313,7 @@ contextBridge.exposeInMainWorld('chatApp', {
     compressQuick: (payload) => invoke('chat:compress-quick', payload),
     compress: (payload) => invoke('chat:compress', payload),
     cancelQueued: (payload) => invoke('chat:cancel-queued', payload),
+    sendQueuedImmediately: (payload) => invoke('chat:send-queued-immediately', payload),
     reorderQueued: (payload) => invoke('chat:reorder-queued', payload),
     runSemaphoreNow: (conversationId) => invoke('chat:run-semaphore-now', conversationId),
     cancelSemaphore: (conversationId) => invoke('chat:cancel-semaphore', conversationId),

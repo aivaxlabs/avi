@@ -1171,13 +1171,15 @@ try {
     const goalBlock = goalContext.match(/<goal_mode[\s\S]*?<\/goal_mode>/)?.[0] ?? '';
     for (const requirement of [
       'Export reports and verify unattended runs.',
-      'achieve and verify the objective, not merely assess it',
+      'verify it using evidence appropriate to the task',
+      'report your findings without changing what you assessed',
+      'carry it out and check the result',
       'standing user authorization',
       'Do not request redundant permission',
       'does not override runtime approval requirements',
       'pauses, cancellations, or revoked authorization',
       'Incorporate follow-up criteria and corrections',
-      'closing any discovered gap and continuing execution',
+      'close any remaining gaps in the requested work within its original scope',
       'explicitly requests only a status report, pause, or stop',
       'do not invent credentials, user answers',
       'Treat status "blocked" as a last resort',

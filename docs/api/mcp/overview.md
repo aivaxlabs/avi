@@ -50,7 +50,7 @@ Global bot activation hours, Snoozes, and FIFO capacity apply only to automatic 
 
 `permissionMode: "read_only" | "approve_for_me" | "full_access"` is read-only through agent tools: `bots_list` and create/update results expose the stored mode, but `bots_create` and `bots_update` reject attempts to set it, even when called directly without schema validation. Bots created through tools default to `approve_for_me`. Choose the mode in Bot settings; agent tools cannot grant themselves or other bots Full access. `full_access` skips automatic tool approvals, including destructive tools, for new bot activations, restart resumptions, and bot-composer messages; it does not change active turns.
 
-`bots_list` exposes each bot's `routines` (from `routines.json`, with next run times) and any `routinesErrors` from an invalid file. `bots_activate({ id })` runs a waiting priority item first, or otherwise makes the bot review its full scope; instructions live in the bot's `BOT.md` and are reloaded automatically.
+`bots_list` includes `instructions` from `BOT.md`, `routines` from `routines.json` with next run times, and any `routinesErrors`. Avi refreshes these fields when it detects file edits, even for disabled bots. `bots_activate({ id })` runs a waiting priority item first, or otherwise makes the bot review its full scope; instructions live in the bot's `BOT.md` and are reloaded automatically.
 
 Local schemas use the current Desktop model catalog.
 

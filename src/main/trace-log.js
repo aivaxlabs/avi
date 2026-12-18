@@ -242,10 +242,13 @@ function redactSecrets(text) {
     .replace(/(?:file:\/\/\/|\/Users\/|\/home\/)[^\r\n"']+/g, '[REDACTED_PATH]');
 }
 
+const proactiveDetails = new Set(['round_id', 'eligible_count', 'selected_count', 'queued_count', 'queued', 'reason', 'stage']);
+
 function writeTrace(level, event, details) {
   const safeDetails = {};
   for (const [key, rawValue] of Object.entries(details)) {
-    if (!allowedDetails.has(key) || rawValue === undefined || rawValue === null) continue;
+    if (rawValue === undefined || rawValue === null) continue;
+    if (!allowedDetails.has(key) && !(event.startsWith('bots.proactive-') && proactiveDetails.has(key))) continue;
     if (!['string', 'number', 'boolean'].includes(typeof rawValue)) continue;
 
     if (key === 'capture_path') {

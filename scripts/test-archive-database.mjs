@@ -195,6 +195,15 @@ try {
     deleteDisposableAfterDays: 1,
     botHistoryRetentionDays: null,
   }), /Archive settings are invalid/);
+  const oneDaySettings = {
+    archiveAfterDays: 1,
+    deleteArchivedAfterDays: 1,
+    deleteDisposableAfterDays: 1,
+    botHistoryRetentionDays: 1,
+  };
+  setArchiveSettings(oneDaySettings);
+  assert.deepEqual(getArchiveSettings(), oneDaySettings);
+
   for (const botHistoryRetentionDays of [3, 7, 30]) {
     assert.equal(setArchiveSettings({
       archiveAfterDays: 7,

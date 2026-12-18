@@ -477,6 +477,35 @@
     }
   }
 
+  &:has(.goal-limit-field) {
+    width: min(420px, 100%);
+    max-height: 95vh;
+    overflow-y: auto;
+
+    .dialog-footer {
+      justify-content: flex-end;
+    }
+  }
+
+  .goal-limit-field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 126px;
+    gap: 7px;
+
+    > label, > small {
+      grid-column: 1 / -1;
+    }
+
+    > label {
+      font-size: --font-sm;
+      font-weight: 500;
+    }
+
+    > select.select {
+      width: 100%;
+    }
+  }
+
   > label {
     margin-bottom: -7px;
     color: --text-1;

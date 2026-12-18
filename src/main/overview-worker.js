@@ -37,6 +37,8 @@ function mapGoal(row) {
     activeElapsedMs: Number(row.active_elapsed_ms) || 0,
     resumedAt: row.resumed_at || null,
     resultSummary: row.result_summary || null,
+    tokenLimit: row.token_limit,
+    timeLimitMs: row.time_limit_ms,
     tokensTransacted: row.tokens_transacted === null
       ? null
       : Number(row.tokens_transacted) || 0,
@@ -136,7 +138,7 @@ function collectOverview({ databasePath, range, configuredModels, modelCatalog, 
     `).all();
     const goals = db.prepare(`
       SELECT id, conversation_id, specification, status, revision, model, reasoning_effort,
-        permission_mode, active_elapsed_ms, resumed_at, result_summary, tokens_transacted,
+        permission_mode, active_elapsed_ms, resumed_at, result_summary, tokens_transacted, token_limit, time_limit_ms,
         started_at, updated_at, ended_at
       FROM goals
       ORDER BY started_at DESC

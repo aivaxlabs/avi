@@ -26,6 +26,36 @@ try {
     capabilities: {},
     context: { input: 100_000, output: 10_000 },
   };
+  const { ModelProvider } = await import('../src/main/model-provider.js');
+  const { isContextLengthError } = await import('../src/main/chat/history.js');
+  const { chatCompletionsApi } = await import('../src/providers/openai-compatible.js');
+  for (const code of ['context_length_exceeded', 'context_too_large']) {
+    for (const status of [200, 400]) {
+      let attempts = 0;
+      const source = new ModelProvider({ id: 'test', enabled: true, models: [] }, {
+        createBody: async () => ({}),
+        eventsFrom: chatCompletionsApi.eventsFrom,
+        request: async () => {
+          attempts += 1;
+          const error = status === 200
+            ? { code, message: '请求内容过大' }
+            : { type: code, code: 'invalid_request_error', message: '请求内容过大' };
+          const body = JSON.stringify({ error });
+          return new Response(status === 200 ? `data: ${body}\n\n` : body, { status });
+        },
+      }, {});
+      await assert.rejects(source.stream({
+        model,
+        messages: [],
+        tools: [],
+        toolHistory: [],
+        signal: new AbortController().signal,
+        onEvent: () => {},
+      }), (error) => error.status === 400 && isContextLengthError(error));
+      assert.equal(attempts, 1);
+    }
+  }
+
   const compactionRequests = [];
   const provider = {
     getContributions: () => ({ tools: [] }),

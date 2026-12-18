@@ -23,6 +23,7 @@ import {
   MessageSquarePlus,
   MessagesSquare,
   Moon,
+  PanelRightOpen,
   Reply,
   RotateCcw,
   ScanSearch,
@@ -69,7 +70,7 @@ import { consolidateFileEdits, createUndoPrompt } from '../lib/file-edits.js';
 import { isHumanUserMessage, parseStructuredUserMessage } from '../lib/message-groups.js';
 import { quoteMatches } from '../../shared/bot-chat.js';
 import { remarkAviDirectives } from '../lib/markdown-directives.js';
-import { directivesToMarkdown } from '../../shared/directive-markdown.js';
+import { directivesToMarkdown, extractMessageAsides } from '../../shared/directive-markdown.js';
 import { ChatSecret, SecretMessageScope } from './ChatSecret.jsx';
 import { ScrollFollow } from '../lib/scroll-follow.js';
 import { classNames, formatMetricDuration } from '../lib/format.js';
@@ -238,6 +239,26 @@ function SubagentReportCard({ report }) {
         <SecretMessageScope><MarkdownSegment text={report.body} finalized /></SecretMessageScope>
       </div>
     </section>
+  );
+}
+
+const MessageAsides = createContext(null);
+
+function AsideToggle({ target }) {
+  const { onOpenAside } = useContext(MentionContext);
+  const asides = useContext(MessageAsides);
+  const text = asides?.get(target);
+  if (!text || !onOpenAside) return <em>#{target}</em>;
+  return (
+    <button
+      type="button"
+      className="file-reference-link"
+      title={`Open #${target} in auxiliary panel`}
+      onClick={() => onOpenAside({ id: target, text })}
+    >
+      <PanelRightOpen size={13} aria-hidden="true" />
+      <span>#{target}</span>
+    </button>
   );
 }
 
@@ -1020,6 +1041,7 @@ function TimelineItem({
     return (
       <MarkdownSegment
         text={item.text}
+        messageAsides={item.asides}
         finalized={!streaming}
         onImplementPlan={onImplementPlan}
         onOpenFileReference={onOpenFileReference}
@@ -1054,6 +1076,7 @@ function ContextCompressionIndicator({ compression, status }) {
 
 export const MarkdownSegment = memo(function MarkdownSegment({
   text,
+  messageAsides,
   finalized,
   onImplementPlan,
   onOpenFileReference,
@@ -1064,7 +1087,10 @@ export const MarkdownSegment = memo(function MarkdownSegment({
   const [openFileReferenceContextMenu, fileReferenceMenu] = useFileReferenceMenu(onOpenFileReference, onFileReferenceAction);
   const planActionsRef = useRef(null);
   const deferredText = useDeferredValue(text);
-  const renderedText = finalized ? text : deferredText;
+  const source = finalized ? text : deferredText;
+  const { text: renderedText, asides } = useMemo(() => (
+    messageAsides ? { text: source, asides: messageAsides } : extractMessageAsides(source)
+  ), [source, messageAsides]);
   useEffect(() => {
     if (!planMenuOpen) return undefined;
     const controller = new AbortController();
@@ -1084,6 +1110,7 @@ export const MarkdownSegment = memo(function MarkdownSegment({
         onOpenFileReference,
         openFileReferenceContextMenu,
       ),
+      'avi-aside-toggle': AsideToggle,
       'avi-mention': MentionLink,
       'avi-message-mention': MessageMentionLink,
     }),
@@ -1122,7 +1149,7 @@ export const MarkdownSegment = memo(function MarkdownSegment({
 
   if (!renderedText.trim()) return null;
   return (
-    <>
+    <MessageAsides value={asides}>
       {parts.map((part, index) => (
         part.type === 'execution-plan' ? (
           <CopyablePanel
@@ -1176,11 +1203,11 @@ export const MarkdownSegment = memo(function MarkdownSegment({
                       role="menuitem"
                       onClick={() => {
                         setPlanMenuOpen(false);
-                        if (!window.confirm('Start this plan in Ultra Goal mode? This mode may use significantly more time and resources.')) return;
+                        if (!window.confirm('Start this plan in Pursuit mode? This mode may use significantly more time and resources.')) return;
                         startPlanAction('ultra-goal', part.text);
                       }}
                     >
-                      Start on ultra goal mode
+                      Start in Pursuit mode
                     </DropdownMenuItem>
                     <div className="dropdown-menu-divider" role="separator" />
                     <DropdownMenuItem
@@ -1214,7 +1241,7 @@ export const MarkdownSegment = memo(function MarkdownSegment({
         ) : null
       ))}
       {fileReferenceMenu}
-    </>
+    </MessageAsides>
   );
 });
 
@@ -1504,7 +1531,12 @@ function buildMessageTimeline(message) {
     contentOffset = compression.contentOffset;
   }
   parsedTimeline.push(...buildTimelineFromContent((message.content || '').slice(contentOffset)));
+  const asides = new Map();
   parsedTimeline.forEach((item, index) => {
+    if (item.type === 'content') {
+      item.text = extractMessageAsides(item.text, asides).text;
+      item.asides = asides;
+    }
     item.id = `timeline-${index}-${item.id}`;
   });
   const toolSegments = (message.segments ?? []).filter((segment) => segment.type === 'tool-call');

@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { OrpcPeer, utf8Text, ORPC_PROTOCOL, ORPC_LIMITS } from '../shared/orpc.js';
 import { clearBotImportantUnread, getConversation, markConversationAttentionSeen, remoteOperationStatements } from './database.js';
 import { EventEmitter } from 'node:events';
@@ -55,6 +55,7 @@ const GLOBAL_RPC_METHODS = new Set([
   'app:check-for-updates',
   'app:install-update',
   'models:list',
+  'server:info',
   'bots:list',
   'bots:reorder',
   'bots:settings',
@@ -137,6 +138,7 @@ const CONVERSATION_RPC_METHODS = new Set([
   'chat:compress-quick',
   'chat:compress',
   'chat:cancel-queued',
+  'chat:send-queued-immediately',
   'chat:reorder-queued',
   'chat:run-semaphore-now',
   'chat:cancel-semaphore',
@@ -196,11 +198,51 @@ const remoteTools = [
   quickChatInvokeTool,
 ];
 
+function hasWaveAudio(buffer) {
+  if (
+    buffer.length < 44
+    || buffer.toString('latin1', 0, 4) !== 'RIFF'
+    || buffer.readUInt32LE(4) !== buffer.length - 8
+    || buffer.toString('latin1', 8, 12) !== 'WAVE'
+  ) return false;
+
+  let hasFormat = false;
+  let offset = 12;
+  while (offset + 8 <= buffer.length) {
+    const tag = buffer.toString('latin1', offset, offset + 4);
+    const length = buffer.readUInt32LE(offset + 4);
+    offset += 8;
+    if (offset + length > buffer.length) return false;
+    if (tag === 'fmt ') hasFormat = length >= 16;
+    if (tag === 'data') return hasFormat && length > 0;
+    offset += length + (length % 2);
+  }
+  return false;
+}
+
 function assertRemoteUploadSizes(attachments) {
   if (!Array.isArray(attachments)) return;
   for (const attachment of attachments) {
     let bytes = 0;
-    if (typeof attachment?.text === 'string') bytes = Buffer.byteLength(attachment.text, 'utf8');
+    if (attachment?.kind === 'input_audio') {
+      const audio = typeof attachment.base64 === 'string' ? Buffer.from(attachment.base64, 'base64') : null;
+      if (!audio?.length || attachment.dataUrl != null || attachment.text != null) {
+        throw new Error('Audio attachments require base64 file content.');
+      }
+      bytes = audio.length;
+      const wave = audio.toString('latin1', 0, 4) === 'RIFF';
+      if (wave || attachment.format === 'wav' || attachment.mime === 'audio/wav') {
+        if (
+          attachment.format !== 'wav'
+          || attachment.mime !== 'audio/wav'
+          || attachment.size !== bytes
+          || !hasWaveAudio(audio)
+          || audio.toString('base64') !== attachment.base64
+        ) {
+          throw new Error('Invalid WAV attachment. Send a complete base64 WAV file with matching format, MIME and size.');
+        }
+      }
+    } else if (typeof attachment?.text === 'string') bytes = Buffer.byteLength(attachment.text, 'utf8');
     else if (typeof attachment?.base64 === 'string') bytes = Buffer.from(attachment.base64, 'base64').length;
     else if (typeof attachment?.dataUrl === 'string') {
       const comma = attachment.dataUrl.indexOf(',');
@@ -238,6 +280,9 @@ function projectRemoteMessage(message) {
   };
 }
 
+const AVI_PAIRING_TTL_MS = 5 * 60_000;
+const AVI_SESSION_TTL_MS = 30 * 86_400_000;
+
 export class RemoteMcpServer {
   constructor({
     chatRunner,
@@ -246,7 +291,10 @@ export class RemoteMcpServer {
     providerRegistry,
     getPreferences,
     getApiKeys,
+    saveAviAppSession,
+    pushStore,
     invokeApplicationRequest,
+    getServerContextRoots,
     subscribeChatEvents,
     onSeen = () => {},
     resolveConversationProjectPath,
@@ -257,7 +305,10 @@ export class RemoteMcpServer {
     this.providerRegistry = providerRegistry;
     this.getPreferences = getPreferences;
     this.getApiKeys = getApiKeys;
+    this.saveAviAppSession = saveAviAppSession;
+    this.aviPairing = null;
     this.invokeApplicationRequest = invokeApplicationRequest;
+    this.getServerContextRoots = getServerContextRoots;
     this.subscribeChatEvents = subscribeChatEvents;
     this.onSeen = onSeen;
     this.resolveConversationProjectPath = resolveConversationProjectPath;
@@ -271,6 +322,8 @@ export class RemoteMcpServer {
       providerRegistry,
       getPreferences,
       getApiKeys,
+      pushStore,
+      pushEnabled: () => this.running,
       isAuthorized: (authorization, pathApiKey) => this.isAuthorized(authorization, pathApiKey),
       invokeApplicationRequest,
       subscribeChatEvents,
@@ -421,16 +474,27 @@ export class RemoteMcpServer {
         .filter((protocol) => protocol.startsWith(RPC_API_KEY_PROTOCOL_PREFIX))
         .map((protocol) => this.decodeProtocolApiKey(protocol))
         .filter((apiKey) => apiKey !== null);
-      const authorized = this.isAuthorized(request.headers.authorization)
-        || protocolApiKeys.some((apiKey) => this.isAuthorized(undefined, apiKey));
-      if (!authorized || !offeredProtocols.includes(RPC_PROTOCOL)) {
+      const authorization = request.headers.authorization;
+      if (authorization?.startsWith('Bearer ')) protocolApiKeys.push(authorization.slice(7));
+      const identity = this.authenticateRpc(protocolApiKeys);
+      if (!identity || !offeredProtocols.includes(RPC_PROTOCOL)) {
         socket.write('HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
       }
       webSocketServer.handleUpgrade(request, socket, head, (client) => {
-        const credential = protocolApiKeys.find((key) => this.isAuthorized(undefined, key)) ?? String(request.headers.authorization).replace(/^Bearer\s+/i, '');
-        client.rpcIdentity = createHash('sha256').update(credential).digest('hex');
+        client.rpcIdentity = identity.digest;
+        if (identity.aviKeyId) {
+          client.aviKeyId = identity.aviKeyId;
+          let timer;
+          const checkExpiry = () => {
+            const remaining = identity.expiresAt - Date.now();
+            if (remaining <= 0) return client.terminate();
+            timer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
+          };
+          checkExpiry();
+          client.once('close', () => clearTimeout(timer));
+        }
         if (route.type === 'global') this.attachGlobalSocket(client);
         else this.attachConversationSocket(client, route.conversationId);
       });
@@ -445,6 +509,7 @@ export class RemoteMcpServer {
   }
 
   async close() {
+    this.aviPairing = null;
     this.openCode?.closeStreams();
     const server = this.server;
     const webSocketServer = this.webSocketServer;
@@ -467,6 +532,7 @@ export class RemoteMcpServer {
       if (!this.isAuthorized(request.headers.get('authorization'), pathParts[1])) return this.unauthorized();
       return this.handleMcpRequest(request);
     }
+    if (url.pathname === '/rpc/pair') return this.exchangeAviAppCode(request);
     if (isOpenCodePath(url.pathname)) {
       return this.handleOpenCodeRequest(request);
     }
@@ -661,6 +727,13 @@ export class RemoteMcpServer {
         result: this.rpcDiscovery(scope, methods),
       };
     }
+    if (request.method === 'server:info') {
+      try {
+        return { result: await this.serverInfo() };
+      } catch {
+        return rpcError(request.id, -32603, 'Server information unavailable');
+      }
+    }
     if (request.method === 'models:list') {
       const preferences = this.getPreferences();
       return {
@@ -734,6 +807,27 @@ export class RemoteMcpServer {
       this.openCode.publishSessionViewed(conversationId, idle);
     }
     if (observedIdle !== null) this.onSeen(conversationId);
+  }
+
+  async serverInfo() {
+    const { activeId, profiles } = await this.invokeApplicationRequest('profiles:list');
+    const { servers } = await this.invokeApplicationRequest('mcp:state');
+    const skills = await Promise.all(this.getServerContextRoots().map(async ({ path, scope }) => {
+      const { groups } = await this.invokeApplicationRequest('context:folder', path);
+      const group = groups.find(({ id }) => id === 'skill');
+      return group.items
+        .filter(({ visibility }) => visibility === 'default')
+        .map(({ title, userInvocable }) => ({ name: title, scope, userInvocable }));
+    }));
+
+    return {
+      activeProfileId: activeId,
+      profiles: profiles.map(({ id, name, color, running }) => ({ id, name, color, running })),
+      mcpServers: servers
+        .filter(({ scope }) => scope === 'global')
+        .map(({ name, enabled, status, toolCount }) => ({ name, enabled, status, toolCount })),
+      skills: skills.flat(),
+    };
   }
 
   sidebarStatus() {
@@ -847,6 +941,72 @@ export class RemoteMcpServer {
 
   handleOpenCodeRequest(request, options = {}) {
     return this.openCode.handleRequest(request, options);
+  }
+
+  createAviAppPairingCode(keyId) {
+    const key = this.getApiKeys().find((entry) => entry.id === keyId);
+    const now = Date.now();
+    const keyExpiry = key?.expiresAt ? Date.parse(key.expiresAt) : Infinity;
+    if (!this.running || !key?.id || !(keyExpiry > now)) {
+      throw new Error('Start Local Remote Control and select an active API key.');
+    }
+    const code = randomBytes(24).toString('base64url');
+    const expiresAt = Math.min(now + AVI_PAIRING_TTL_MS, keyExpiry);
+    this.aviPairing = { keyId, code, expiresAt };
+    return { code, expiresAt };
+  }
+
+  async exchangeAviAppCode(request) {
+    if (request.method !== 'POST') {
+      return new Response(null, { status: 405, headers: { Allow: 'POST' } });
+    }
+    const mediaType = request.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    if (mediaType !== 'application/json') return new Response(null, { status: 415 });
+    const payload = await request.json().catch(() => null);
+    const code = payload?.code;
+    const pairing = this.aviPairing;
+    const now = Date.now();
+    if (!pairing || pairing.expiresAt <= now || typeof code !== 'string'
+      || !/^[A-Za-z0-9_-]{32}$/.test(code)
+      || !timingSafeEqual(Buffer.from(code), Buffer.from(pairing.code))) {
+      return this.unauthorized();
+    }
+
+    this.aviPairing = null;
+    const key = this.getApiKeys().find((entry) => entry.id === pairing.keyId);
+    const keyExpiry = key?.expiresAt ? Date.parse(key.expiresAt) : Infinity;
+    if (!key || !(keyExpiry > now)) return this.unauthorized();
+    const expiresAt = Math.min(now + AVI_SESSION_TTL_MS, keyExpiry);
+    const token = `avi_app_${randomBytes(32).toString('base64url')}`;
+    const digest = createHash('sha256').update(token).digest('hex');
+    try {
+      this.saveAviAppSession(key.id, { digest, expiresAt });
+    } catch {
+      return new Response('Session storage unavailable.', { status: 503 });
+    }
+    return Response.json({ token, expiresAt }, { headers: { 'cache-control': 'no-store' } });
+  }
+
+  authenticateRpc(credentials) {
+    const now = Date.now();
+    for (const credential of credentials) {
+      const digest = createHash('sha256').update(credential).digest('hex');
+      if (this.isAuthorized(undefined, credential)) return { digest };
+      if (!credential.startsWith('avi_app_')) continue;
+      for (const key of this.getApiKeys()) {
+        if (key.expiresAt && !(Date.parse(key.expiresAt) > now)) continue;
+        const session = key.aviAppSessions?.find((entry) => entry.digest === digest && entry.expiresAt > now);
+        if (session) return { digest, aviKeyId: key.id, expiresAt: session.expiresAt };
+      }
+    }
+    return null;
+  }
+
+  disconnectAviApp(keyId) {
+    if (this.aviPairing?.keyId === keyId) this.aviPairing = null;
+    for (const client of this.webSocketServer?.clients ?? []) {
+      if (client.aviKeyId === keyId) client.terminate();
+    }
   }
 
   createOpenCodePairingCode(options) {

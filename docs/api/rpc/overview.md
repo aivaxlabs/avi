@@ -32,6 +32,8 @@ The complete framing, reconstruction, and recovery rules are specified in the bu
 
 ## Archive maintenance
 
+`archive:save` takes a complete settings object. Values are in days (`1` means 24 hours). `archiveAfterDays` and `deleteDisposableAfterDays` accept `1`, `7`, `30`, or `null`; `deleteArchivedAfterDays` accepts `1`, `30`, `60`, `120`, or `null`. `null` disables that policy. `botHistoryRetentionDays` accepts `1`, `3`, `7`, or `30`. Invalid settings are rejected.
+
 `archive:maintenance` accepts archive-list options `{ query, page, pageSize }` and returns the fully resolved archive state `{ settings, conversations, pagination, stats }` plus `maintenance: { archived, deletedArchived, deletedDisposable, prunedBotMessages }`. All archive-list options (`archive:state`, `archive:save`, `archive:restore`, `archive:delete`, `archive:maintenance`) also accept an optional `folderPath`: when supplied, the archived list, count, and pagination are filtered before pagination to archived threads whose resolved `projectPath` exactly matches the resolved `folderPath`. An omitted `folderPath` preserves the existing all-folder behavior; an explicit home path scopes the list to home only. The request completes only after the post-cleanup archive refresh resolves; a refresh failure rejects the request but does not roll back completed deletions. Concurrent forced cleanup requests are rejected while cleanup or its refresh is in progress.
 
 ## Plugin management
@@ -136,6 +138,17 @@ The client must answer with a final `RES`; Avi treats the literal bytes `OK` as 
 `defaultModels.intelligence.levels` lists saved slider positions from left to right as `{ id, modelId, reasoningEffort }`. Reordering preserves each level's `id`. A `null` effort means the model default (medium when supported, otherwise the first supported effort or none). An empty array means no slider is configured.
 
 `defaultModels.rules` is additive to the existing `defaultModels` object and has the shape `[{ modelId, role, instructions }]`. `role` is one of `main`, `bot`, `subagent`, or `all`; an empty configuration is `[]`. `modelId` may identify a concrete model or a virtual router. Existing Desktop model-settings status/save operations are unchanged; there is no new RPC endpoint for rules. Save validation rejects malformed entries, blank model IDs or instructions, unsupported roles, and duplicate `(modelId, role)` pairs. Unavailable model IDs are retained and reported as warnings.
+
+## Server inventory
+
+Check `rpc:discover.methods` on the global socket before calling `server:info` without parameters. The read-only result contains:
+
+- `activeProfileId`: the string ID of the profile serving the connection.
+- `profiles`: local profiles as `{ id, name, color, running }`. The default profile has `color: null`; other colors are hex strings. `running` is a boolean. This call cannot switch profiles.
+- `mcpServers`: the active profile's global MCP snapshot as `{ name, enabled, status, toolCount }`. `enabled` is a boolean, `status` is a runtime string such as `ready` or `disabled`, and `toolCount` counts currently loaded tools. Folder and bot servers are omitted.
+- `skills`: non-private skills as `{ name, scope, userInvocable }` from `global`, `installation` and `plugin` catalogs. Names are display labels, not unique IDs. `userInvocable: false` indicates an assistant-only skill. Use conversation `context:commands` for available commands in a project.
+
+Client parameters cannot select directories. The response omits host path fields, MCP configuration, credentials, diagnostic details, skill descriptions and file contents. Inventory failures return `-32603` (`Server information unavailable`) without underlying error details. Conversation sockets reject this method with `-32601`.
 
 ## Remote server status
 

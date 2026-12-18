@@ -3,6 +3,8 @@
 ## [Canary]
 
 ### Added
+- **Background checks** — `notify_me` is a reserved core tool name. `RecurringJob.monitor` optionally exposes the originating thread, interval and observation counts. Compatibility: Backward compatible; supports API v2.
+- **Goal budgets** — `GoalSnapshot` includes nullable `tokenLimit` and `timeLimitMs`. `set_goal_budget` and `get_goal_status` are reserved core tool names. Compatibility: Backward compatible; supports API v2.
 - **Persistent reasoning** — `avi.providers.models.list()` advertises six shorter `persistent-…` deadlines for OpenAI Subscription GPT-6.3 Astra alongside `persistent` (24h). Custom Responses models can opt into `persistent` (24h) only. Compatibility: Backward compatible; supports API v2.
 - **Static stylesheets** — `contributions.stylesheets` accepts `{ id, css }` entries for trusted CSS in the main Desktop window, independent of the active theme and without a capability. Changes use the normal plugin window reload flow. Compatibility: Backward compatible; supports API v2.
 - **Pending message events** — `message.updated` includes `previousStatus` when a queued message moves to steer, and `message.deleted` includes `wasPending` when a pending message is removed. Compatibility: Backward compatible; supports API v2.
@@ -50,6 +52,7 @@
 - **Provider model instance identities** — `ModelConfig` snapshots now include Avi-managed `instanceId`; configured model `id` values may repeat and continue to be sent unchanged to inference, while catalog `ModelSnapshot.id` is qualified as `providerId:instanceId`. Compatibility: Backward compatible; supports API v2.
 
 ### Fixed
+- **Provider errors** — Avi accepts `context_too_large` as an alias for `context_length_exceeded` in streaming errors. Compatibility: Backward compatible; supports API v2.
 - **AIVAX model snapshots** — `name` uses the catalog’s display name when available. Model IDs are unchanged. Compatibility: Backward compatible; supports API v2.
 - **AIVAX subscription model snapshots** — `context.input` excludes the effective output budget, and `context.output` is `null` for subscription routers. Compatibility: Backward compatible; supports API v2.
 - **Unfocused bot activation** — `bot.activate()` runs the next waiting priority item before the Work queue, including after a priority activation. Compatibility: Backward compatible; supports API v2.

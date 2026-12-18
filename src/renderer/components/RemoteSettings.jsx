@@ -17,6 +17,7 @@ const OPENCODE_CUSTOM_URL_KEY = 'avi.remote.opencodeCustomUrl';
 const REMOTE_TABS = [
   ['local', 'Local'],
   ['keys', 'Manage Keys'],
+  ['avi-app', 'Avi App'],
   ['opencode', 'OpenCode'],
 ];
 
@@ -38,6 +39,158 @@ function formatCountdown(seconds) {
   const mins = Math.floor(clamped / 60);
   const secs = clamped % 60;
   return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function PairingQr({ image, label }) {
+  return (
+    <div className="remote-opencode-qr-box">
+      <svg
+        className="remote-opencode-qr-svg"
+        viewBox={`0 0 ${image.size} ${image.size}`}
+        role="img"
+        aria-label={label}
+        shapeRendering="crispEdges"
+      >
+        <rect width={image.size} height={image.size} fill="#ffffff" />
+        <path d={image.path} fill="#000000" />
+      </svg>
+    </div>
+  );
+}
+
+const AVI_ORIGIN_KEY = 'avi.remote.aviAppOrigin';
+
+function AviAppCode({ pairing, origin }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const time = Date.now();
+      setNow(time);
+      if (time >= pairing.expiresAt) clearInterval(timer);
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [pairing]);
+
+  const remaining = Math.ceil((pairing.expiresAt - now) / 1000);
+  return (
+    <div className="settings-card-row remote-opencode-qr-row">
+      {remaining > 0 && <PairingQr image={pairing.image} label="Avi App pairing QR code" />}
+      <div className="remote-opencode-qr-details">
+        <strong role="timer" aria-live="off">
+          {remaining > 0 ? `Expires in ${formatCountdown(remaining)}` : 'Code expired'}
+        </strong>
+        <span>Scan with Avi App. Generate a new code for each phone.</span>
+        <span className="remote-opencode-code">{origin}</span>
+      </div>
+    </div>
+  );
+}
+
+function aviAppOrigin(address) {
+  const trimmed = address.trim();
+  if (!/^https:\/\/[^/?#@\\\s]+\/?$/i.test(trimmed)) return null;
+  return URL.parse(trimmed)?.origin;
+}
+
+function AviAppPairing({ state }) {
+  const [address, setAddress] = useState(() => {
+    try {
+      return window.localStorage.getItem(AVI_ORIGIN_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  const keys = state.apiKeys.filter((key) => !key.expired);
+  const [keyId, setKeyId] = useState(keys[0]?.id ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [pairing, setPairing] = useState(null);
+  const origin = aviAppOrigin(address);
+
+  async function generate() {
+    setBusy(true);
+    setError('');
+    setPairing(null);
+    try {
+      const { code, expiresAt } = await window.chatApp.remote.createAviAppPairing(keyId);
+      const payload = JSON.stringify({ type: 'avi-app', version: 1, origin, code });
+      const image = encodeQrSvg(payload, 4);
+      setPairing({ image, expiresAt });
+      try {
+        window.localStorage.setItem(AVI_ORIGIN_KEY, origin);
+      } catch {
+        setError('Could not remember this tunnel. You can still scan the QR code.');
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="settings-section-card settings-row-card">
+      <div className="settings-card-row remote-header">
+        <div className="remote-heading">
+          <h3>Pair Avi App</h3>
+          <p>Forward /rpc and /rpc/*, including WebSockets, to 127.0.0.1:{state.port}. Set the upstream Host to 127.0.0.1.</p>
+        </div>
+      </div>
+      <div className="settings-card-row">
+        <div className="remote-row-copy">
+          <strong>HTTPS tunnel</strong>
+          <span>Enter the origin without a path, credentials or query.</span>
+        </div>
+        <input
+          className="input remote-opencode-url-input"
+          type="url"
+          aria-label="Avi App HTTPS tunnel"
+          placeholder="https://your-tunnel.example"
+          aria-invalid={Boolean(address.trim() && !origin)}
+          value={address}
+          disabled={busy}
+          onChange={(event) => {
+            setAddress(event.target.value);
+            setError('');
+            setPairing(null);
+          }}
+        />
+      </div>
+      <div className="settings-card-row">
+        <div className="remote-row-copy">
+          <strong>Remote API key</strong>
+          <span>Rotate or delete this key to disconnect linked phones. The key stays on this desktop.</span>
+        </div>
+        <select
+          className="select"
+          aria-label="Avi App Remote API key"
+          disabled={busy || !keys.length}
+          value={keyId}
+          onChange={(event) => {
+            setKeyId(event.target.value);
+            setPairing(null);
+            setError('');
+          }}
+        >
+          {!keys.length && <option value="">No active key</option>}
+          {keys.map((key) => <option key={key.id} value={key.id}>{key.label}</option>)}
+        </select>
+      </div>
+      <div className="settings-card-row remote-opencode-pair-row">
+        <div className="remote-row-copy">
+          <strong>QR code pairing</strong>
+          {!state.running ? <span>Turn on Remote Control in Local first.</span>
+            : <span>Single use within 5 minutes. RPC access lasts up to 30 days.</span>}
+        </div>
+        <button className="button" type="button" disabled={busy || !origin || !keyId || !state.running} onClick={generate}>
+          <QrCode size={14} aria-hidden="true" />
+          {busy ? 'Generating...' : pairing ? 'Refresh pairing code' : 'Generate pairing code'}
+        </button>
+      </div>
+      {error && <div className="remote-start-warning" role="alert">{error}</div>}
+      {pairing && <AviAppCode key={pairing.expiresAt} pairing={pairing} origin={origin} />}
+    </div>
+  );
 }
 
 export function RemoteSettings() {
@@ -449,6 +602,14 @@ export function RemoteSettings() {
       </section>
       <section
         role="tabpanel"
+        id="remote-panel-avi-app"
+        aria-labelledby="remote-tab-avi-app"
+        hidden={tab !== 'avi-app'}
+      >
+        {tab === 'avi-app' && <AviAppPairing state={state} />}
+      </section>
+      <section
+        role="tabpanel"
         id="remote-panel-opencode"
         aria-labelledby="remote-tab-opencode"
         hidden={tab !== 'opencode'}
@@ -553,18 +714,7 @@ export function RemoteSettings() {
           {pairing && pairingOrigin && (
             <div className="settings-card-row remote-opencode-qr-row">
               {openCodeQrSvg ? (
-                <div className="remote-opencode-qr-box">
-                  <svg
-                    className="remote-opencode-qr-svg"
-                    viewBox={`0 0 ${openCodeQrSvg.size} ${openCodeQrSvg.size}`}
-                    role="img"
-                    aria-label="OpenCode V2 pairing QR code"
-                    shapeRendering="crispEdges"
-                  >
-                    <rect width={openCodeQrSvg.size} height={openCodeQrSvg.size} fill="#ffffff" />
-                    <path d={openCodeQrSvg.path} fill="#000000" />
-                  </svg>
-                </div>
+                <PairingQr image={openCodeQrSvg} label="OpenCode V2 pairing QR code" />
               ) : (
                 <div className="remote-opencode-qr-expired">
                   <span>Pairing code expired. Generate a new QR code to pair another device.</span>

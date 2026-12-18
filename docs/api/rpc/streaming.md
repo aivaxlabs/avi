@@ -91,6 +91,7 @@ Every event includes `type` and `conversationId`; the table lists its additional
 | `permission-cancelled` | `approvalId`: string | A pending approval is no longer actionable. |
 | `permission-resolved` | `approvalId`: string; `decision`: string | An approval was resolved. |
 | `question-request` | `questionId`: string; `questions`: [`Question[]`](types.md#question) | Structured user input is required. Answer with [`chat:answer-question`](chat.md#chatanswer-question). |
+| `question-answered` | `questionId`: string; `answers`: array of `{ question, answer }` | A pending question was answered. Each answer is a string or, for multiple choice, an array of strings. |
 | `question-cancelled` | `questionId`: string; `reason`?: `"afk"` | A pending question request was cancelled. |
 | `subagent-created` | `subagent`: [`Conversation`](types.md#conversation) | A sub-agent conversation was created for this parent. |
 | `rubber-duck-created` | `rubberDuck`: [`Conversation`](types.md#conversation); `rootConversationId`: string | A Rubber Duck conversation or its interview thread (`rubber_duck_subject`) was created for this root thread. |

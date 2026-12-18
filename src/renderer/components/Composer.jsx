@@ -9,6 +9,7 @@ import {
   Clock3,
   CornerDownLeft,
   Copy,
+  Crosshair,
   Eye,
   FileDiff,
   FileText,
@@ -17,6 +18,7 @@ import {
   GitBranch,
   GripVertical,
   HardDrive,
+  Image as ImageIcon,
   ListChecks,
   LoaderCircle,
   Network,
@@ -38,6 +40,7 @@ import {
   Target,
   TextCursorInput,
   Trash2,
+  Video,
   Workflow,
   Reply,
   X,
@@ -71,12 +74,43 @@ import { ModelPicker } from './ModelPicker.jsx';
 import { WorkspaceDialog } from './WorkspaceDialog.jsx';
 import { ProviderUsages } from './ProviderUsages.jsx';
 import { Overlay, Presence, usePresence } from './Overlay.jsx';
+import { formatGoalDuration, goalLimitDraft, parseGoalLimit, timeUnits, tokenUnits } from '../lib/goal-limits.js';
 
 const modelMenuBottomMargin = 40;
 const commandResultLimit = 30;
 const largeExpandedTextLength = 20_000;
 const emptyIntelligenceLevels = Object.freeze([]);
 const composerReasoningEffortsKey = 'aivax.composer.reasoning-efforts';
+
+function GoalLimitField({ id, label, value, units, onChange, disabled }) {
+  const invalid = Number.isNaN(parseGoalLimit(value, units));
+  return (
+    <div className="goal-limit-field">
+      <label htmlFor={id}>{label}</label>
+      <input
+        className="input"
+        id={id}
+        inputMode="decimal"
+        aria-invalid={invalid}
+        aria-describedby={invalid ? `${id}-error` : undefined}
+        value={value.amount}
+        disabled={disabled}
+        onChange={(event) => onChange({ ...value, amount: event.target.value })}
+        placeholder="Unlimited"
+      />
+      <select
+        className="select"
+        aria-label={`${label} unit`}
+        value={value.unit}
+        disabled={disabled}
+        onChange={(event) => onChange({ ...value, unit: event.target.value })}
+      >
+        {Object.keys(units).map((unit) => <option key={unit}>{unit}</option>)}
+      </select>
+      {invalid && <small id={`${id}-error`} role="alert">Enter a positive amount in the selected unit.</small>}
+    </div>
+  );
+}
 
 function readPersistedReasoningEfforts() {
   try {
@@ -130,6 +164,70 @@ const permissionModes = [
 function shouldSteerMessage(messageDeliveryMode, isRunning, modifierPressed) {
   return isRunning && (
     (messageDeliveryMode === 'steer') !== modifierPressed
+  );
+}
+
+const queuedAttachmentIconLimit = 3;
+const queuedAttachmentIcons = {
+  image_url: ImageIcon,
+  video_url: Video,
+  input_audio: Mic,
+  text_inline: FileText,
+  context_marker: Sparkles,
+};
+
+function QueuedSettingChanges({ previous, message, modelsById }) {
+  if (!previous) return null;
+
+  const changes = [];
+  if (message.model && message.model !== previous.model) {
+    const model = modelsById.get(message.model);
+    changes.push(`Model: ${model?.name ?? message.model}`);
+  }
+  if (message.reasoningEffort !== previous.reasoningEffort) {
+    changes.push(`Effort: ${titleCaseEffort(message.reasoningEffort) || 'Default'}`);
+  }
+  if (message.workMode !== previous.workMode || Boolean(message.ultraMode) !== Boolean(previous.ultraMode)) {
+    const mode = message.ultraMode
+      ? message.workMode === 'goal' ? 'Pursuit' : 'Ultra'
+      : { plan: 'Plan', goal: 'Goal' }[message.workMode] ?? 'Chat';
+    changes.push(`Mode: ${mode}`);
+  }
+  if (message.permissionMode && message.permissionMode !== previous.permissionMode) {
+    const permission = permissionModes.find((mode) => mode.id === message.permissionMode);
+    changes.push(`Permission: ${permission?.label ?? message.permissionMode}`);
+  }
+  if (!changes.length) return null;
+
+  return (
+    <span className="queued-setting-changes">
+      {changes.map((change) => <span key={change} title={change}>{change}</span>)}
+    </span>
+  );
+}
+
+function QueuedMessageCopy({ content, attachments = [] }) {
+  const names = attachments.map((attachment) => attachment.name).join(', ');
+  const text = content || names || 'Message with attachments';
+
+  return (
+    <span className="queued-message-copy" title={text}>
+      {attachments.length > 0 && (
+        <span
+          className="queued-message-attachments"
+          role="img"
+          aria-label={attachments.length === 1 ? '1 attachment' : `${attachments.length} attachments`}
+          title={names}
+        >
+          {attachments.slice(0, queuedAttachmentIconLimit).map((attachment) => {
+            const Icon = queuedAttachmentIcons[attachment.kind] ?? Paperclip;
+            return <Icon key={attachment.id} size={13} aria-hidden="true" />;
+          })}
+          {attachments.length > queuedAttachmentIconLimit && <Ellipsis size={13} aria-hidden="true" />}
+        </span>
+      )}
+      {text}
+    </span>
   );
 }
 
@@ -226,6 +324,7 @@ export function Composer({
   onOpenTasks,
   onOpenSubagents,
   editStats = null,
+  queueBaseline,
   steeredMessages = [],
   queuedMessages = [],
   onCancelQueued,
@@ -310,6 +409,12 @@ export function Composer({
   const attachmentMenuRef = useRef(null);
   const [editingQueuedMessageId, setEditingQueuedMessageId] = useState(null);
   const [goalDialogOpen, setGoalDialogOpen] = useState(false);
+  const [goalBudgetOpen, setGoalBudgetOpen] = useState(false);
+  const [goalBudgetIdentity, setGoalBudgetIdentity] = useState(null);
+  const [goalTokenLimit, setGoalTokenLimit] = useState(null);
+  const [goalTimeLimit, setGoalTimeLimit] = useState(null);
+  const [goalBudgetError, setGoalBudgetError] = useState('');
+  const originalGoalBudgetRef = useRef(null);
   const [providerUsageProviders, setProviderUsageProviders] = useState([]);
   const [providerUsagesOpen, setProviderUsagesOpen] = useState(false);
   const [contextUsageOpen, setContextUsageOpen] = useState(false);
@@ -367,13 +472,14 @@ export function Composer({
     : '';
   const commandQueryReady = debouncedCommand.mode === commandMode
     && debouncedCommand.query === commandQuery;
-  const { currentModelConfig, favoriteModels } = useMemo(() => {
+  const { modelsById, currentModelConfig, favoriteModels } = useMemo(() => {
     const modelsById = new Map(models.map((model) => [model.id, model]));
     const nextFavoriteModels = favorites
       .map((modelId) => modelsById.get(modelId))
       .filter(Boolean);
 
     return {
+      modelsById,
       currentModelConfig: modelsById.get(currentModel) ?? null,
       favoriteModels: nextFavoriteModels,
     };
@@ -558,6 +664,7 @@ export function Composer({
   const visibleGoal = activeGoal ?? finishedGoal;
   const effectiveWorkMode = botMode ? null : workMode === 'plan' ? 'plan' : activeGoal ? 'goal' : workMode;
   const effectiveUltraMode = botMode ? false : ultraMode;
+  const pursuitMode = effectiveWorkMode === 'goal' && effectiveUltraMode;
   const canSend = !goalPreparation && !promptExpanding && !commandMode && (
     effectiveWorkMode === 'goal' && !activeGoal
       ? Boolean(text.trim())
@@ -592,6 +699,9 @@ export function Composer({
         ? 'Blocked'
         : 'Stopped';
   const goalTokens = visibleGoal?.tokensTransacted ?? 0;
+  const goalTokenLimitReached = activeGoal?.tokenLimit != null && goalTokens >= activeGoal.tokenLimit;
+  const goalTimeLimitReached = activeGoal?.timeLimitMs != null && goalElapsedMs >= activeGoal.timeLimitMs;
+  const goalBudgetReached = goalTokenLimitReached || goalTimeLimitReached;
   const goalTokenLabel = goalTokens > 0
     ? goalTokens >= 1_000_000
       ? `${(goalTokens / 1_000_000).toFixed(goalTokens >= 10_000_000 ? 0 : 1)}M`
@@ -646,7 +756,7 @@ export function Composer({
         if (!conversationId && state) {
           if (savedModel && savedModel !== initialModel) onChooseModel(savedModel);
           onWorkModeChange?.(state.workMode);
-          onUltraModeChange?.(state.ultraMode);
+          onUltraModeChange?.(state.ultraMode, state.workMode);
         }
         hydratedScopeRef.current = persistenceScope;
       })
@@ -667,9 +777,10 @@ export function Composer({
 
   useEffect(() => {
     if (!persistState) return;
-    setWorkMode(initialWorkMode);
+    // 2026-12-16: A thread stores Plan or Ultra, not a pending Goal selected in its composer.
+    setWorkMode((current) => conversationId && !initialWorkMode && current === 'goal' ? current : initialWorkMode);
     setUltraMode(initialUltraMode);
-  }, [initialUltraMode, initialWorkMode, persistState]);
+  }, [conversationId, initialUltraMode, initialWorkMode, persistState]);
 
   useEffect(() => {
     if (!persistState || initialModel === currentModel) return;
@@ -942,12 +1053,15 @@ export function Composer({
     if (normalizedWorkMode === 'plan') setUltraMode(false);
   }
 
-  async function changeUltraMode(enabled) {
-    const nextUltraMode = Boolean(enabled);
-    const accepted = await onUltraModeChange?.(nextUltraMode);
+  async function changeUltraMode(enabled, nextWorkMode = workMode === 'goal' ? 'goal' : null) {
+    const accepted = await onUltraModeChange?.(enabled, nextWorkMode);
     if (accepted === false) return;
-    setUltraMode(nextUltraMode);
-    if (nextUltraMode) setWorkMode(null);
+    setWorkMode(nextWorkMode);
+    setUltraMode(enabled);
+  }
+
+  function changePursuitMode(enabled) {
+    return changeUltraMode(enabled, enabled && !activeGoal ? 'goal' : null);
   }
 
   async function submit({ steer = false } = {}) {
@@ -1182,6 +1296,11 @@ export function Composer({
       if (option.id === 'plan') {
         exitCommandMode();
         changeWorkMode('plan');
+        return;
+      }
+      if (option.id === 'pursuit') {
+        exitCommandMode();
+        if (!pursuitMode) changePursuitMode(true);
         return;
       }
       if (option.id === 'ultra') {
@@ -1622,7 +1741,7 @@ export function Composer({
               )}
               <span className="goal-strip-copy">
                 <strong title={visibleGoal.specification}>{visibleGoal.specification}</strong>
-                <small>
+                <small style={{ flexWrap: 'wrap' }}>
                   {goalTokenLabel && (
                     <>
                       <span title={`${goalTokens.toLocaleString()} tokens`}>{goalTokenLabel} tokens</span>
@@ -1633,6 +1752,12 @@ export function Composer({
                   <span>{goalElapsedLabel}</span>
                   <span aria-hidden="true">·</span>
                   <span>{goalStatusLabel}</span>
+                  {activeGoal?.tokenLimit != null && (
+                    <><span aria-hidden="true">·</span><span>Token limit: {activeGoal.tokenLimit.toLocaleString()}{goalTokenLimitReached ? ' (reached)' : ''}</span></>
+                  )}
+                  {activeGoal?.timeLimitMs != null && (
+                    <><span aria-hidden="true">·</span><span>Time limit: {formatGoalDuration(activeGoal.timeLimitMs)}{goalTimeLimitReached ? ' (reached)' : ''}</span></>
+                  )}
                 </small>
               </span>
               {activeGoal && (
@@ -1649,8 +1774,8 @@ export function Composer({
                 )}
                 <button
                   type="button"
-                  disabled={Boolean(goalAction)}
-                  title={activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
+                  disabled={Boolean(goalAction) || (activeGoal.status === 'paused' && goalBudgetReached)}
+                  title={activeGoal.status === 'paused' && goalBudgetReached ? 'Increase or clear the reached limit to resume' : activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
                   aria-label={activeGoal.status === 'paused' ? 'Resume Goal' : 'Pause Goal'}
                   onClick={async () => {
                     const action = activeGoal.status === 'paused' ? 'resume' : 'pause';
@@ -1662,6 +1787,27 @@ export function Composer({
                   {activeGoal.status === 'paused'
                     ? <Play size={14} aria-hidden="true" />
                     : <Pause size={14} aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  disabled={Boolean(goalAction)}
+                  title="Edit Goal limits"
+                  aria-label="Edit Goal limits"
+                  onClick={() => {
+                    setGoalTokenLimit(goalLimitDraft(activeGoal.tokenLimit, tokenUnits, 'Tokens'));
+                    setGoalTimeLimit(goalLimitDraft(activeGoal.timeLimitMs, timeUnits, 'Minutes'));
+                    originalGoalBudgetRef.current = {
+                      conversationId,
+                      goalId: activeGoal.id,
+                      tokenLimit: activeGoal.tokenLimit ?? null,
+                      timeLimitMs: activeGoal.timeLimitMs ?? null,
+                    };
+                    setGoalBudgetError('');
+                    setGoalBudgetIdentity({ conversationId, goalId: activeGoal.id });
+                    setGoalBudgetOpen(true);
+                  }}
+                >
+                  <Clock3 size={14} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -1739,12 +1885,14 @@ export function Composer({
               queueType: 'steer',
               label: 'Steer',
               description: 'Applied after the current assistant turn',
+              baseline: queueBaseline,
               messages: steeredMessages,
             },
             {
               queueType: 'queue',
               label: 'Queue',
               description: 'Sent after the assistant finishes',
+              baseline: steeredMessages.at(-1) ?? queueBaseline,
               messages: queuedMessages,
             },
           ].map((section) => section.messages.length > 0 && (
@@ -1836,14 +1984,14 @@ export function Composer({
                       <GripVertical size={14} />
                     </button>
                     <span className="queued-message-position" aria-hidden="true">{index + 1}</span>
-                    <span
-                      className="queued-message-copy"
-                      title={message.content || message.attachments.map((attachment) => attachment.name).join(', ')}
-                    >
-                      {message.content
-                        || message.attachments.map((attachment) => attachment.name).join(', ')
-                        || 'Message with attachments'}
-                    </span>
+                    <div className="queued-message-body">
+                      <QueuedMessageCopy content={message.content} attachments={message.attachments} />
+                      <QueuedSettingChanges
+                        previous={section.messages[index - 1] ?? section.baseline}
+                        message={message}
+                        modelsById={modelsById}
+                      />
+                    </div>
                     <div className="queued-message-actions">
                       {section.queueType === 'queue' && (
                         <button
@@ -1880,6 +2028,9 @@ export function Composer({
                         type="button"
                         title="More actions"
                         aria-label="More queued message actions"
+                        aria-haspopup="menu"
+                        aria-expanded={queuedMenu?.messageId === message.id}
+                        disabled={queueMutationPending}
                         data-queue-menu-trigger={message.id}
                         className={queuedMenu?.messageId === message.id ? 'active' : ''}
                         onClick={(event) => {
@@ -1887,7 +2038,11 @@ export function Composer({
                           setQueuedMenu((current) => (
                             current?.messageId === message.id
                               ? null
-                              : { messageId: message.id, top: rect.bottom + 6, left: rect.right - 180 }
+                              : {
+                                  messageId: message.id,
+                                  top: Math.min(rect.bottom + 6, window.innerHeight - 88),
+                                  left: Math.max(8, rect.right - 180),
+                                }
                           ));
                         }}
                       >
@@ -1918,9 +2073,29 @@ export function Composer({
               }}
             >
               <DropdownMenuItem
+                icon={<Zap size={14} />}
+                role="menuitem"
+                title="Interrupt the current turn and send only this message"
+                disabled={queueMutationPending || Boolean(editingQueuedMessageId)}
+                onClick={async () => {
+                  setQueueMutationPending(true);
+                  setQueuedMenu(null);
+                  try {
+                    await window.chatApp.chat.sendQueuedImmediately({ conversationId, messageId: queuedMenu.messageId });
+                    textAreaRef.current?.focus();
+                  } catch (error) {
+                    window.alert(error.message);
+                  } finally {
+                    setQueueMutationPending(false);
+                  }
+                }}
+              >
+                Send immediately
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 icon={<Pencil size={14} />}
                 role="menuitem"
-                disabled={editingQueuedMessageId === queuedMenu.messageId}
+                disabled={queueMutationPending || editingQueuedMessageId === queuedMenu.messageId}
                 onClick={async () => {
                   const message = pendingMessages.find((item) => item.id === queuedMenu.messageId);
                   if (!message) return;
@@ -2109,7 +2284,7 @@ export function Composer({
                         : activeGoal
                           ? 'Guide the active Goal...'
                           : effectiveWorkMode === 'goal'
-                            ? 'Describe the Goal...'
+                            ? pursuitMode ? 'Describe the objective for Pursuit...' : 'Describe the Goal...'
                             : effectiveUltraMode
                               ? 'Describe the objective for the Ultra team...'
                               : `Message ${modelName || 'model'}`}
@@ -2134,24 +2309,39 @@ export function Composer({
                     {!botMode && (
                       <>
                         <DropdownMenuItem
-                          active={ultraMode}
+                          active={pursuitMode}
+                          icon={<Crosshair size={14} />}
+                          role="menuitemcheckbox"
+                          aria-checked={pursuitMode}
+                          onClick={() => {
+                            changePursuitMode(!pursuitMode);
+                            setPlusOpen(false);
+                          }}
+                        >
+                          Pursuit
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          active={ultraMode && !pursuitMode}
                           icon={<Zap size={14} />}
                           role="menuitemcheckbox"
-                          aria-checked={ultraMode}
+                          aria-checked={ultraMode && !pursuitMode}
                           onClick={() => {
-                            changeUltraMode(!ultraMode);
+                            if (pursuitMode && !activeGoal) changeWorkMode(null);
+                            else changeUltraMode(!ultraMode);
                             setPlusOpen(false);
                           }}
                         >
                           Ultra
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          active={Boolean(activeGoal) || workMode === 'goal'}
+                          active={effectiveWorkMode === 'goal' && !pursuitMode}
                           icon={<Target size={14} />}
                           role="menuitemcheckbox"
-                          aria-checked={Boolean(activeGoal) || workMode === 'goal'}
+                          aria-checked={effectiveWorkMode === 'goal' && !pursuitMode}
                           onClick={() => {
-                            if (activeGoal) {
+                            if (pursuitMode) {
+                              changeUltraMode(false, 'goal');
+                            } else if (activeGoal) {
                               setGoalSpecification(activeGoal.specification);
                               setGoalDialogOpen(true);
                             } else {
@@ -2236,7 +2426,20 @@ export function Composer({
                     </DropdownMenu>
                   )}</Presence>
                 </div>
-                {(workMode === 'plan' || (workMode && !activeGoal)) && (
+                {pursuitMode && (
+                  <button
+                    className="work-mode-chip"
+                    type="button"
+                    title={activeGoal ? 'Exit Pursuit and keep the Goal' : 'Exit Pursuit mode'}
+                    aria-label={activeGoal ? 'Exit Pursuit and keep the Goal' : 'Exit Pursuit mode'}
+                    onClick={() => changePursuitMode(false)}
+                  >
+                    <Crosshair size={12} aria-hidden="true" />
+                    <span>Pursuit</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                )}
+                {!pursuitMode && (workMode === 'plan' || (workMode && !activeGoal)) && (
                   <button
                     className="work-mode-chip"
                     type="button"
@@ -2251,7 +2454,7 @@ export function Composer({
                     <X size={12} aria-hidden="true" />
                   </button>
                 )}
-                {ultraMode && (
+                {ultraMode && !pursuitMode && (
                   <button
                     className="work-mode-chip"
                     type="button"
@@ -2822,6 +3025,93 @@ export function Composer({
         onOpenChange={setContextUsageOpen}
         onCompress={onCompress}
       />
+      <Presence when={goalBudgetOpen && goalBudgetIdentity?.conversationId === conversationId && goalBudgetIdentity?.goalId === activeGoal?.id}>{() => createPortal(
+        <Overlay
+          className="dialog-backdrop goal-dialog-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !goalAction) setGoalBudgetOpen(false);
+          }}
+        >
+          <form
+            className="goal-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="goal-budget-title"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && !goalAction) {
+                event.preventDefault();
+                setGoalBudgetOpen(false);
+              }
+            }}
+            onSubmit={async (event) => {
+              event.preventDefault();
+              if (goalAction) return;
+              const tokenLimit = parseGoalLimit(goalTokenLimit, tokenUnits);
+              const timeLimitMs = parseGoalLimit(goalTimeLimit, timeUnits);
+              if (Number.isNaN(tokenLimit) || Number.isNaN(timeLimitMs)) {
+                event.currentTarget.querySelector('[aria-invalid="true"]')?.focus();
+                return;
+              }
+              const budget = {};
+              if (tokenLimit !== originalGoalBudgetRef.current?.tokenLimit) budget.tokenLimit = tokenLimit;
+              if (timeLimitMs !== originalGoalBudgetRef.current?.timeLimitMs) budget.timeLimitMs = timeLimitMs;
+              if (Object.keys(budget).length === 0) {
+                setGoalBudgetOpen(false);
+                return;
+              }
+              setGoalBudgetError('');
+              setGoalAction('budget');
+              try {
+                const saved = await onGoalAction?.('budget', budget);
+                if (saved === false) {
+                  setGoalBudgetError('Could not save Goal limits. Please try again.');
+                  return;
+                }
+                setGoalBudgetOpen(false);
+                queueMicrotask(() => textAreaRef.current?.focus());
+              } catch (error) {
+                setGoalBudgetError(error instanceof Error ? error.message : String(error));
+              } finally {
+                setGoalAction(null);
+              }
+            }}
+          >
+            <header className="dialog-header">
+              <div>
+                <h2 id="goal-budget-title">Goal limits</h2>
+                <p>Leave a field empty for unlimited. The Goal pauses when a limit is reached.</p>
+              </div>
+              <button className="icon-button" type="button" disabled={Boolean(goalAction)} aria-label="Close Goal limits" onClick={() => setGoalBudgetOpen(false)}>
+                <X size={16} />
+              </button>
+            </header>
+            <GoalLimitField
+              id="goal-token-limit"
+              label="Token limit"
+              units={tokenUnits}
+              value={goalTokenLimit}
+              onChange={setGoalTokenLimit}
+              disabled={Boolean(goalAction)}
+            />
+            <GoalLimitField
+              id="goal-time-limit"
+              label="Active time limit"
+              units={timeUnits}
+              value={goalTimeLimit}
+              onChange={setGoalTimeLimit}
+              disabled={Boolean(goalAction)}
+            />
+            {goalBudgetError && <span role="alert">{goalBudgetError}</span>}
+            <footer className="dialog-footer">
+              <div>
+                <button type="button" disabled={Boolean(goalAction)} onClick={() => setGoalBudgetOpen(false)}>Cancel</button>
+                <button className="primary-mini" type="submit" disabled={Boolean(goalAction)}>{goalAction ? 'Saving...' : 'Save limits'}</button>
+              </div>
+            </footer>
+          </form>
+        </Overlay>,
+        document.body,
+      )}</Presence>
       <Presence when={goalDialogOpen}>{() => createPortal(
         <Overlay
           className="dialog-backdrop goal-dialog-backdrop"

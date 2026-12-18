@@ -101,6 +101,8 @@ import {
   getPreferences,
   getProviderCredentials,
   getRemoteApiKeys,
+  saveAviAppSession,
+  openCodePushStore,
   getRemoteSettings,
   getSecretVaultValue,
   getThreadSearchManifest,
@@ -1320,7 +1322,10 @@ function initializeServices() {
       providerRegistry,
       getPreferences,
       getApiKeys: getRemoteApiKeys,
+      saveAviAppSession,
+      pushStore: openCodePushStore,
       invokeApplicationRequest: invokeRemoteApplicationRequest,
+      getServerContextRoots: serverContextRoots,
       onSeen: (conversationId) => {
         sendRendererEvent('sidebar:seen', { conversationId });
         botManager?.broadcast('bots:updated');
@@ -1389,6 +1394,14 @@ async function applyPluginChange(result) {
   }
   mcpManager.emitState();
   return result;
+}
+
+function serverContextRoots() {
+  return [
+    { path: join(homedir(), '.agents'), scope: 'global' },
+    { path: resolveInstallationContextPath(), scope: 'installation', includeRootCatalog: true },
+    ...pluginContextRoots().map(({ path }) => ({ path, scope: 'plugin', includeRootCatalog: true })),
+  ];
 }
 
 function pluginContextRoots() {
@@ -2023,7 +2036,12 @@ function registerIpc() {
   });
   applicationIpc.handle('remote:rotate-key', (_event, id) => {
     rotateRemoteApiKey(id);
+    remoteMcpServer?.disconnectAviApp(id);
     return remoteState();
+  });
+  applicationIpc.handle('remote:avi-app-pair', (_event, keyId) => {
+    if (!remoteMcpServer?.running) throw new Error('Turn on Local Remote Control first.');
+    return remoteMcpServer.createAviAppPairingCode(keyId);
   });
   applicationIpc.handle('remote:opencode-pair', () => {
     if (!remoteMcpServer?.running) throw new Error('Turn on Local Remote Control first.');
@@ -2033,6 +2051,7 @@ function registerIpc() {
   });
   applicationIpc.handle('remote:remove-key', async (_event, id) => {
     if (!deleteRemoteApiKey(id)) throw new Error('Remote API key not found.');
+    remoteMcpServer?.disconnectAviApp(id);
     if (getRemoteApiKeys().length === 0) {
       await remoteMcpServer?.close();
       remoteStartError = '';
@@ -2410,10 +2429,10 @@ function registerIpc() {
     botManager.updateBotConfig(payload.id, payload.changes)
   ));
   applicationIpc.handle('bots:save-routines', (_event, payload = {}) => (
-    botManager.saveBotRoutines(String(payload?.botId ?? ''), payload?.routines)
+    botManager.saveBotRoutines(String(payload?.botId ?? ''), payload?.routines, payload?.expectedRoutines)
   ));
   applicationIpc.handle('bots:save-instructions', (_event, payload = {}) => (
-    botManager.saveBotInstructions(String(payload?.botId ?? ''), payload?.instructions)
+    botManager.saveBotInstructions(String(payload?.botId ?? ''), payload?.instructions, payload?.expectedInstructions)
   ));
   applicationIpc.handle('bots:delete', (_event, botId) => botManager.deleteBotById(botId));
   applicationIpc.handle('bots:remove-priority-item', (_event, payload = {}) => (
@@ -3078,6 +3097,7 @@ function registerIpc() {
     model: payload?.model,
   }));
   applicationIpc.handle('chat:cancel-queued', (_event, payload) => chatRunner.cancelQueuedMessage(payload));
+  applicationIpc.handle('chat:send-queued-immediately', (_event, payload) => chatRunner.sendQueuedImmediately(payload));
   applicationIpc.handle('chat:reorder-queued', (_event, payload) => chatRunner.reorderQueuedMessages(payload));
   applicationIpc.handle('chat:run-semaphore-now', (_event, conversationId) => (
     chatRunner.runSemaphoreNow(conversationId)
@@ -3605,20 +3625,12 @@ function registerIpc() {
     return mcpManager.restartAll(folderPath);
   });
   applicationIpc.handle('context:commands', async (_event, folderPath) => {
-    const globalPath = join(homedir(), '.agents');
-    const installationPath = resolveInstallationContextPath();
     const workspacePath = folderPath ? resolve(folderPath) : null;
     const roots = [
       workspacePath && workspacePath !== resolve(homedir())
         ? { path: workspacePath, scope: 'workspace' }
         : null,
-      { path: globalPath, scope: 'global' },
-      { path: installationPath, scope: 'installation', includeRootCatalog: true },
-      ...pluginContextRoots().map((plugin) => ({
-        path: plugin.path,
-        scope: 'plugin',
-        includeRootCatalog: true,
-      })),
+      ...serverContextRoots(),
     ]
       .filter((root, index, items) => (
         root

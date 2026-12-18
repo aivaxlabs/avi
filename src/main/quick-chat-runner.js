@@ -26,6 +26,7 @@ import { normalizeAttachmentsForModel } from './files.js';
 import { StreamAccumulator } from './streaming.js';
 import { composeToolsWithPlugins } from './tool-composition.js';
 import { mapToolCalls } from './tool-concurrency.js';
+import { parseToolInvocation } from './tools/invocation.js';
 import {
   minifyToolOutputJson,
   toolOutputLimitForTool,
@@ -494,6 +495,9 @@ export class QuickChatRunner {
             'dispatch_sidekick',
             'invoke_specialized_agent',
             'ultra_set_context',
+            'get_goal_status',
+            'notify_me',
+            'set_goal_budget',
             'sleep_semaphore',
             'release_semaphore',
           ].includes(tool.name))
@@ -640,13 +644,19 @@ export class QuickChatRunner {
           let isError = false;
           try {
             const args = JSON.parse(toolCall.argumentsText || '{}');
-            const {
-              __invocation_goal: invocationGoal,
-              __requires_human_approval: requiresHumanApproval,
-              ...input
-            } = args;
+            const { invocationGoal, requiresHumanApproval, approvalAlias, input } = parseToolInvocation(args, tool);
             if (!tool) throw new Error(`Unknown tool: ${toolCall.name}.`);
             if (!invocationGoal) throw new Error('Tool arguments must include __invocation_goal.');
+            if (typeof requiresHumanApproval !== 'boolean') {
+              throw new Error('Tool arguments must include __requires_human_approval as a boolean.');
+            }
+            if (approvalAlias) {
+              traceVerbose('tool.approval-normalized', {
+                session_id: session.id,
+                tool_name: tool.name,
+                alias: approvalAlias,
+              });
+            }
             if (permissionMode === 'read_only' && requiresHumanApproval) {
               throw new Error('Read-only mode blocked this tool call because it requires approval.');
             }
@@ -787,6 +797,9 @@ export class QuickChatRunner {
         : `Task list updated: ${session.tasks.length} task(s).`;
     }
     if (tool.name === 'start_goal') {
+      if (input.token_limit != null || input.time_limit_seconds != null) {
+        throw new Error('Goal budgets require a persistent chat thread.');
+      }
       if (session.goal && !['completed', 'blocked', 'cancelled'].includes(session.goal.status)) {
         throw new Error('An unfinished Quick chat Goal already exists.');
       }

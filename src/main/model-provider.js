@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mediaSizeLimitOptions } from '../shared/attachments.js';
 import { modelReasoningOptions } from '../shared/model-reasoning.js';
-import { normalizeProviderHarness } from './provider-api.js';
+import { isContextLengthCode, normalizeProviderHarness } from './provider-api.js';
 import { traceError, traceVerbose } from './trace-log.js';
 import { withRequestDiagnostics, reportRequestFailure, captureResponse } from './request-diagnostics.js';
 import { storeConversationMedia } from './storage/media-store.js';
@@ -419,6 +419,7 @@ export class ModelProvider {
                     || event.code === 'provider_error'
                     || event.code === 'server_is_overloaded'
                     || event.code === 'upstream_stream_read_error'
+                    || event.code === 'smart_route_stream_commit_failure'
                     // AIVAX reports an upstream outage inside a 200 stream, before any output.
                     || event.code === 'service_unavailable'
                     || (
@@ -531,7 +532,7 @@ export class ModelProvider {
                   const status = Number(event.status);
                   if (Number.isInteger(status) && status >= 400 && status <= 599) {
                     error.status = status;
-                  } else if (event.code === 'context_length_exceeded') {
+                  } else if (isContextLengthCode(event.code)) {
                     error.status = 400;
                   }
                   throw error;

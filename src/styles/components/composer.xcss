@@ -489,6 +489,28 @@
     text-align: center;
   }
 
+  .queued-message-body {
+    display: grid;
+    min-width: 0;
+    gap: 3px;
+
+    > .queued-setting-changes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      min-width: 0;
+
+      > span {
+        padding: 1px 6px;
+        border-radius: 6px;
+        background: var(--background-3);
+        color: var(--text-2);
+        font-size: var(--font-xs);
+        overflow-wrap: anywhere;
+      }
+    }
+  }
+
   .queued-message-copy {
     min-width: 0;
     overflow: hidden;
@@ -496,6 +518,14 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: .9rem;
+
+    > .queued-message-attachments {
+      display: inline-flex;
+      vertical-align: middle;
+      gap: 2px;
+      margin-inline-end: 5px;
+      color: var(--text-2);
+    }
   }
 
   .message-delivery-indicator {

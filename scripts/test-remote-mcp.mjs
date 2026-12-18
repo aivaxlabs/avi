@@ -23,6 +23,7 @@ const apiKey = 'remote-test-key';
 const secondApiKey = 'remote-second-key';
 const expiredApiKey = 'remote-expired-key';
 const rpcOperations = [];
+let failServerInfo = false;
 const quickChatInvocations = [];
 const chatEventListeners = new Set();
 const preferences = {
@@ -54,6 +55,12 @@ let remoteBots = [{
 }];
 const botOperations = [];
 const seenConversations = [];
+const pairingKey = {
+  id: 'pairing-test',
+  value: crypto.randomUUID(),
+  expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  aviAppSessions: [],
+};
 const server = new RemoteMcpServer({
   onSeen: (conversationId) => seenConversations.push(conversationId),
   chatRunner: {
@@ -121,10 +128,59 @@ const server = new RemoteMcpServer({
   getApiKeys: () => [
     { value: apiKey, expiresAt: null },
     { value: secondApiKey, expiresAt: new Date(Date.now() + 60_000).toISOString() },
-    { value: expiredApiKey, expiresAt: new Date(Date.now() - 60_000).toISOString() },
+    { id: 'expired', value: expiredApiKey, expiresAt: new Date(Date.now() - 60_000).toISOString() },
+    pairingKey,
   ],
+  saveAviAppSession(keyId, session) {
+    assert.equal(keyId, pairingKey.id);
+    pairingKey.aviAppSessions.push(session);
+  },
+  getServerContextRoots: () => [{ path: '/private/catalog', scope: 'global' }],
   invokeApplicationRequest: async (channel, payload) => {
     rpcOperations.push({ channel, payload });
+    if (channel === 'profiles:list') {
+      return {
+        activeId: 'default',
+        profiles: [
+          { id: 'default', name: 'Default', color: null, running: true, path: '/private' },
+          { id: 'other', name: 'Work', color: '#009900', running: false },
+        ],
+      };
+    }
+    if (channel === 'mcp:state') {
+      return {
+        servers: [
+          {
+            scope: 'global',
+            name: 'Search',
+            enabled: true,
+            status: 'ready',
+            toolCount: 2,
+            config: { headers: { authorization: 'sensitive' } },
+            error: 'sensitive',
+            rootPath: '/private',
+          },
+          { scope: 'folder', name: 'project' },
+          { scope: 'bot', name: 'bot' },
+        ],
+      };
+    }
+    if (channel === 'context:folder') {
+      assert.equal(payload, '/private/catalog');
+      if (failServerInfo) throw new Error('Cannot read /private/catalog');
+      return {
+        groups: [
+          { id: 'instruction', items: [{ title: 'hidden' }] },
+          {
+            id: 'skill',
+            items: [
+              { title: 'Review', visibility: 'default', userInvocable: false, description: 'sensitive', path: '/private' },
+              { title: 'Hidden', visibility: 'private', userInvocable: true },
+            ],
+          },
+        ],
+      };
+    }
     if (['app:update-state', 'app:check-for-updates', 'app:install-update'].includes(channel)) {
       return { status: channel === 'app:install-update' ? 'installing' : 'available', available: true };
     }
@@ -192,6 +248,7 @@ const server = new RemoteMcpServer({
       };
     }
     if (channel === 'chat:send') return { conversation: { id: payload.conversationId }, queued: false };
+    if (channel === 'chat:send-queued-immediately') return { message: { id: payload.messageId }, queueOrder: [] };
     if (channel === 'chat:stop') return true;
     if (channel === 'tags:list') return { tags: [{ id: 'review', name: 'Review', color: '#e3b341' }] };
     if (channel === 'tags:save') return { tags: payload.tags };
@@ -503,6 +560,46 @@ try {
     if (inbox.events.length > 0) return Promise.resolve(inbox.events.shift());
     return new Promise((resolveEvent) => inbox.waiters.push({ resolve: resolveEvent }));
   };
+  const pairEndpoint = new URL('/rpc/pair', endpoint);
+  const exchange = (code) => fetch(pairEndpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  assert.equal((await fetch(pairEndpoint)).status, 405);
+  assert.throws(() => server.createAviAppPairingCode('expired'));
+  const oldPair = server.createAviAppPairingCode(pairingKey.id);
+  const pair = server.createAviAppPairingCode(pairingKey.id);
+  assert.match(pair.code, /^[A-Za-z0-9_-]{32}$/);
+  assert.equal((await exchange(oldPair.code)).status, 401);
+  await assert.rejects(openSocket('/rpc', pair.code));
+  const responses = await Promise.all([exchange(pair.code), exchange(pair.code)]);
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 401]);
+  const success = responses.find((response) => response.ok);
+  assert.equal(success.headers.get('cache-control'), 'no-store');
+  const session = await success.json();
+  assert.equal(session.expiresAt, Date.parse(pairingKey.expiresAt));
+  assert.equal(pairingKey.aviAppSessions.length, 1);
+  assert.equal(pairingKey.aviAppSessions[0].digest, createHash('sha256').update(session.token).digest('hex'));
+  const appHeaders = { Authorization: `Bearer ${session.token}` };
+  for (const path of ['/mcp', '/commands/bots_list', '/api/info']) {
+    assert.equal((await fetch(new URL(path, endpoint), { headers: appHeaders })).status, 401);
+  }
+  await assert.rejects(openSocket('/rpc', session.token, []));
+  const appSocket = await openSocket('/rpc', session.token);
+  assert.equal((await callRpc(appSocket, 'rpc:discover')).result.scope, 'global');
+  const appStream = await openSocket('/rpc/conversations/streams/rpc-thread', null, [
+    ORPC_PROTOCOL,
+    `avi-api-key.${Buffer.from(session.token).toString('base64url')}`,
+  ]);
+  assert.equal((await callRpc(appStream, 'rpc:discover')).result.scope, 'conversation');
+  await closeSocket(appStream);
+  const disconnected = new Promise((resolveClose) => appSocket.once('close', resolveClose));
+  pairingKey.aviAppSessions = [];
+  server.disconnectAviApp(pairingKey.id);
+  await disconnected;
+  await assert.rejects(openSocket('/rpc', session.token));
+
   await assert.rejects(openSocket('/rpc', expiredApiKey));
   // The avi-orpc-draft2 subprotocol is mandatory even when the Authorization header carries the key.
   await assert.rejects(openSocket('/rpc', apiKey, []));
@@ -550,13 +647,13 @@ try {
   assert.deepEqual(globalDiscovery.methods, [
     'app:check-for-updates', 'app:install-update', 'app:update-state',
     'bots:activate', 'bots:clear-thread', 'bots:create', 'bots:delete', 'bots:full-reset',
-    'bots:list', 'bots:remove-priority-item', 'bots:reorder', 'bots:reorder-priority-queue', 'bots:save-routines', 'bots:save-settings', 'bots:settings',
+    'bots:list', 'bots:remove-priority-item', 'bots:reorder', 'bots:reorder-priority-queue', 'bots:save-instructions', 'bots:save-routines', 'bots:save-settings', 'bots:settings',
     'bots:snooze', 'bots:snooze-one', 'bots:statistics', 'bots:update',
     'composer-draft:get', 'composer-draft:save',
     'conversations:archive', 'conversations:create', 'conversations:delete',
     'conversations:fork', 'conversations:list', 'conversations:search', 'conversations:set-tags',
     'conversations:update', 'folders:list', 'folders:save-color', 'folders:threads', 'models:list',
-    'remote:state', 'rpc:discover', 'rubber-ducks:list', 'shortcuts:list', 'shortcuts:save',
+    'remote:state', 'rpc:discover', 'rubber-ducks:list', 'server:info', 'shortcuts:list', 'shortcuts:save',
     'side-chats:close', 'side-chats:create', 'side-chats:list',
     'sidebar:mark-seen', 'sidebar:status', 'subagents:list', 'tags:list', 'tags:save',
     'task-scheduler:cancel-task', 'task-scheduler:create-recurring-job', 'task-scheduler:delete-recurring-job',
@@ -565,6 +662,21 @@ try {
     'task-scheduler:view-task',
     'workspaces:get', 'workspaces:save',
   ]);
+  assert.deepEqual((await callRpc(globalSocket, 'server:info', { path: '/untrusted' })).result, {
+    activeProfileId: 'default',
+    profiles: [
+      { id: 'default', name: 'Default', color: null, running: true },
+      { id: 'other', name: 'Work', color: '#009900', running: false },
+    ],
+    mcpServers: [{ name: 'Search', enabled: true, status: 'ready', toolCount: 2 }],
+    skills: [{ name: 'Review', scope: 'global', userInvocable: false }],
+  });
+  failServerInfo = true;
+  assert.deepEqual((await callRpc(globalSocket, 'server:info')).error, {
+    code: -32603,
+    message: 'Server information unavailable',
+  });
+  failServerInfo = false;
   assert.deepEqual((await callRpc(globalSocket, 'models:list')).result, {
     models: [{
       id: 'test:model',
@@ -701,6 +813,10 @@ try {
   });
   const conversationDiscovery = (await callRpc(streamSocket, 'rpc:discover')).result;
   assert.equal(conversationDiscovery.scope, 'conversation');
+  assert.ok(!conversationDiscovery.methods.includes('server:info'));
+  assert.equal((await callRpc(streamSocket, 'server:info')).error.code, -32601);
+  assert.ok(conversationDiscovery.methods.includes('chat:send-queued-immediately'));
+  assert.ok(!globalDiscovery.methods.includes('chat:send-queued-immediately'));
   assert.ok(conversationDiscovery.methods.includes('conversations:tool-call-details'));
   assert.ok(conversationDiscovery.capabilities.includes('acknowledged-events'));
   assert.ok(conversationDiscovery.capabilities.includes('tool-call-details'));
@@ -768,6 +884,13 @@ try {
     conversation: { id: 'rpc-thread' },
     queued: false,
   });
+  const immediate = await callRpc(streamSocket, 'chat:send-queued-immediately', { messageId: 'pending-1' });
+  assert.equal(immediate.result.message.id, 'pending-1');
+  const foreign = await callRpc(streamSocket, 'chat:send-queued-immediately', {
+    conversationId: 'other-thread',
+    messageId: 'pending-1',
+  });
+  assert.equal(foreign.error.data.message, 'The conversationId does not match the WebSocket conversation.');
   assert.deepEqual(await callRpc(streamSocket, 'chat:stop'), { result: true });
   assert.equal(
     (await callRpc(streamSocket, 'chat:send', { conversationId: 'other-thread', model: 'test:model', text: 'Wrong thread' })).error.data.message,
@@ -797,7 +920,14 @@ try {
   });
   await new Promise((resolveWait) => setTimeout(resolveWait, 20));
   assert.equal(socketInboxes.get(globalSocket).inbox.events.length, 0, 'global sockets must not receive conversation events');
+  const inventoryOperations = [
+    { channel: 'profiles:list', payload: undefined },
+    { channel: 'mcp:state', payload: undefined },
+    { channel: 'context:folder', payload: '/private/catalog' },
+  ];
   assert.deepEqual(rpcOperations, [
+    ...inventoryOperations,
+    ...inventoryOperations,
     { channel: 'conversations:list', payload: undefined },
     { channel: 'tags:list', payload: undefined },
     { channel: 'tags:save', payload: { tags: [{ id: 'kept', name: 'Kept', color: '#FFAA00' }] } },
@@ -834,6 +964,10 @@ try {
         conversationId: 'rpc-thread',
       },
     },
+    {
+      channel: 'chat:send-queued-immediately',
+      payload: { conversationId: 'rpc-thread', messageId: 'pending-1' },
+    },
     { channel: 'chat:stop', payload: 'rpc-thread' },
   ]);
   for (const method of ['app:update-state', 'app:check-for-updates', 'app:install-update']) {
@@ -848,6 +982,49 @@ try {
     (await callRpcRaw(globalSocket, 'rpc.discover', textEncoder.encode('{broken'))).error.code,
     -32700,
   );
+  const wav = Buffer.from('524946462c00000057415645666d74201000000001000100803e0000007d00000200100064617461080000000000ff7f00800000', 'hex');
+  const recording = {
+    id: 'voice',
+    name: 'voice.wav',
+    kind: 'input_audio',
+    mime: 'audio/wav',
+    format: 'wav',
+    size: wav.length,
+    base64: wav.toString('base64'),
+  };
+  const sendRecording = (attachment) => callRpc(streamSocket, 'chat:send', {
+    model: 'test:model', text: '', attachments: [attachment],
+  });
+  assert.equal((await sendRecording(recording)).result.queued, false);
+  const { normalizeAttachmentsForModel } = await import('../src/main/files.js');
+  const { aivaxProviderType } = await import('../src/providers/aivax.js');
+  const capabilities = { audio: true };
+  const { payload } = rpcOperations.at(-1);
+  const attachments = await normalizeAttachmentsForModel(payload.attachments, capabilities);
+  const message = database.messageToApiBlock({ role: 'user', content: payload.text, attachments }, capabilities);
+  const body = await aivaxProviderType.createBody({
+    provider: {},
+    model: { id: payload.model, modelId: 'model', capabilities },
+    messages: [message],
+    tools: [],
+    toolHistory: [],
+  });
+  assert.deepEqual(body.messages.find((item) => item.role === 'user').content, [{
+    type: 'input_audio',
+    input_audio: { data: recording.base64, format: 'wav' },
+  }]);
+  const beforeInvalidAudio = rpcOperations.length;
+  for (const invalid of [
+    { format: 'mp3', mime: 'audio/mpeg' },
+    { base64: Buffer.alloc(wav.length).toString('base64') },
+    { size: 1 },
+    { base64: wav.subarray(0, 48).toString('base64'), size: 48 },
+    { base64: `${recording.base64}!` },
+  ]) {
+    assert.match((await sendRecording({ ...recording, ...invalid })).error.data.message, /Invalid WAV/);
+  }
+  assert.equal(rpcOperations.length, beforeInvalidAudio);
+
   const dispatchBeforeTokens = rpcOperations.length;
   assert.equal(
     (await callRpcRaw(globalSocket, 'rpc.discover', textEncoder.encode(JSON.stringify({ operationId: 'short-token', expiresAt: Date.now() + 60_000 })))).error.message,

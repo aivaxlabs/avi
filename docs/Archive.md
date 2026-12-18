@@ -10,7 +10,11 @@ Archive keeps the active conversation list small and applies local retention pol
 - permanently delete completed and failed scheduled tasks after the same disposable deletion period;
 - keep 30 days of bot conversation history.
 
-Available values are 7, 30, or Never for automatic archiving; 30, 60, 120, or Never for archived deletion; 1, 7, 30, or Never for disposable deletion; and 3, 7, or 30 days for bot history. Changes are saved immediately.
+In **Settings → Maintenance → Archive**, you can set each period independently. Changes are saved immediately.
+
+- Automatic archiving and disposable deletion: 24 hours, 7 days, 30 days, or Never.
+- Archived deletion: 24 hours, 30 days, 60 days, 120 days, or Never, counted from when the thread was archived.
+- Bot history: 24 hours, 3 days, 7 days, or 30 days.
 
 ## Archive operations
 

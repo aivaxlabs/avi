@@ -9,6 +9,8 @@ import {
   getBotByConversation,
   getConversation,
   getGoalForConversation,
+  getGoalRequest,
+  updateUltraState,
   getLatestMessage,
   getMessage,
   getMessageIdsWithContinuations,
@@ -44,6 +46,7 @@ import { formatCrossMessage } from '../tools/shared.js';
 import {
   partitionPendingItems,
   orderPendingItems,
+  pendingModelChanges,
   pendingOrder,
   persistPendingOrder,
   queueOrderEvent,
@@ -399,7 +402,7 @@ export const messagingMethods = {
       }
       run.queue = [...pending.steer, ...pending.queue];
       this.emit(conversation.id, { type: 'message', message: queued });
-      const order = persistPendingOrder(conversation.id, run.queue);
+      const order = this.persistQueueChange(conversation.id, run.queue, run.queue.indexOf(item));
       this.emit(conversation.id, queueOrderEvent(order));
       const pendingQuestion = focusedBotMessage ? this.getPendingQuestion(conversation.id) : null;
       if (pendingQuestion) this.answerQuestion({ questionId: pendingQuestion.questionId, cancelled: true });
@@ -617,11 +620,26 @@ export const messagingMethods = {
       this.stop(conversationId, { includeSubagents: true, stoppedByUser: true, pauseGoal: false });
       await Promise.allSettled(activeRuns.map((run) => run.completion));
 
+      const existingGoal = getGoalForConversation(conversationId);
+      const replacingUltraRequest = ultraMode && workMode === 'goal'
+        && existingGoal?.status === 'active' && message.goalId === existingGoal.id
+        && getGoalRequest(existingGoal)?.id === messageId;
       const deletedMessageIds = deleteMessagesFrom(conversationId, messageId);
       for (const deletedMessageId of deletedMessageIds) {
         this.emit(conversationId, { type: 'message-delete', messageId: deletedMessageId });
       }
-      const existingGoal = getGoalForConversation(conversationId);
+      if (replacingUltraRequest) {
+        const refresh = existingGoal.revision === 1 && text?.trim();
+        if (refresh) {
+          updateGoalRecord({ ...existingGoal, specification: text.trim(), updatedAt: new Date().toISOString() });
+        }
+        updateUltraState(conversationId, {
+          map: '',
+          scoutedAt: null,
+          context: null,
+          pendingGoalId: refresh ? existingGoal.id : null,
+        });
+      }
       const goalId = workMode === 'goal' && (!existingGoal || existingGoal.status === 'discarded')
         ? (await this.startGoal({
             conversationId,
@@ -704,6 +722,95 @@ export const messagingMethods = {
     };
   },
 
+  persistQueueChange(conversationId, items, index) {
+    const activeModel = this.runs.get(conversationId)?.model
+      ?? getLatestMessage(conversationId, { role: 'user', settledOnly: true })?.model;
+    const changes = pendingModelChanges(items, index, activeModel, this.registry);
+    const order = persistPendingOrder(conversationId, items, changes);
+    if (!changes.size) return order;
+
+    for (const item of items) {
+      const change = changes.get(item.userMessageId);
+      if (!change) continue;
+      Object.assign(item, change);
+      this.emit(conversationId, { type: 'message', message: getMessage(item.userMessageId) });
+    }
+    return order;
+  },
+
+  async sendQueuedImmediately({ conversationId, messageId }) {
+    const message = getMessage(messageId);
+    if (!message || message.conversationId !== conversationId || message.role !== 'user'
+      || !['queued', 'steered'].includes(message.status) || message.hidden) {
+      throw new Error('This message is no longer pending in this conversation.');
+    }
+    if (this.semaphores.waitSnapshot(conversationId)) {
+      throw new Error('Resolve the semaphore wait before sending this message.');
+    }
+    if (!this.registry.resolve(message.model)) {
+      throw new Error('The queued model is no longer configured. Edit the message to choose another model.');
+    }
+    const run = this.runs.get(conversationId);
+    if (this.shuttingDown || this.replacingConversations.has(conversationId) || run?.controller.signal.aborted) {
+      throw new Error('The conversation is busy. Try again when the current operation finishes.');
+    }
+    if (run) {
+      this.stop(conversationId, { includeSubagents: true, stoppedByUser: true });
+      await run.completion;
+    }
+
+    const conversation = getConversation(conversationId);
+    if (!conversation || this.shuttingDown || this.runs.has(conversationId)
+      || this.replacingConversations.has(conversationId) || this.semaphores.waitSnapshot(conversationId)) {
+      throw new Error('The conversation changed before the message could be sent.');
+    }
+    const items = this.getQueuedItems(conversationId, conversation.model);
+    const selected = items.find((item) => item.userMessageId === messageId);
+    if (!selected) throw new Error('This message is no longer pending.');
+    const remaining = items.filter((item) => item !== selected);
+    const order = this.dispatchPendingBatch(conversation, [selected], remaining, { pauseQueue: true });
+    return { message: getMessage(messageId), queueOrder: order.messageIds, ...order };
+  },
+
+  dispatchPendingBatch(conversation, batch, remaining, { pauseQueue = false } = {}) {
+    const conversationId = conversation.id;
+    const next = batch.at(-1);
+    const plan = batch.some((item) => item.workMode === 'plan');
+    const permissions = new Set(batch.map((item) => item.permissionMode));
+    const permissionMode = ['read_only', 'ask_for_approval', 'approve_for_me', 'full_access']
+      .find((mode) => permissions.has(mode));
+    const status = plan || !this.mcpManager || this.mcpManager.isWorkspaceReady(conversation.projectPath)
+      ? 'sent'
+      : 'waiting_mcp';
+
+    this.pausedQueues.delete(conversationId);
+    const order = persistPendingOrder(conversationId, remaining);
+    // 2026-12-15: History sorts by timestamp; ties would restore insertion order after a drag.
+    const firstTimestamp = Date.now() - batch.length + 1;
+    for (const [index, item] of batch.entries()) {
+      const message = updateMessage(item.userMessageId, {
+        status,
+        createdAt: new Date(firstTimestamp + index).toISOString(),
+      });
+      this.emit(conversationId, { type: 'message', message });
+    }
+    this.emit(conversationId, queueOrderEvent(order));
+    this.start({
+      conversationId,
+      model: next.model,
+      userMessageId: next.userMessageId,
+      userMessageIds: batch.map((item) => item.userMessageId),
+      queue: remaining,
+      queuePaused: pauseQueue && remaining.length > 0,
+      reasoningEffort: next.reasoningEffort,
+      permissionMode,
+      workMode: plan ? 'plan' : next.workMode,
+      ultraMode: !plan && next.ultraMode,
+      goalId: plan ? null : next.goalId,
+    });
+    return order;
+  },
+
   reorderQueuedMessages({
     conversationId,
     messageIds = [],
@@ -749,32 +856,15 @@ export const messagingMethods = {
       }
     }
 
-    let orderedItems = [...pending.steer, ...pending.queue];
+    const orderedItems = [...pending.steer, ...pending.queue];
+    const changedIndex = promotedItem
+      ? orderedItems.indexOf(promotedItem)
+      : orderedItems.findIndex((item, index) => item.model !== items[index].model);
     if (!run && (promotedItem || dispatchNext)) {
-      const next = orderedItems.shift();
-      this.pausedQueues.delete(conversationId);
-      const order = persistPendingOrder(conversationId, orderedItems);
-      const sentMessage = updateMessage(next.userMessageId, {
-        status: next.workMode === 'plan'
-          || !this.mcpManager
-          || this.mcpManager.isWorkspaceReady(conversation?.projectPath)
-          ? 'sent'
-          : 'waiting_mcp',
-        createdAt: new Date().toISOString(),
-      });
-      this.emit(conversationId, { type: 'message', message: sentMessage });
-      this.emit(conversationId, queueOrderEvent(order));
-      this.start({
-        conversationId,
-        model: next.model,
-        userMessageId: next.userMessageId,
-        queue: orderedItems,
-        reasoningEffort: next.reasoningEffort,
-        permissionMode: next.permissionMode,
-        workMode: next.workMode,
-        ultraMode: next.ultraMode,
-        goalId: next.goalId,
-      });
+      if (changedIndex >= 0) this.persistQueueChange(conversationId, orderedItems, changedIndex);
+      const batch = dispatchNext && pending.steer.length ? pending.steer : [orderedItems[0]];
+      const remaining = orderedItems.slice(batch.length);
+      const order = this.dispatchPendingBatch(conversation, batch, remaining);
       return {
         reordered: true,
         steered: Boolean(promotedItem),
@@ -788,7 +878,7 @@ export const messagingMethods = {
     } else {
       this.pausedQueues.set(conversationId, orderedItems);
     }
-    const order = persistPendingOrder(conversationId, orderedItems);
+    const order = this.persistQueueChange(conversationId, orderedItems, changedIndex);
     this.emit(conversationId, queueOrderEvent(order));
     return {
       reordered: true,

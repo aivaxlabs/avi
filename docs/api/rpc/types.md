@@ -37,7 +37,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `parentConversationId` | string or `null` | Parent ID for child conversations. |
 | `initialPrompt` | string or `null` | Initial sub-agent or Rubber Duck prompt/context. |
 | `orchestrationMode` | `"plan"`, `"ultra"`, or `null` | Persisted orchestration mode. Goal mode is represented by `goal`. |
-| `ultraMap` | string | Ultra scout map. Empty when Ultra is off or no map was produced. |
+| `ultraMap` | string | Ultra scout map, including an advisory approach comparison when available. Empty when Ultra is off or no map was produced. |
 | `ultraContext` | `UltraContext` or `null` | Shared Ultra team context recorded with `ultra_set_context`: `objective`, `motivation`, `expectedOutcome`, `constraints`, `decisions`, `outOfScope`, `currentState`, `changeNote`, `userRequests` (string[]), `revision`, and `updatedAt`. |
 | `ultraScoutedAt` | string or `null` | When the Ultra scout ran, including failed attempts. Cleared when Ultra is turned off. |
 | `autoForwardToParent` | boolean | Whether completed sub-agent output is forwarded to its parent. |
@@ -123,7 +123,7 @@ Variant fields:
 |---|---|
 | `image_url` | `dataUrl?: string` containing an embedded image when not path-backed. |
 | `video_url` | Usually path-backed; legacy inputs may contain `dataUrl`. |
-| `input_audio` | `base64: string`, `format: "mp3"`. |
+| `input_audio` | `base64: string`, `format: "mp3"` or `"wav"`. For WAV, set `mime: "audio/wav"` and `size` to the decoded file length, including the header. |
 | `text_inline` | `text: string`. |
 | `file` | `dataUrl: string`, including PDF/file data. |
 | `file_reference` | No required extra field; content remains at `path`. |
@@ -148,7 +148,9 @@ Historical message attachments returned by `conversations:messages`, `conversati
 | `activeElapsedMs` | number | Accumulated active time in milliseconds. |
 | `resumedAt` | string or `null` | Start of the current active interval. |
 | `resultSummary` | string or `null` | Completion, blocker, or cancellation summary. |
-| `tokensTransacted` | number or `null` | Sum of recorded assistant input/output tokens for the Goal. Computed live in conversation snapshots while the Goal is active or paused; stored when it ends. |
+| `tokensTransacted` | number or `null` | Sum of recorded assistant input/output tokens for the Goal, including earlier iterations. Computed live in conversation snapshots while the Goal is active or paused; stored when it ends. It may exceed `tokenLimit` because a full response is counted. |
+| `tokenLimit` | number or `null` | Positive safe-integer ceiling for cumulative assistant input/output tokens; `null` means unlimited. |
+| `timeLimitMs` | number or `null` | Positive safe-integer ceiling for cumulative active time in milliseconds; paused time is excluded. `null` means unlimited. |
 | `startedAt` | string | Start time. |
 | `updatedAt` | string | Last change time. |
 | `endedAt` | string or `null` | Terminal time. |

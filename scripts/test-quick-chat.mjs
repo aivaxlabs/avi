@@ -123,8 +123,8 @@ provider.stream = async ({ toolHistory, onEvent }) => {
       callId: 'tasks-call',
       name: 'update_tasks',
       argumentsText: JSON.stringify({
-        __invocation_goal: 'Track Quick Chat progress.',
-        __requires_human_approval: false,
+        invocation_goal: 'Track Quick Chat progress.',
+        requires_human_approval: false,
         tasks: [{
           title: 'Verify text output',
           description: 'Confirm lifecycle tools return plain text.',
@@ -397,7 +397,7 @@ provider.stream = async ({ tools, toolHistory, onEvent }) => {
       key: 'invoke-tasks',
       callId: 'invoke-tasks-call',
       name: 'update_tasks',
-      argumentsText: JSON.stringify({ __invocation_goal: 'Track invoke.', tasks: [] }),
+      argumentsText: JSON.stringify({ goal: 'Track invoke.', requires_approval: false, tasks: [] }),
     };
     onEvent({ type: 'tool-call', ...toolCall });
     return { assistantContent: '', continuation: [], toolCalls: [toolCall] };

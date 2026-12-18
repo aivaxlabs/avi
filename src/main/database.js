@@ -142,10 +142,10 @@ const defaultArchiveSettings = Object.freeze({
   deleteDisposableAfterDays: 7,
   botHistoryRetentionDays: 30,
 });
-const archiveRetentionOptions = Object.freeze([7, 30, null]);
-const archivedDeletionOptions = Object.freeze([30, 60, 120, null]);
+const archiveRetentionOptions = Object.freeze([1, 7, 30, null]);
+const archivedDeletionOptions = Object.freeze([1, 30, 60, 120, null]);
 const disposableDeletionOptions = Object.freeze([1, 7, 30, null]);
-const botHistoryRetentionOptions = Object.freeze([3, 7, 30]);
+const botHistoryRetentionOptions = Object.freeze([1, 3, 7, 30]);
 const subagentNames = Object.freeze([...new Set([
   'Euclid',
   'Archimedes',
@@ -411,6 +411,7 @@ db.exec(`
     snooze_until TEXT,
     routine_runs TEXT NOT NULL DEFAULT '{}',
     routine_schedule TEXT NOT NULL DEFAULT '{}',
+    proactive_history TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
@@ -485,6 +486,9 @@ db.exec(`
     active_elapsed_ms INTEGER NOT NULL DEFAULT 0,
     resumed_at TEXT,
     result_summary TEXT,
+    final_reflection_count INTEGER NOT NULL DEFAULT 0,
+    token_limit INTEGER,
+    time_limit_ms INTEGER,
     tokens_transacted INTEGER,
     started_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -535,6 +539,7 @@ db.exec(`
     cron TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1,
     ends_at TEXT,
+    monitor TEXT,
     next_run_at TEXT,
     last_run_at TEXT,
     created_by TEXT NOT NULL DEFAULT 'user',
@@ -569,8 +574,19 @@ db.exec(`
     ON scheduled_tasks(status, run_at);
 `);
 
-if (!db.prepare("PRAGMA table_info('recurring_jobs')").all().some((column) => column.name === 'ends_at')) {
-  db.exec('ALTER TABLE recurring_jobs ADD COLUMN ends_at TEXT');
+const recurringJobColumns = db.prepare("PRAGMA table_info('recurring_jobs')").all().map((column) => column.name);
+if (!recurringJobColumns.includes('ends_at')) db.exec('ALTER TABLE recurring_jobs ADD COLUMN ends_at TEXT');
+if (!recurringJobColumns.includes('monitor')) db.exec('ALTER TABLE recurring_jobs ADD COLUMN monitor TEXT');
+
+const goalColumns = db.prepare("PRAGMA table_info('goals')").all().map((column) => column.name);
+if (!goalColumns.includes('token_limit')) db.exec('ALTER TABLE goals ADD COLUMN token_limit INTEGER');
+if (!goalColumns.includes('time_limit_ms')) db.exec('ALTER TABLE goals ADD COLUMN time_limit_ms INTEGER');
+if (!goalColumns.includes('final_reflection_count')) {
+  if (goalColumns.includes('final_reflection_requested')) {
+    db.exec('ALTER TABLE goals RENAME COLUMN final_reflection_requested TO final_reflection_count');
+  } else {
+    db.exec('ALTER TABLE goals ADD COLUMN final_reflection_count INTEGER NOT NULL DEFAULT 0');
+  }
 }
 
 const messageColumns = db.prepare("PRAGMA table_info('messages')").all();
@@ -712,6 +728,9 @@ if (!botColumns.some((column) => column.name === 'important_unread_count')) {
 }
 if (!botColumns.some((column) => column.name === 'routine_runs')) {
   db.exec("ALTER TABLE bots ADD COLUMN routine_runs TEXT NOT NULL DEFAULT '{}'");
+}
+if (!botColumns.some((column) => column.name === 'proactive_history')) {
+  db.exec("ALTER TABLE bots ADD COLUMN proactive_history TEXT NOT NULL DEFAULT '[]'");
 }
 if (!botColumns.some((column) => column.name === 'routine_schedule')) {
   db.exec("ALTER TABLE bots ADD COLUMN routine_schedule TEXT NOT NULL DEFAULT '{}'");
@@ -920,12 +939,12 @@ const statements = {
     INSERT INTO goals (
       id, conversation_id, specification, status, revision, model, reasoning_effort,
       permission_mode, active_elapsed_ms, resumed_at, result_summary, tokens_transacted,
-      started_at, updated_at, ended_at
+      token_limit, time_limit_ms, started_at, updated_at, ended_at
     )
     VALUES (
       @id, @conversationId, @specification, @status, @revision, @model, @reasoningEffort,
       @permissionMode, @activeElapsedMs, @resumedAt, @resultSummary, @tokensTransacted,
-      @startedAt, @updatedAt, @endedAt
+      @tokenLimit, @timeLimitMs, @startedAt, @updatedAt, @endedAt
     )
   `),
   updateGoal: db.prepare(`
@@ -940,10 +959,23 @@ const statements = {
         resumed_at = @resumedAt,
         result_summary = @resultSummary,
         tokens_transacted = @tokensTransacted,
+        token_limit = @tokenLimit,
+        time_limit_ms = @timeLimitMs,
         updated_at = @updatedAt,
         ended_at = @endedAt
     WHERE id = @id
       AND conversation_id = @conversationId
+  `),
+  goalRequest: db.prepare(`
+    SELECT id FROM messages
+    WHERE conversation_id = ? AND goal_id = ? AND role = 'user'
+      AND hidden = 0 AND from_agent = 0 AND status = 'sent'
+    ORDER BY created_at, rowid LIMIT 1
+  `),
+  claimGoalFinalReflection: db.prepare(`
+    UPDATE goals SET final_reflection_count = final_reflection_count + 1
+    WHERE id = ? AND status = 'active' AND final_reflection_count < ?
+    RETURNING final_reflection_count
   `),
   getGoal: db.prepare('SELECT * FROM goals WHERE id = ?'),
   getLatestGoal: db.prepare(`
@@ -957,8 +989,8 @@ const statements = {
     WHERE status = 'active'
     ORDER BY started_at ASC
   `),
-  sumGoalTokens: db.prepare(`
-    SELECT COALESCE(SUM(
+  getGoalUsage: db.prepare(`
+    SELECT COUNT(*) AS assistantMessages, COALESCE(SUM(
       COALESCE(json_extract(usage, '$.inputTokens'), 0)
       + COALESCE(json_extract(usage, '$.outputTokens'), 0)
     ), 0) AS tokens
@@ -1335,9 +1367,11 @@ const statements = {
           ELSE snooze_until
         END,
         last_activation_at = COALESCE(@lastActivationAt, last_activation_at),
+        proactive_history = COALESCE(@proactiveHistory, proactive_history),
         updated_at = @updatedAt
     WHERE id = @id
   `),
+  getBotProactiveHistory: db.prepare('SELECT proactive_history FROM bots WHERE id = ?'),
   getBotRoutineSchedule: db.prepare('SELECT routine_schedule FROM bots WHERE id = ?'),
   setBotRoutineSchedule: db.prepare('UPDATE bots SET routine_schedule = ? WHERE id = ?'),
   getBot: db.prepare('SELECT * FROM bots WHERE id = ?'),
@@ -1543,6 +1577,7 @@ const statements = {
   updateMessage: db.prepare(`
     UPDATE messages
     SET status = COALESCE(@status, status),
+        goal_id = COALESCE(@goalId, goal_id),
         stopped_by_user = COALESCE(@stoppedByUser, stopped_by_user),
         content = COALESCE(@content, content),
         segments = COALESCE(@segments, segments),
@@ -1569,7 +1604,9 @@ const statements = {
   deleteMessagesFrom: db.prepare(`DELETE FROM messages ${historyFromMessage}`),
   updateQueuePosition: db.prepare(`
     UPDATE messages
-    SET queue_position = ?, updated_at = ?
+    SET queue_position = ?, updated_at = ?,
+        model = COALESCE(@model, model),
+        reasoning_effort = CASE WHEN @model IS NULL THEN reasoning_effort ELSE @effort END
     WHERE id = ? AND conversation_id = ? AND status = ?
   `),
   getMessages: db.prepare(`
@@ -2122,8 +2159,22 @@ export function listRemoteApiKeys() {
   return secureStorage.remoteApiKeys.map(({ id, label, expiresAt, createdAt }) => ({ id, label, expiresAt, createdAt }));
 }
 
+export const openCodePushStore = {
+  load: () => JSON.parse(readSecureFileValue('opencode-push-devices') ?? '[]'),
+  save: (devices) => writeSecureFileValue('opencode-push-devices', JSON.stringify(devices)),
+};
+
 export function getRemoteApiKeys() {
   return secureStorage.remoteApiKeys;
+}
+
+export function saveAviAppSession(keyId, session) {
+  const keys = secureStorage.remoteApiKeys.map((key) => {
+    if (key.id !== keyId) return key;
+    const active = (key.aviAppSessions ?? []).filter((entry) => entry.expiresAt > Date.now());
+    return { ...key, aviAppSessions: [...active, session] };
+  });
+  writeRemoteApiKeys(keys);
 }
 
 function generateRemoteApiKeyValue() {
@@ -2139,7 +2190,7 @@ export function rotateRemoteApiKey(id) {
     throw new Error('Remote API key not found.');
   }
   const value = generateRemoteApiKeyValue();
-  writeRemoteApiKeys(secureStorage.remoteApiKeys.map((key) => key.id === id ? { ...key, value } : key));
+  writeRemoteApiKeys(secureStorage.remoteApiKeys.map((key) => key.id === id ? { ...key, value, aviAppSessions: [] } : key));
 }
 
 export function createRemoteApiKey({ label, expiresAt = null } = {}) {
@@ -2352,8 +2403,12 @@ export function replaceTasks(conversationId, tasks) {
   return listTasks(conversationId);
 }
 
+export function getUltraState(conversationId) {
+  return parse(statements.getUltraState.get(conversationId)?.ultra_state, {});
+}
+
 export function updateUltraState(conversationId, changes) {
-  const current = parse(statements.getUltraState.get(conversationId)?.ultra_state, {});
+  const current = getUltraState(conversationId);
   statements.replaceUltraState.run(stringify({ ...current, ...changes }), timestamp(), conversationId);
   return getConversation(conversationId);
 }
@@ -2366,6 +2421,19 @@ export function insertGoal(goal) {
 export function updateGoal(goal) {
   statements.updateGoal.run(goalParameters(goal));
   return getGoal(goal.id);
+}
+
+export function getGoalUsage(goal) {
+  return statements.getGoalUsage.get(goal.conversationId, goal.id);
+}
+
+export function getGoalRequest(goal) {
+  return statements.goalRequest.get(goal.conversationId, goal.id);
+}
+
+export function claimGoalFinalReflection(id, limit) {
+  const row = statements.claimGoalFinalReflection.get(id, limit);
+  return row?.final_reflection_count ?? null;
 }
 
 export function getGoal(id) {
@@ -2768,7 +2836,20 @@ export function setBotRoutineSchedule(id, schedule) {
   statements.setBotRoutineSchedule.run(stringify(schedule), id);
 }
 
+export function getBotProactiveHistory(id) {
+  const history = parse(statements.getBotProactiveHistory.get(id)?.proactive_history, []);
+  return Array.isArray(history) ? history : [];
+}
+
 export function updateBotScheduler(id, changes = {}) {
+  let proactiveHistory = null;
+  if (changes.proactiveActivation) {
+    const history = [changes.proactiveActivation, ...getBotProactiveHistory(id)];
+    proactiveHistory = stringify(history.slice(0, 5));
+  } else if (changes.clearProactiveHistory) {
+    proactiveHistory = '[]';
+  }
+
   statements.updateBotScheduler.run({
     id,
     status: changes.status ?? null,
@@ -2780,6 +2861,7 @@ export function updateBotScheduler(id, changes = {}) {
     snoozeUntil: changes.snoozeUntil === 'clear' ? null : (changes.snoozeUntil ?? null),
     snoozeUntilChanged: Object.prototype.hasOwnProperty.call(changes, 'snoozeUntil') ? 1 : 0,
     lastActivationAt: changes.lastActivationAt ?? null,
+    proactiveHistory,
     routineRuns: changes.routineRuns === undefined ? null : stringify(changes.routineRuns),
     updatedAt: timestamp(),
   });
@@ -3300,6 +3382,7 @@ export function updateMessage(id, patch, { touch = true } = {}) {
   statements.updateMessage.run({
     id,
     status: patch.status ?? null,
+    goalId: patch.goalId ?? null,
     stoppedByUser: Object.hasOwn(patch, 'stoppedByUser')
       ? patch.stoppedByUser ? 1 : 0
       : null,
@@ -3363,7 +3446,7 @@ export function checkpointMessage(id, conversationId, snapshot) {
 export function updateQueuedMessageOrder(conversationId, {
   steerMessageIds = [],
   queuedMessageIds = [],
-}) {
+}, modelChanges = new Map()) {
   const now = timestamp();
   db.exec('BEGIN');
   try {
@@ -3372,7 +3455,9 @@ export function updateQueuedMessageOrder(conversationId, {
       ['queued', queuedMessageIds],
     ]) {
       messageIds.forEach((messageId, index) => {
+        const change = modelChanges.get(messageId);
         statements.updateQueuePosition.run(
+          { model: change?.model ?? null, effort: change?.reasoningEffort ?? null },
           index,
           now,
           messageId,
@@ -4626,7 +4711,7 @@ function mapConversation(row) {
   const goal = storedGoal && ['active', 'paused'].includes(storedGoal.status)
     ? {
         ...storedGoal,
-        tokensTransacted: Number(statements.sumGoalTokens.get(row.id, storedGoal.id)?.tokens) || 0,
+        tokensTransacted: getGoalUsage(storedGoal).tokens,
       }
     : storedGoal;
   const tasks = parse(row.tasks, []);
@@ -4741,6 +4826,8 @@ function mapGoal(row) {
     activeElapsedMs: Number(row.active_elapsed_ms) || 0,
     resumedAt: row.resumed_at || null,
     resultSummary: row.result_summary || null,
+    tokenLimit: row.token_limit,
+    timeLimitMs: row.time_limit_ms,
     tokensTransacted: row.tokens_transacted === null
       ? null
       : Number(row.tokens_transacted) || 0,
@@ -4764,6 +4851,8 @@ function goalParameters(goal, includeStartedAt = false) {
     resumedAt: goal.resumedAt,
     resultSummary: goal.resultSummary,
     tokensTransacted: goal.tokensTransacted,
+    tokenLimit: goal.tokenLimit ?? null,
+    timeLimitMs: goal.timeLimitMs ?? null,
     ...(includeStartedAt ? { startedAt: goal.startedAt } : {}),
     updatedAt: goal.updatedAt,
     endedAt: goal.endedAt,
@@ -4892,13 +4981,14 @@ const RECURRING_JOB_COLUMNS = {
   cron: 'cron',
   enabled: 'enabled',
   endsAt: 'ends_at',
+  monitor: 'monitor',
   nextRunAt: 'next_run_at',
   lastRunAt: 'last_run_at',
   createdBy: 'created_by',
 };
 
 function toSchedulerColumnValue(key, value) {
-  if (key === 'stats') return value == null ? null : stringify(value);
+  if (key === 'stats' || key === 'monitor') return value == null ? null : stringify(value);
   if (key === 'enabled') return value ? 1 : 0;
   return value ?? null;
 }
@@ -4962,6 +5052,7 @@ function mapRecurringJob(row) {
     cron: row.cron,
     enabled: row.enabled !== 0,
     endsAt: row.ends_at || null,
+    ...(row.monitor ? { monitor: JSON.parse(row.monitor) } : {}),
     nextRunAt: row.next_run_at || null,
     lastRunAt: row.last_run_at || null,
     createdBy: row.created_by === 'agent' ? 'agent' : 'user',

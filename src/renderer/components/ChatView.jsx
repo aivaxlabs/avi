@@ -535,8 +535,8 @@ export const ChatView = memo(function ChatView({
   const handleWorkModeChange = useCallback((nextWorkMode) => (
     onWorkModeChange(nextWorkMode, currentConversation?.id)
   ), [currentConversation?.id, onWorkModeChange]);
-  const handleUltraModeChange = useCallback((enabled) => (
-    onUltraModeChange(enabled, currentConversation?.id)
+  const handleUltraModeChange = useCallback((enabled, nextWorkMode) => (
+    onUltraModeChange(enabled, currentConversation?.id, nextWorkMode)
   ), [currentConversation?.id, onUltraModeChange]);
 
   function handleDragEnter(event) {
@@ -1312,6 +1312,7 @@ export const ChatView = memo(function ChatView({
         onOpenTasks={onOpenTasks}
         onOpenSubagents={onOpenSubagents}
         editStats={editStats}
+        queueBaseline={visibleMessages.findLast((message) => message.role === 'user')}
         steeredMessages={steeredMessages}
         queuedMessages={queuedMessages}
         onCancelQueued={onCancelQueued}

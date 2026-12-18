@@ -4,21 +4,33 @@ Remote Control exposes authenticated MCP, RPC, and OpenCode V2 APIs on a loopbac
 
 For OpenCode V2 mobile clients, use **Settings → Remote control → OpenCode**. To enable **Generate pairing code**, start the local server and make sure at least one Remote API key is active. QR pairing requires a direct HTTPS tunnel that exposes the Avi port at the tunnel origin root so `/api/*` and `/auth/connect/*` reach Avi; native QR readers reject URLs containing a `/opencode` path prefix. Local loopback remains available for desktop manual testing.
 
+In OpenCode Mobile, enable notifications for the connected Avi server and allow notifications on your phone. No server plugin is needed. Choose **Attention** for questions and approval requests, or **All** to include completed and failed turns. Leave Avi running with Remote Control enabled. Push uses the OpenCode Mobile relay with end-to-end encryption; the phone may show question text and tool details on its lock screen. Disable previews in your phone settings if needed.
+
+In-app notices use the live connection independently of push. Answer or cancel a request in either app to clear it. After reconnecting, clients can reload pending requests. The client controls whether a notice is shown while you are viewing that conversation.
+
 Avi shares its conversation read state with compatible OpenCode V2 clients. Queued and steered prompts appear as pending until delivered; changes made in Avi are reflected in clients that support the V2 inbox.
 
 ## Enable the server
 
 Local Remote Control is disabled by default. When enabled without any keys, Avi creates a `Default` API key on startup. Saved disabled preferences are respected.
 
-The page has two tabs: **Local** and **Manage Keys**.
+Use **Local** and **Manage Keys** to configure access. The **Avi App** and **OpenCode** tabs have independent phone pairing flows.
 
 1. Open **Settings → Remote control → Local**.
 2. Choose a port. The default is `18992`; a change is applied when the field loses focus.
 3. Open **Manage Keys** and create at least one API key. Give it a label and, optionally, an expiration.
 4. Turn the server on in **Local**.
-5. Copy a key into your MCP or RPC client.
+5. For Avi App, pair as described below. For manual MCP or RPC setup, copy the key into your client.
 
 The UI shows **Listening** or **Not listening** and startup errors such as a port already being in use. There is no Endpoint settings section; the stable routes are listed below.
+
+## Pair Avi App
+
+1. Use a trusted HTTPS tunnel that forwards `POST /rpc/pair` and WebSocket upgrades at `/rpc` and `/rpc/conversations/streams/*` to your local port. Set the upstream `Host` to `127.0.0.1:<port>`, preserve authentication and WebSocket headers, and disable request body and credential logging.
+2. Under **Settings → Remote control → Avi App**, enter the HTTPS origin (for example, `https://your-tunnel.example`) without a path. Select an active key; a dedicated key per phone lets you revoke them independently.
+3. Choose **Generate pairing code** and scan it in Avi App. Anyone with the QR can obtain full RPC access. Keep it private. Refreshing replaces the previous unused code; it expires within five minutes.
+
+The phone receives an [RPC-only credential](api/rpc/authentication.md#avi-app-pairing) for up to 30 days, never longer than the selected key. Rotate or delete that key to disconnect linked phones and invalidate their credentials. Pair again after expiry. OpenCode pairing codes are not interchangeable.
 
 ## Endpoints
 
@@ -35,13 +47,13 @@ Use `Authorization: Bearer <api-key>` with `/mcp`, `/commands/:tool`, and native
 
 Remote Control supports multiple keys. New keys contain 6 cryptographically random lowercase letters/digits; existing keys remain valid. Each key has a label, creation time, optional expiration, and a **...** menu: **Copy API Key** and **Delete**. Expired keys remain visible for diagnosis but cannot authenticate. Deleting the last key turns Remote Control off.
 
-Secret values are encrypted through Electron secure storage and copied by the main process. Expanding the section keeps values masked; **Show** explicitly retrieves one secret, **Hide** clears it, and collapsing the section clears the revealed value. **Rotate** requires confirmation and replaces the underlying API key while preserving its name and expiration. The old API key stops authenticating new requests; update all clients using it. Existing connections and running actions are not cancelled. Normal state responses contain metadata only; secrets reach the renderer only through an explicit reveal. Existing single-key installations migrate to a non-expiring key labelled `Default` without changing the secret.
+Secret values are encrypted through Electron secure storage and copied by the main process. Expanding the section keeps values masked; **Show** explicitly retrieves one secret, **Hide** clears it, and collapsing the section clears the revealed value. **Rotate** requires confirmation and replaces the underlying API key while preserving its name and expiration. The old API key stops authenticating new requests; update all clients using it. Avi App sockets associated with the rotated key disconnect. Ordinary API-key connections and running actions are not cancelled. Normal state responses contain metadata only; secrets reach the renderer only through an explicit reveal. Existing single-key installations migrate to a non-expiring key labelled `Default` without changing the secret.
 
 ## Security boundary
 
-The server binds only to `127.0.0.1` and Host validation accepts only localhost/127.0.0.1 authorities; arbitrary forwarded hosts are rejected, so direct HTTPS reverse tunnels to `/opencode/*` remain the only way to reach Avi over the network. MCP DNS-rebinding protection remains enabled.
+The server binds only to `127.0.0.1`. RPC and MCP require a localhost or 127.0.0.1 Host authority even through a tunnel. MCP DNS-rebinding protection remains enabled.
 
-Local MCP and RPC clients must still supply a Remote API key, and the local listener never accepts an authentication bypass. Avi compares local credentials with timing-safe equality, rejects expired keys, and limits HTTP and WebSocket messages to 1 MiB.
+MCP clients must supply a Remote API key. RPC clients must supply a Remote API key or a paired Avi App credential. Avi compares local credentials with timing-safe equality, rejects expired keys, and limits HTTP and WebSocket messages to 1 MiB.
 
 ## Default chat permission
 

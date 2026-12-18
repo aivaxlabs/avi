@@ -2,6 +2,10 @@ import { resolveDynamicContext } from './context-injection.js';
 
 export { REASONING_ORDER as REASONING_EFFORTS } from '../shared/model-reasoning.js';
 
+export function isContextLengthCode(code) {
+  return code === 'context_length_exceeded' || code === 'context_too_large';
+}
+
 // Harness responsibilities a provider type covers. Avi always executes tools and owns compaction; providers may own sessions and retries.
 export const PROVIDER_HARNESS_DEFAULTS = Object.freeze({
   session: 'stateless',

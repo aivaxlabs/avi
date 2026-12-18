@@ -1,3 +1,33 @@
+export function parseToolInvocation(args, tool) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return {};
+  const { __invocation_goal: goal, __requires_human_approval: approval, ...input } = args;
+  const properties = tool?.inputSchema?.properties ?? {};
+  let invocationGoal = typeof goal === 'string' ? goal.trim() : undefined;
+  if (goal !== undefined && !invocationGoal) return {};
+  for (const name of ['invocation_goal', 'goal']) {
+    if (!Object.hasOwn(input, name) || Object.hasOwn(properties, name)) continue;
+    const value = typeof input[name] === 'string' ? input[name].trim() : '';
+    if (!value || (invocationGoal !== undefined && value !== invocationGoal)) return {};
+    invocationGoal = value;
+    delete input[name];
+  }
+
+  if (!invocationGoal) return {};
+  let requiresHumanApproval = approval;
+  let approvalAlias;
+  for (const name of ['requires_human_approval', 'requires_approval']) {
+    if (!Object.hasOwn(input, name) || Object.hasOwn(properties, name)) continue;
+    const value = input[name];
+    if (typeof value !== 'boolean' || (requiresHumanApproval !== undefined && value !== requiresHumanApproval)) {
+      return { invocationGoal };
+    }
+    if (requiresHumanApproval === undefined) approvalAlias = name;
+    requiresHumanApproval = value;
+    delete input[name];
+  }
+  return { invocationGoal, requiresHumanApproval, approvalAlias, input };
+}
+
 export function decorateToolsForInvocation(
   tools,
   permissionMode = 'approve_for_me',

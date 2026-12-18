@@ -1,5 +1,5 @@
-import { readFile, writeFile } from 'node:fs/promises';
-import { isAbsolute, resolve } from 'node:path';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, resolve } from 'node:path';
 import { applyMultiReplaceFile } from '../multi-replace-file.js';
 
 export const fileTools = [
@@ -71,7 +71,7 @@ export const fileTools = [
   },
   {
     name: 'write_file',
-    description: 'Write complete UTF-8 text content to an absolute local file. Use this for new files or intentional full-file replacement; prefer multi_replace_file for focused edits to existing files.',
+    description: 'Write complete UTF-8 text content to an absolute local file. Missing parent directories are created automatically and reported in the result. Use this for new files or intentional full-file replacement; prefer multi_replace_file for focused edits to existing files.',
     canEditFile: true,
     tracksFileChanges: true,
     canPerformDestructiveActions: false,
@@ -100,6 +100,9 @@ export const fileTools = [
       } catch (error) {
         if (error?.code !== 'ENOENT') throw error;
       }
+
+      // Recursive mkdir resolves to the first directory it created, or undefined when the whole path already existed.
+      const createdDirectory = await mkdir(dirname(filePath), { recursive: true });
       await writeFile(filePath, content, 'utf8');
       const fileChanges = beforeContent === content ? [] : [{
         filePath,
@@ -107,9 +110,15 @@ export const fileTools = [
         after: content,
       }];
       return {
-        output: fileChanges.length === 0
-          ? `File unchanged: ${filePath}.`
-          : `Wrote ${Buffer.byteLength(content, 'utf8')} bytes to ${filePath}.`,
+        output: [
+          fileChanges.length === 0
+            ? `File unchanged: ${filePath}.`
+            : `Wrote ${Buffer.byteLength(content, 'utf8')} bytes to ${filePath}.`,
+          // On Windows the returned path carries a \\?\ verbatim prefix; strip it so the report matches the caller's path format.
+          ...(createdDirectory
+            ? [`Created missing parent directories starting at ${createdDirectory.replace(/^\\\\\?\\/, '')}.`]
+            : []),
+        ].join('\n'),
         fileChanges,
       };
     },

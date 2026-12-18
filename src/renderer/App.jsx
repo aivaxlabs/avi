@@ -229,6 +229,7 @@ export default function App() {
   const [filesTabOpen, setFilesTabOpen] = useState(false);
   const [gitReviewTabOpen, setGitReviewTabOpen] = useState(false);
   const [subagentsTabOpen, setSubagentsTabOpen] = useState(false);
+  const [messageAside, setMessageAside] = useState(null);
   const [tasksTabOpen, setTasksTabOpen] = useState(false);
   const [auxiliaryPanelVisible, setAuxiliaryPanelVisible] = useState(false);
   const [activeAuxiliaryTab, setActiveAuxiliaryTab] = useState(null);
@@ -1125,6 +1126,7 @@ export default function App() {
     setRubberDucks([]);
     setSubagentsTabOpen(false);
     setTasksTabOpen(false);
+    setMessageAside(null);
     setActiveSubagentId(null);
     if (!selectedId) return undefined;
 
@@ -1167,6 +1169,7 @@ export default function App() {
         || (current === 'git-review' && gitReviewTabOpen)
         || (current === 'subagents' && subagentsTabOpen)
         || (current === 'tasks' && tasksTabOpen)
+        || (current === 'aside' && messageAside)
         || (current === 'bot-queue' && botQueueTabOpen)
         || openProviderPanels.some((panel) => panel.id === current)
       ) {
@@ -1176,6 +1179,7 @@ export default function App() {
         ?? (filesTabOpen ? 'files' : null)
         ?? (gitReviewTabOpen ? 'git-review' : null)
         ?? (tasksTabOpen ? 'tasks' : null)
+        ?? (messageAside ? 'aside' : null)
         ?? (botQueueTabOpen ? 'bot-queue' : null)
         ?? (subagentsTabOpen ? 'subagents' : openProviderPanels[0]?.id ?? null);
     });
@@ -1183,6 +1187,7 @@ export default function App() {
     botQueueTabOpen,
     filesTabOpen,
     gitReviewTabOpen,
+    messageAside,
     openProviderPanels,
     sideChats,
     subagentsTabOpen,
@@ -1647,7 +1652,7 @@ export default function App() {
     return true;
   }
 
-  async function changeUltraMode(enabled, conversationId = selectedId) {
+  async function changeUltraMode(enabled, conversationId = selectedId, nextWorkMode) {
     const nextUltraMode = Boolean(enabled);
     const target = conversationId
       ? [...conversations, ...sideChats, ...subagents, ...rubberDucks]
@@ -1670,7 +1675,8 @@ export default function App() {
         return false;
       }
     }
-    if (nextUltraMode) setWorkMode(null);
+    if (nextWorkMode !== undefined) setWorkMode(nextWorkMode);
+    else if (nextUltraMode) setWorkMode(null);
     setUltraMode(nextUltraMode);
     return true;
   }
@@ -1743,7 +1749,7 @@ export default function App() {
       const result = await api.goals.change({
         conversationId,
         action,
-        ...(specification === null ? {} : { specification }),
+        ...(action === 'budget' ? specification : specification === null ? {} : { specification }),
       });
       if (result.conversation.isSubagent) {
         setSubagents((state) => upsertById(state, result.conversation));
@@ -1903,6 +1909,7 @@ export default function App() {
         ?? (filesTabOpen ? 'files' : null)
         ?? (gitReviewTabOpen ? 'git-review' : null)
         ?? (tasksTabOpen ? 'tasks' : null)
+        ?? (messageAside ? 'aside' : null)
         ?? (botQueueTabOpen ? 'bot-queue' : null)
         ?? (subagentsTabOpen ? 'subagents' : openProviderPanels[0]?.id ?? null);
       setActiveAuxiliaryTab(nextTab);
@@ -2224,11 +2231,19 @@ export default function App() {
   ));
   const chatOnOpenFileReference = useStableCallback(openFileReference);
   const chatOnOpenThread = useStableCallback(selectConversation);
+  const chatOnOpenAside = useStableCallback((aside) => {
+    setMessageAside(aside);
+    setActiveSubagentId(null);
+    setActiveAuxiliaryTab('aside');
+    setAuxiliaryPanelVisible(true);
+  });
+  const auxiliaryOnCloseAside = useStableCallback(() => setMessageAside(null));
   const mentionContext = useMemo(() => ({
+    onOpenAside: chatOnOpenAside,
     bots,
     threads: [...conversations, ...sideChats, ...subagents, ...rubberDucks],
     onOpenThread: chatOnOpenThread,
-  }), [bots, conversations, sideChats, subagents, rubberDucks, chatOnOpenThread]);
+  }), [bots, conversations, sideChats, subagents, rubberDucks, chatOnOpenThread, chatOnOpenAside]);
   const chatOnExpandPrompt = useStableCallback(async (payload) => {
     try {
       return await api.chat.expandPrompt(payload);
@@ -3004,6 +3019,7 @@ export default function App() {
                     || (current === 'git-review' && gitReviewTabOpen)
                     || (current === 'subagents' && subagentsTabOpen)
                     || (current === 'tasks' && tasksTabOpen)
+                    || (current === 'aside' && messageAside)
                     || (current === 'bot-queue' && botQueueTabOpen)
                     || openProviderPanels.some((panel) => panel.id === current)
                       ? current
@@ -3011,6 +3027,7 @@ export default function App() {
                         ?? (filesTabOpen ? 'files' : null)
                         ?? (gitReviewTabOpen ? 'git-review' : null)
                         ?? (tasksTabOpen ? 'tasks' : null)
+                        ?? (messageAside ? 'aside' : null)
                         ?? (botQueueTabOpen ? 'bot-queue' : null)
                         ?? (subagentsTabOpen
                           ? 'subagents'
@@ -3057,6 +3074,8 @@ export default function App() {
                 filesTabOpen={filesTabOpen}
                 gitReviewTabOpen={gitReviewTabOpen}
                 subagentsTabOpen={subagentsTabOpen}
+                messageAside={messageAside}
+                onCloseAside={auxiliaryOnCloseAside}
                 tasksTabOpen={tasksTabOpen}
                 canCreateSideChat={Boolean(currentConversation)}
                 onSelectTab={auxiliaryOnSelectTab}
@@ -3157,6 +3176,7 @@ export default function App() {
       )}</Presence>
       <Presence when={botSettingsTarget}>{(botSettingsTarget) => (
         <BotSettingsDialog
+          key={botSettingsTarget}
           bot={bots.find((bot) => bot.id === botSettingsTarget) ?? null}
           models={models}
           pluginPersonalities={appState.pluginCatalog?.personalities ?? []}
@@ -3165,12 +3185,12 @@ export default function App() {
             await api.bots.update({ id: botSettingsTarget, changes });
             await refreshBots();
           }}
-          onSaveInstructions={async (botId, instructions) => {
-            await api.bots.saveInstructions({ botId, instructions });
+          onSaveInstructions={async (botId, instructions, expectedInstructions) => {
+            await api.bots.saveInstructions({ botId, instructions, expectedInstructions });
             await refreshBots();
           }}
-          onSaveRoutines={async (botId, routines) => {
-            await api.bots.saveRoutines({ botId, routines });
+          onSaveRoutines={async (botId, routines, expectedRoutines) => {
+            await api.bots.saveRoutines({ botId, routines, expectedRoutines });
             await refreshBots();
           }}
           onChooseFolder={() => api.bots.chooseFolder()}

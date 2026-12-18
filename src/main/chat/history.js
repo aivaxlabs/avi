@@ -173,7 +173,8 @@ export function isContextLengthError(error) {
   return error?.status >= 400
     && error.status <= 499
     && (
-      errorText.includes('prompt is too long')
+      /\bcontext_too_large\b/.test(errorText)
+      || errorText.includes('prompt is too long')
       || (errorText.includes('context') && (errorText.includes('length') || errorText.includes('window')))
     );
 }

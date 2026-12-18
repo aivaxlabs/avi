@@ -134,6 +134,7 @@ export const interactionMethods = {
     const normalizedAnswers = normalizeQuestionAnswers(pending.questions, answers);
 
     this.pendingQuestions.delete(questionId);
+    this.emit(pending.conversationId, { type: 'question-answered', questionId, answers: normalizedAnswers });
     pending.finish({
       cancelled: false,
       answers: normalizedAnswers,

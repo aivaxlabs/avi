@@ -49,6 +49,15 @@ import {
 } from './history.js';
 
 export const contextMethods = {
+  resolveUltraTeamContext(conversation) {
+    if (!conversation?.isSubagent) return { ultraContext: conversation?.ultraContext ?? null };
+    const parent = getConversation(conversation.parentConversationId);
+    return {
+      ultraContext: parent?.ultraContext ?? null,
+      pursuitTeam: parent?.orchestrationMode === 'ultra' && parent.goal?.status === 'active',
+    };
+  },
+
   resolveFusion(conversation) {
     if (!conversation || conversation.isBot || conversation.isSideChat || conversation.isRubberDuck) {
       return null;
@@ -228,9 +237,7 @@ export const contextMethods = {
       permissionMode,
       workMode,
       ultraMode: latestUser?.ultraMode ?? false,
-      ultraContext: conversation.isSubagent
-        ? getConversation(conversation.parentConversationId)?.ultraContext ?? null
-        : conversation.ultraContext,
+      ...this.resolveUltraTeamContext(conversation),
       ultraMap: conversation.ultraMap,
       fusionRole: fusion?.role ?? null,
       goal: goal && CONTINUING_GOAL_STATUSES.has(goal.status) ? goal : null,

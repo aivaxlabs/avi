@@ -47,6 +47,26 @@ try {
   assert.equal(created.output, `Wrote 8 bytes to ${createdPath}.`);
   assert.equal(created.fileChanges[0].before, null);
 
+  const nestedDirectory = join(testRoot, 'missing', 'nested');
+  const nestedPath = join(nestedDirectory, 'deep.txt');
+  const nested = await writeFileTool.execute({
+    filePath: nestedPath,
+    content: 'nested file',
+  });
+  assert.equal(
+    nested.output,
+    `Wrote 11 bytes to ${nestedPath}.\nCreated missing parent directories starting at ${join(testRoot, 'missing')}.`,
+  );
+  assert.equal(await readFile(nestedPath, 'utf8'), 'nested file');
+  assert.equal(nested.fileChanges[0].before, null);
+
+  const nestedAgain = await writeFileTool.execute({
+    filePath: nestedPath,
+    content: 'nested file',
+  });
+  assert.equal(nestedAgain.output, `File unchanged: ${nestedPath}.`);
+  assert.deepEqual(nestedAgain.fileChanges, []);
+
   const edits = consolidateFileEdits([
     { edits: changed.fileChanges },
     { edits: [{ filePath: existingPath, before: 'ignored', after: 'one\nfinal\nthree' }] },

@@ -2,6 +2,39 @@
 
 ## [Canary]
 
+### Added
+- **Server information** — authenticated RPC clients can use `server:info` to view profiles, global MCP status and non-private skills without retrieving server configuration or skill contents.
+- **Avi Mobile voice messages** — send WAV recordings directly to audio-capable models over RPC without transcription. Desktop rejects truncated or mislabeled WAV uploads.
+- **Avi App pairing** — connect a phone through your HTTPS tunnel with a single-use QR in **Settings → Remote control → Avi App**. Rotate or delete the selected key to revoke RPC access without sharing the key itself.
+- **OpenCode Mobile notifications** — enable encrypted push for questions, permission requests and completed or failed turns without installing a server plugin. In-app requests clear when answered in Avi.
+- **Background checks** — `notify_me` lets Avi watch for an event and resume the original chat once it happens, without keeping the turn open. Intervals include 3 minutes, 5 minutes and 3 hours. Checks stop after notification or silently at the chosen limit.
+- **Scheduled tasks** — agents see the actual start date and time separately from the scheduled time, plus the recurring job ID when applicable.
+- **Pursuit mode** — combine Goal and Ultra from `/pursuit`, the composer’s **+** menu, or by enabling the two modes in either order. A plan’s **Start in Pursuit mode** action starts it as a Goal with Ultra after confirmation.
+- **Archive settings** — choose 24 hours independently for automatic archiving, deletion of archived or disposable conversations, and bot history retention.
+- **Goal status** — agents can periodically check active time, tokens, assistant messages and the percentage used of each configured limit.
+- **Send immediately** — interrupt the current turn from a Steer or Queue message’s menu and send just that message. The rest of the queue stays paused.
+- **Goal budgets** — enter an amount and select a unit for each cumulative token or active-time limit in the compact Goal limits dialog. Reaching either limit pauses it; adjust or remove a limit in the Goal strip and resume. Token totals include assistant input and output across earlier iterations, may exceed the limit by a full response, and do not separately count sub-agent usage.
+- **Queue and Steer** — pending messages show up to three attachment icons and an ellipsis for more. Badges mark changes to the model, reasoning effort, mode, Ultra and permissions. A model switch now applies to all messages waiting behind it.
+- **Final Reflection** — when Pursuit asks the agent to critique its work, the status tool returns only “The Goal is still active.” Avi then adds a generated, non-visible prompt to the model context after all results from that round; it is not a new user message, and no extra model call is made.
+- **Message asides** — open Markdown details from a reply or table in the auxiliary panel. Each message resolves its own IDs, and copied Markdown includes the details.
+
+### Changed
+- **Pursuit** — agents now look for overlooked ways to improve the requested result, compare promising alternatives in use and invite independent critique before settling on an approach. Final reflection focuses on the result itself, not extra deliverables.
+- **OpenCode** — the model list now shows provider names instead of internal IDs.
+- **File writes** — `write_file` now creates missing parent directories instead of failing, and tells the agent which directories it created.
+- **Ultra** — for open-ended tasks, two independent proposals and a comparison inform the scout map before execution, with or without a Goal. Reviews consider both correctness and the quality of the outcome, without making optional improvements mandatory.
+- **Resume queue** — the send arrow now sends all pending Steer messages together in order when the chat is stopped. Queue messages still run one at a time.
+- **Goal scope** — Avi adapts verification to the requested outcome and treats a review as a complete deliverable when no changes were requested.
+- **Proactive Activations** — reviews can wake a sleeping bot once without changing its schedule or clearing its pause. Global restrictions still apply. Reviews now look for new initiatives even when a routine covers the same topic, check each bot’s last five delivered suggestions to avoid repeats, and log why suggestions are rejected. Local diagnostics distinguish suggestions, queued work and chat delivery, and record why a review selected no bots when the model provides a recognized reason.
+
+### Fixed
+- **Bot settings** — reopening Work shows saved instructions and routines even for disabled bots. Saving instructions no longer rewrites the agenda, and the editor rejects stale drafts instead of overwriting newer edits.
+- **Background checks** — `notify_me` now requests a local `[silence]` reply when a condition is unconfirmed, so an intentionally quiet check is not mistaken for a truncated response.
+- **Streaming** — Avi now retries requests automatically when a provider reports `smart_route_stream_commit_failure` during streaming.
+- **Context recovery** — Avi also compacts the conversation and retries once when a provider reports `context_too_large` without an HTTP status during streaming.
+- **Ultra Goals** — replacing the initial request refreshes the map and automatically prepared specification. Avi retries an incomplete or echoed specification once and preserves manual edits.
+- **Tool calls** — Avi recognizes unambiguous invocation goals and approval flags without changing tool parameters or permissions. Missing, conflicting or invalid metadata is rejected.
+
 ## [0.16.0] — 2026-12-13
 
 ### Added

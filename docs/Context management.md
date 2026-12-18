@@ -104,6 +104,8 @@ Directory discovery and metadata reads run asynchronously with processor-count-b
 
 ## Conversation compaction
 
+If the model rejects a chat request with `context_length_exceeded` or `context_too_large`, Avi tries to compact the conversation and retry the turn once. If the shorter request still exceeds the limit, reduce attachments or choose a model with a larger context window.
+
 After manual or automatic checkpoint compaction, Avi tells the model to resume unfinished work from the summary. It lists available JSON snapshots newest first, with input and output token counts. Each file contains the context before that compaction, including paired tool calls and results before retry pruning. Earlier windows remain in their own snapshots. Media is referenced by path when available, not embedded. Provider reasoning and continuation data are excluded.
 
 Snapshots are local, unencrypted temporary files under `<temp>/.avi/chat-compaction/<UTC date>/`. Treat them as sensitive conversation data. Avi hides missing files and dates older than seven days and attempts cleanup on the first snapshot write each UTC day. Clearing temporary storage removes them. Missing files or a failed write do not prevent the summary from working. Quick compression does not create a checkpoint or snapshot.
