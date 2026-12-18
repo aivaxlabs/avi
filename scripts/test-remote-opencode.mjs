@@ -330,7 +330,7 @@ try {
 
     const models = await (await fetch(`${baseUrl}/api/model`, { headers: { Authorization: BASIC_HEADER } })).json();
     assert.equal(models.data.length, 1);
-    assert.equal(models.data[0].providerID, 'aivax');
+    assert.equal(models.data[0].providerID, 'AIVAX');
     assert.equal(models.data[0].id, 'gpt-5');
     assert.equal(models.data[0].modelID, 'gpt-5');
     assert.deepEqual(models.data[0].capabilities.input, ['text', 'image', 'audio', 'pdf']);
@@ -339,6 +339,7 @@ try {
     const defaultModelRes = await fetch(`${baseUrl}/api/model/default`, { headers: { Authorization: BASIC_HEADER } });
     assert.equal(defaultModelRes.status, 200);
     const defaultModel = await defaultModelRes.json();
+    assert.equal(defaultModel.data.providerID, 'AIVAX');
     assert.equal(defaultModel.data.id, 'gpt-5');
     assert.equal(defaultModel.data.modelID, 'gpt-5');
 
@@ -401,8 +402,14 @@ try {
     const created = await (await fetch(`${baseUrl}/api/session`, {
       method: 'POST',
       headers: { Authorization: BASIC_HEADER, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'From OpenCode', location: { directory: tempProject }, agent: 'plan' }),
+      body: JSON.stringify({
+        title: 'From OpenCode',
+        location: { directory: tempProject },
+        agent: 'plan',
+        model: models.data[0],
+      }),
     })).json();
+    assert.equal(calls.find((call) => call.channel === 'conversations:create').payload.model, 'aivax:gpt-5');
     assert.equal(created.data.title, 'From OpenCode');
     assert.equal(created.data.agent, 'plan');
 
@@ -537,6 +544,29 @@ try {
     })();
 
     await waitFor(() => received.some((e) => e.type === 'server.connected'), 'server.connected SSE event');
+
+    const { interactionMethods } = await import('../src/main/chat/interactions.js');
+    const pendingQuestion = {
+      conversationId: 'conv-1',
+      questions: [{ type: 'free_text', question: 'Next step?' }],
+      finish() {},
+    };
+    questions.set('q-local', pendingQuestion);
+    emitChat({ type: 'question-request', questionId: 'q-local', ...pendingQuestion });
+    const forms = await fetch(`${baseUrl}/api/form`, { headers: { Authorization: BASIC_HEADER } });
+    assert.equal((await forms.json()).data[0].metadata.kind, 'question');
+    interactionMethods.answerQuestion.call({
+      pendingQuestions: questions,
+      emit: (conversationId, event) => emitChat({ conversationId, ...event }),
+    }, {
+      questionId: 'q-local',
+      answers: [{ question: 'Next step?', answer: 'Test' }],
+    });
+    await waitFor(() => received.some((event) => event.type === 'form.replied'), 'local answer over SSE');
+    const notices = received.filter((event) => event.data?.id === 'q-local');
+    assert.deepEqual(notices.map((event) => event.type), ['form.created', 'form.replied']);
+    assert.equal(notices[0].data.sessionID, 'conv-1');
+    assert.equal(notices[1].data.answer.q_0, 'Test');
 
     const viewedUrl = `${baseUrl}/api/session/${viewedThread.id}`;
     const sessionTime = async () => (

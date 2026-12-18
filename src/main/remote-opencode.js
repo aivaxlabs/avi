@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { OpenCodePush } from './remote-opencode-push.js';
 import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir, hostname, tmpdir } from 'node:os';
@@ -517,6 +518,8 @@ export class OpenCodeTransport {
     getPort = () => null,
     appVersion = '0.0.0',
     fsOps = null,
+    pushStore,
+    pushEnabled = () => true,
   }) {
     this.chatRunner = chatRunner;
     this.providerRegistry = providerRegistry;
@@ -559,6 +562,9 @@ export class OpenCodeTransport {
     this.pendingCompactions = new Map();
     this.compactionCheckpoints = new Map();
     this.knownTitles = new Map();
+    this.failedRuns = new Set();
+    this.pushEnabled = pushEnabled;
+    this.push = new OpenCodePush(pushStore, () => this.activeApiKeys());
 
     this.unsubscribeChat = this.subscribeChatEvents((event) => {
       this.handleAviChatEvent(event);
@@ -566,6 +572,7 @@ export class OpenCodeTransport {
   }
 
   closeStreams() {
+    this.push.stop();
     for (const subscriber of [...this.subscribers]) subscriber.close();
     this.subscribers.clear();
   }
@@ -583,14 +590,14 @@ export class OpenCodeTransport {
     );
   }
 
-  verifySessionToken(token) {
+  sessionSigningKey(token) {
     if (typeof token !== 'string' || !token) return false;
     const parts = token.split('.');
     if (parts.length !== 2) return false;
     const expires = Number(parts[0]);
     if (!Number.isSafeInteger(expires) || expires * 1000 <= Date.now()) return false;
     const actual = Buffer.from(parts[1]);
-    return this.activeApiKeys().some((key) => {
+    return this.activeApiKeys().find((key) => {
       const expected = Buffer.from(signSessionExpiry(key.value, parts[0]));
       return actual.length === expected.length && timingSafeEqual(actual, expected);
     });
@@ -598,7 +605,7 @@ export class OpenCodeTransport {
 
   verifyCredentialSecret(secret) {
     if (typeof secret !== 'string' || !secret) return false;
-    return this.isAuthorized(`Bearer ${secret}`) || this.verifySessionToken(secret);
+    return this.isAuthorized(`Bearer ${secret}`) || Boolean(this.sessionSigningKey(secret));
   }
 
   extractAuthSecret(request, url) {
@@ -735,7 +742,8 @@ export class OpenCodeTransport {
     const qualified = providerID ? `${providerID}:${modelId}` : modelId;
     const exact = models.find((item) => item.id === qualified)
       ?? models.find((item) => item.id === modelId)
-      ?? models.find((item) => item.providerId === providerID && item.modelId === modelId);
+      ?? models.find((item) => item.providerId === providerID && item.modelId === modelId)
+      ?? models.find((item) => item.providerName === providerID && item.id === `${item.providerId}:${modelId}`);
     return exact?.id ?? qualified;
   }
 
@@ -782,7 +790,7 @@ export class OpenCodeTransport {
     return {
       id,
       modelID: aviModel.modelId || id,
-      providerID,
+      providerID: aviModel.providerName || providerID,
       type: 'chat',
       name: aviModel.name || aviModel.modelId || id,
       capabilities: {
@@ -1057,6 +1065,7 @@ export class OpenCodeTransport {
       id: pending.questionId,
       sessionID: pending.conversationId,
       title: 'Avi Question',
+      metadata: { kind: 'question' },
       fields,
     };
   }
@@ -1068,6 +1077,13 @@ export class OpenCodeTransport {
   }
 
   emitEvent(type, data, { directory = null, durableSessionID = null } = {}) {
+    if (this.pushEnabled()) {
+      try {
+        this.push.publish(type, data, directory, this.knownTitles.get(data.sessionID));
+      } catch {
+        console.warn('OpenCode Mobile notification storage unavailable.');
+      }
+    }
     if (this.subscribers.size === 0) return;
     const event = {
       id: `evt_${randomUUID().replaceAll('-', '')}`,
@@ -1104,11 +1120,13 @@ export class OpenCodeTransport {
 
     if (event.type === 'run-state') {
       if (event.running) {
+        this.failedRuns.delete(sessionID);
         this.activeRunSessionIds.add(sessionID);
         this.emitEvent('session.execution.started', { sessionID }, { directory, durableSessionID: sessionID });
         this.emitEvent('session.status', { sessionID, status: { type: 'busy' } }, { directory });
       } else {
-        this.activeRunSessionIds.delete(sessionID);
+        const wasRunning = this.activeRunSessionIds.delete(sessionID);
+        const failed = this.failedRuns.delete(sessionID);
         this.finalizeProjectedSession(sessionID, directory, event.stoppedByUser ? 'interrupted' : 'succeeded');
         if (event.stoppedByUser) {
           this.emitEvent(
@@ -1116,7 +1134,7 @@ export class OpenCodeTransport {
             { sessionID, reason: 'user' },
             { directory, durableSessionID: sessionID },
           );
-        } else {
+        } else if (wasRunning && !failed && !event.sleeping) {
           this.emitEvent('session.execution.succeeded', { sessionID }, { directory, durableSessionID: sessionID });
         }
         this.emitEvent('session.status', { sessionID, status: { type: 'idle' } }, { directory });
@@ -1157,7 +1175,14 @@ export class OpenCodeTransport {
     }
 
     if (event.type === 'question-request') {
-      this.emitEvent('form.created', { form: this.mapQuestionToForm(event) }, { directory });
+      const form = this.mapQuestionToForm(event);
+      this.emitEvent('form.created', { sessionID, id: form.id, form }, { directory });
+      return;
+    }
+
+    if (event.type === 'question-answered') {
+      const answer = Object.fromEntries(event.answers.map((item, index) => [`q_${index}`, item.answer]));
+      this.emitEvent('form.replied', { id: event.questionId, sessionID, answer }, { directory });
       return;
     }
 
@@ -1167,6 +1192,7 @@ export class OpenCodeTransport {
     }
 
     if (event.type === 'error') {
+      trackBoundedSet(this.failedRuns, sessionID);
       this.emitEvent(
         'session.execution.failed',
         { sessionID, error: { type: 'runtime_error', message: String(event.message || 'Execution error') } },
@@ -1777,6 +1803,44 @@ export class OpenCodeTransport {
   async dispatch(request, url, subPath) {
     const method = request.method;
 
+    const device = /^\/api\/experimental\/push\/device\/([^/]+)$/.exec(subPath);
+    const rpc = /^\/api\/rpc\/opencode-mobile-push\/(info|register|update|remove)$/.exec(subPath);
+    if (device || rpc || subPath === '/api/experimental/push') {
+      let operation;
+      if (rpc && method === 'POST') operation = rpc[1];
+      if (device) operation = { PUT: 'register', PATCH: 'update', DELETE: 'remove' }[method];
+      if (subPath === '/api/experimental/push' && method === 'GET') operation = 'list';
+      if (!operation) return taggedError(request, 'InvalidRequestError', 'Unsupported method.', 405);
+
+      const secret = this.extractAuthSecret(request, url);
+      const directKey = this.activeApiKeys().find((key) => key.value === secret);
+      const key = directKey || this.sessionSigningKey(secret);
+      if (!key) return this.unauthorizedResponse(request);
+      const owner = { key, expiresAt: directKey ? null : Number(secret.split('.')[0]) * 1000 };
+      let body;
+      try {
+        body = await this.readJsonBody(request);
+      } catch {
+        return taggedError(request, 'InvalidRequestError', 'Invalid push request.', 400);
+      }
+      const input = rpc ? body?.input : { ...body, deviceID: device?.[1] };
+      try {
+        const output = this.push.handle(operation, input, owner);
+        if (rpc) return jsonResponse(request, { output });
+        if (operation === 'remove' || operation === 'update') return emptyResponse(request, 204);
+        return jsonResponse(request, { data: output });
+      } catch (error) {
+        if (!error.status) return taggedError(request, 'ServiceUnavailableError', 'Push storage unavailable.', 503);
+        if (!rpc) throw error;
+        return jsonResponse(request, {
+          _tag: 'RpcError',
+          type: error.status === 404 ? 'not_found' : 'invalid',
+          message: error.message,
+          data: { reason: error.message },
+        }, 400);
+      }
+    }
+
     // 1. Server / bootstrap
     if (subPath === '/openapi.json' && method === 'GET') {
       return jsonResponse(request, OPENCODE_OPENAPI_SPEC);
@@ -2235,7 +2299,7 @@ export class OpenCodeTransport {
       if (subPath === '/api/worktree') return jsonResponse(request, []);
       if (subPath === '/api/credential') return jsonResponse(request, { data: [] });
       if (subPath === '/api/experimental/migration/v1') return jsonResponse(request, { status: 'completed' });
-      if (subPath === '/api/experimental/push') return jsonResponse(request, { data: { enabled: false, devices: [], sessions: [] } });
+
       if (subPath === '/api/experimental/voice/models') return jsonResponse(request, { data: [] });
       if (subPath === '/api/experimental/automation' || subPath === '/api/experimental/job' || subPath === '/api/experimental/artifacts' || subPath === '/api/experimental/artifacts/providers') {
         return jsonResponse(request, { data: [] });
@@ -2805,11 +2869,7 @@ export class OpenCodeTransport {
         cancelled: false,
         answers,
       });
-      this.emitEvent(
-        'form.replied',
-        { id: formID, sessionID, answer: rawAnswer },
-        { directory: this.conversationDirectory(sessionID) },
-      );
+
       return emptyResponse(request, 204);
     }
 
