@@ -41,6 +41,7 @@ import { StreamAccumulator } from '../streaming.js';
 import { ENABLE_TOOLS_NAME, applyPassiveToolGroups } from '../tools/passive-groups.js';
 import { composeToolsWithPlugins } from '../tool-composition.js';
 import { mapToolCalls } from '../tool-concurrency.js';
+import { parseToolInvocation } from '../tools/invocation.js';
 import { setDirectoryTool } from '../tools/quick-chat.js';
 import { redactSecrets, resolveSecretPlaceholders } from '../tools/secret-vault.js';
 import {
@@ -76,6 +77,7 @@ export const runLoopMethods = {
     userMessageId = null,
     userMessageIds = userMessageId ? [userMessageId] : [],
     queue = [],
+    queuePaused = false,
     retryMessages = null,
     initialToolHistory = [],
     resumeAssistantMessageId = null,
@@ -135,6 +137,7 @@ export const runLoopMethods = {
     const run = {
       controller,
       queue,
+      queuePaused,
       startedAt: Date.now(),
       assistantMessageId: assistantMessage.id,
       accumulator,
@@ -224,6 +227,9 @@ export const runLoopMethods = {
     let traceSelection = null;
     try {
       const conversationAtStart = getConversation(conversationId);
+      if (goalId && this.enforceGoalBudget(getGoal(goalId))) {
+        throw new Error('Goal budget reached.');
+      }
       let workspacePath = conversationAtStart?.projectPath;
       const botRuntime = conversationAtStart?.isBot
         ? this.getBotRuntimeContext(conversationId)
@@ -273,6 +279,7 @@ export const runLoopMethods = {
         let map = '';
         let scoutStep = '';
         try {
+          const scoutSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(AUXILIARY_MODEL_TIMEOUT_MS)]);
           const scout = await this.quickChatRunner.invoke({
             text: 'Produce the Ultra map for the latest request.',
             model: auxiliaryModel.modelId,
@@ -282,7 +289,7 @@ export const runLoopMethods = {
               threadId: conversationId,
               messageId: run.userMessageIds.at(-1) ?? null,
             },
-            signal: AbortSignal.any([controller.signal, AbortSignal.timeout(AUXILIARY_MODEL_TIMEOUT_MS)]),
+            signal: scoutSignal,
             onProgress: (message) => {
               const step = String(
                 message.segments.findLast((segment) => segment.type === 'tool-call')?.invocationGoal ?? '',
@@ -311,7 +318,24 @@ export const runLoopMethods = {
                 ?? `The Ultra scout ended with status ${scout.status}.`,
             );
           }
-          map = answerTextFromTextualBlocks(scout.content);
+          const scoutText = answerTextFromTextualBlocks(scout.content);
+          map = scoutText.replace(/^(?:DIRECT|EXPLORE)\s+/u, '').slice(0, 12_000);
+          if (/^EXPLORE\s/u.test(scoutText) && map) {
+            const request = run.userMessageIds.map((id) => getMessage(id)?.content).filter(Boolean).join('\n');
+            map = await this.compareUltraApproaches({
+              conversationId,
+              workspacePath,
+              auxiliaryModel,
+              request,
+              map,
+              pursuit: Boolean(goalId),
+              signal: scoutSignal,
+              onStage: (label) => {
+                scoutStatus.text = `**${label}**`;
+                persistAssistant({ force: true });
+              },
+            });
+          }
         } catch (error) {
           if (!controller.signal.aborted) {
             traceError('chat.ultra-scout-error', {
@@ -338,6 +362,10 @@ export const runLoopMethods = {
           duration_ms: Date.now() - scoutStartedAt,
           map_characters: map.length,
         });
+      }
+
+      if (ultraMode && goalId && !retryMessages && !resumeAssistantMessageId) {
+        await this.prepareScoutedGoal(conversationId, goalId, controller.signal);
       }
 
       const selection = this.registry.resolve(model);
@@ -415,7 +443,7 @@ export const runLoopMethods = {
                 'rubber_duck_ask_agent',
                 'rubber_duck_submit_report',
                 ...(currentConversation?.conversationType === 'rubber_duck_subject'
-                  ? ['invoke_rubber_duck', 'start_goal', 'update_goal_status']
+                  ? ['invoke_rubber_duck', 'start_goal', 'get_goal_status', 'set_goal_budget', 'update_goal_status']
                   : []),
               ].includes(tool.name))
           .filter((tool) => (
@@ -444,8 +472,13 @@ export const runLoopMethods = {
           .filter((tool) => tool.name !== 'generate_audio' || (
             aivax?.connected && aivax.audioGenerationEnabled && aivax.audioGenerationModel
           ))
+          .filter((tool) => tool.name !== 'notify_me' || (
+            currentConversation?.conversationType === 'thread'
+            && ['approve_for_me', 'full_access'].includes(permissionMode)
+            && !this.taskScheduler?.activeMonitors?.has(conversationId)
+          ))
           .filter((tool) => tool.name !== 'start_goal' || !goalContinues)
-          .filter((tool) => tool.name !== 'update_goal_status' || goalContinues)
+          .filter((tool) => !['set_goal_budget', 'update_goal_status'].includes(tool.name) || goalContinues)
           .filter((tool) => !botRuntime || ![
             'memory_search',
             'memory_write',
@@ -493,6 +526,8 @@ export const runLoopMethods = {
             'invoke_specialized_agent',
             'sleep_semaphore',
             'start_goal',
+            'get_goal_status',
+            'set_goal_budget',
             'update_goal_status',
             'update_tasks',
           ].includes(tool.name))
@@ -664,6 +699,7 @@ export const runLoopMethods = {
       let contextCompactionRequested = false;
       let roundTools = [];
       let compactedContinuation;
+      let pendingReflection = null;
       const applyCompactionCheckpoint = (compressedConversation) => {
         compactedContinuation = selection.provider.implementation?.continuationAfterCompaction?.({
           reasoningEffort,
@@ -685,6 +721,7 @@ export const runLoopMethods = {
           excludeMessageId: assistantMessage.id,
           capabilities: selection.model.capabilities,
         });
+        if (pendingReflection) messages.push(pendingReflection);
       };
       this.sendPluginEvent('inference.request.started', {
         threadId: conversationId,
@@ -749,7 +786,12 @@ export const runLoopMethods = {
           ...providerTools.map((tool) => ({ ...tool, providerTool: true })),
           ...mcpRuntime.tools,
         ];
-        const composedTools = composeToolsWithPlugins(coreTools, pluginTools, extensionTools);
+        const latestGoal = goalId ? getGoal(goalId) : getGoalForConversation(conversationId);
+        const goalContext = workMode !== 'plan' && latestGoal && CONTINUING_GOAL_STATUSES.has(latestGoal.status)
+          ? latestGoal
+          : null;
+        const roundCoreTools = goalContext ? coreTools : coreTools.filter((tool) => tool.name !== 'get_goal_status');
+        const composedTools = composeToolsWithPlugins(roundCoreTools, pluginTools, extensionTools);
         const visibleTools = tuning.passiveToolGroups && workMode !== 'plan' && !rubberDuckMode
           ? applyPassiveToolGroups(composedTools, {
               calls: [
@@ -781,10 +823,6 @@ export const runLoopMethods = {
             { honorExplicitAuthorization: Boolean(botRuntime) },
           );
         roundTools = modelTools;
-        const latestGoal = goalId ? getGoal(goalId) : getGoalForConversation(conversationId);
-        const goalContext = workMode !== 'plan' && latestGoal && CONTINUING_GOAL_STATUSES.has(latestGoal.status)
-          ? latestGoal
-          : null;
         const teamRootId = currentConversation?.isSubagent || currentConversation?.isSideChat
           ? currentConversation.parentConversationId
           : currentConversation?.id;
@@ -832,9 +870,7 @@ export const runLoopMethods = {
               permissionMode,
               workMode,
               ultraMode,
-              ultraContext: activeConversation?.isSubagent
-                ? getConversation(activeConversation.parentConversationId)?.ultraContext ?? null
-                : activeConversation?.ultraContext ?? null,
+              ...this.resolveUltraTeamContext(activeConversation),
               ultraMap: activeConversation?.ultraMap ?? '',
               fusionRole: fusion?.role ?? null,
               orchestrationRole: currentConversation?.isSubagent
@@ -950,6 +986,9 @@ export const runLoopMethods = {
                 force: ['usage', 'error', 'retry', 'retry-clear', 'item-complete']
                   .includes(event.type),
               });
+              if (event.type === 'usage' && run.goalTokenLimit != null && !controller.signal.aborted) {
+                this.enforceGoalBudget(getGoal(run.goalId));
+              }
             }),
           }));
           if (!pendingRound) {
@@ -998,6 +1037,7 @@ export const runLoopMethods = {
           continue;
         }
         if (!pendingRound) {
+          pendingReflection = null;
           accumulator.apply({
             type: 'provider-continuation',
             round: roundIndex,
@@ -1104,19 +1144,15 @@ export const runLoopMethods = {
             args = null;
           }
 
-          const invocationGoal = typeof args?.__invocation_goal === 'string'
-            ? args.__invocation_goal.trim()
-            : '';
-          const requiresHumanApproval = {
-            true: true,
-            false: false,
-          }[String(args?.__requires_human_approval).trim().toLowerCase()];
-          let input = args && typeof args === 'object' && !Array.isArray(args)
-            ? { ...args }
-            : null;
-          if (input) {
-            delete input.__requires_human_approval;
-            delete input.__invocation_goal;
+          const invocation = parseToolInvocation(args, tool);
+          const { invocationGoal, requiresHumanApproval, approvalAlias } = invocation;
+          let input = invocation.input;
+          if (approvalAlias) {
+            traceVerbose('tool.approval-normalized', {
+              thread_id: conversationId,
+              tool_name: toolCall.name,
+              alias: approvalAlias,
+            });
           }
           const invocationSummary = (
             invocationGoal
@@ -1158,6 +1194,12 @@ export const runLoopMethods = {
               throw new Error('Tool arguments must include __requires_human_approval as a boolean.');
             }
             if (!tool) throw new Error(`Unknown client-side tool: ${toolCall.name}.`);
+            if (
+              ultraMode && tool.name === 'update_goal_status'
+              && turn.toolCalls.find((call) => call.name === tool.name) !== toolCall
+            ) {
+              throw new Error('Wait for the first update_goal_status result before updating the Goal again.');
+            }
             if (
               workMode === 'plan'
               && (tool.mcp || !PLAN_TOOL_NAMES.has(tool.name))
@@ -1400,6 +1442,9 @@ export const runLoopMethods = {
             }
             if (value && typeof value === 'object' && typeof value.output === 'string') {
               output = value.output;
+              if (tool.name === 'update_goal_status' && typeof value.reflectionPrompt === 'string') {
+                pendingReflection = { role: 'user', content: value.reflectionPrompt };
+              }
               if (tool.name === 'sleep_semaphore' && value.suspendRun === true) {
                 run.suspendAfterTools = true;
               }
@@ -1522,6 +1567,9 @@ export const runLoopMethods = {
             .map((toolCall) => existingResults.get(toolCall.callId))
             .filter(Boolean),
         };
+        if (pendingReflection) {
+          completedRound.messages = [...(turn.messages ?? []), pendingReflection];
+        }
         if (pendingRound) toolHistory[pendingRoundIndex] = completedRound;
         else toolHistory.push(completedRound);
         if (run.suspendAfterTools) {
@@ -1560,7 +1608,7 @@ export const runLoopMethods = {
           }
         }
 
-        const steeredItems = compatibleSteeredItems(run.queue);
+        const steeredItems = run.queuePaused ? [] : compatibleSteeredItems(run.queue);
         if (steeredItems.length > 0) {
           const nextSelection = this.registry.resolve(steeredItems[0].model);
           if (!nextSelection) {
@@ -1758,6 +1806,7 @@ export const runLoopMethods = {
         this.emit(conversationId, { type: 'error', message });
       }
     } finally {
+      clearTimeout(run.goalTimer);
       preparation.resolve();
       try {
         if (!this.shuttingDown) {

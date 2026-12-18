@@ -16,6 +16,7 @@ let database;
 try {
   database = await import('../src/main/database.js');
   const { ChatRunner } = await import('../src/main/chat-runner.js');
+  const { CLIENT_TOOLS } = await import('../src/main/client-tools.js');
   const { resolveDynamicContext } = await import('../src/main/context-injection.js');
   const {
     closeDatabase,
@@ -33,15 +34,55 @@ try {
     reasoning: ['high'],
     context: { input: 100_000, output: 10_000 },
   };
+  const goalStatusTool = CLIENT_TOOLS.find((tool) => tool.name === 'update_goal_status');
+  assert.equal(goalStatusTool.inputSchema.properties.confirmed.type, 'boolean');
+  assert.ok(!goalStatusTool.inputSchema.required.includes('confirmed'));
   const calls = [];
   let round = 0;
+  let goalStatusBeforeSecondCompletion;
+  let reflectionMessages;
+  let firstCompletionConfirmedInToolHistory = false;
+  const preferences = database.getPreferences();
+  preferences.tuning.asyncMemoryHintsEnabled = false;
+  const stages = [];
+  const auxiliaryCalls = [];
+  function assertDirectReflection(prompt) {
+    assert.match(prompt, /\?/);
+    assert.doesNotMatch(prompt, /[\r\n]|The Goal is still active|Final Reflection|update_goal_status|confirmed:|advisory/i);
+  }
+  preferences.defaultModels = { auxiliary: { modelId: 'test:auxiliary' } };
   const runner = new ChatRunner({
+    getPreferences: () => preferences,
     registry: {
       resolve: () => ({
         model,
         provider: {
           getContributions: () => ({ tools: [] }),
           stream: async (request) => {
+            if (request.messages.at(-1)?.content === 'Generate the continuation replies for the conversation above.') {
+              return { assistantContent: '{"continuations":[]}', toolCalls: [] };
+            }
+            if (request.invocationContext.auxiliary) {
+              auxiliaryCalls.push(request);
+              const brief = request.messages[0].content;
+              if (brief.startsWith('Propose') || brief.startsWith('Challenge the obvious')) {
+                stages.push('proposal');
+                return { assistantContent: brief.startsWith('Propose') ? 'Option A' : 'Option B', toolCalls: [] };
+              }
+              if (brief.startsWith('Compare both')) {
+                stages.push('comparison');
+                return { assistantContent: 'Choose B and check early.', toolCalls: [] };
+              }
+              if (brief.includes('goalSpecification')) {
+                stages.push('specification');
+                const result = stages.filter((stage) => stage === 'specification').length === 1
+                  ? { goalSpecification: request.messages.at(-1).content }
+                  : { goalSpecification: 'Enriched objective.', validation: 'Check evidence.', ambition: 'Compare framing.' };
+                return { assistantContent: JSON.stringify(result), toolCalls: [] };
+              }
+              throw new Error('Unexpected auxiliary request.');
+            }
+            if (!round) stages.push('execution');
             calls.push(request);
             round += 1;
             if (round === 1) {
@@ -51,13 +92,48 @@ try {
               return {
                 assistantContent: '',
                 toolCalls: [{
-                  callId: 'complete-ultra-goal',
+                  callId: 'complete-ultra-goal-first',
                   name: 'update_goal_status',
                   argumentsText: JSON.stringify({
                     status: 'completed',
+                    confirmed: true,
                     summary: 'Ultra Goal verified.',
                     __requires_human_approval: false,
                     __invocation_goal: 'Complete the verified Ultra Goal.',
+                  }),
+                }],
+              };
+            }
+            if (round === 3) {
+              goalStatusBeforeSecondCompletion = getGoalForConversation(conversation.id).status;
+              const firstCompletionRound = request.toolHistory.find((toolRound) =>
+                toolRound.toolCalls.some((toolCall) => toolCall.callId === 'complete-ultra-goal-first'));
+              const firstCompletionCall = firstCompletionRound?.toolCalls.find(
+                (toolCall) => toolCall.callId === 'complete-ultra-goal-first',
+              );
+              const { chatCompletionsApi } = await import('../src/providers/openai-compatible.js');
+              const body = await chatCompletionsApi.createBody({
+                provider: {},
+                model,
+                messages: request.messages,
+                tools: [],
+                toolHistory: request.toolHistory,
+              });
+              reflectionMessages = body.messages.slice(-2);
+              firstCompletionConfirmedInToolHistory = JSON.parse(
+                firstCompletionCall?.argumentsText ?? '{}',
+              ).confirmed === true;
+              return {
+                assistantContent: '',
+                toolCalls: [{
+                  callId: 'complete-ultra-goal-second',
+                  name: 'update_goal_status',
+                  argumentsText: JSON.stringify({
+                    status: 'completed',
+                    confirmed: true,
+                    summary: 'Ultra Goal verified and improved after reflection.',
+                    __requires_human_approval: false,
+                    __invocation_goal: 'Complete the Goal after reflection.',
                   }),
                 }],
               };
@@ -75,6 +151,13 @@ try {
     projectPath: process.cwd(),
   });
 
+  runner.quickChatRunner = {
+    invoke: async ({ ultraScout }) => {
+      stages.push('scout');
+      assert.equal(database.getMessage(ultraScout.messageId).content, 'Complete the objective with an Ultra team.');
+      return { status: 'completed', content: 'EXPLORE\nOpportunity from Scout.' };
+    },
+  };
   await runner.startGoal({
     conversationId: conversation.id,
     model: model.id,
@@ -90,13 +173,46 @@ try {
   }
 
   assert.equal(getGoalForConversation(conversation.id).status, 'completed');
-  assert.ok(calls.length >= 3);
+  assert.equal(
+    getGoalForConversation(conversation.id).resultSummary,
+    'Ultra Goal verified and improved after reflection.',
+  );
+  assert.deepEqual(stages, ['scout', 'proposal', 'proposal', 'comparison', 'specification', 'specification', 'execution']);
+  assert.match(calls[0].invocationContext.goal.specification, /^Enriched objective\.\n\nCheck evidence\.\n\nQuality hypothesis .*not an acceptance criterion.*Compare framing\.$/);
+  assert.equal(auxiliaryCalls.length, 5);
+  const [first, second, comparison, , preparation] = auxiliaryCalls;
+  assert.deepEqual(first.messages[1], second.messages[1]);
+  assert.deepEqual(JSON.parse(comparison.messages[1].content).options, ['Option A', 'Option B']);
+  assert.match(preparation.messages[1].content, /Choose B and check early/);
+  assert.match(second.messages[0].content, /overlooked use situation/);
+  assert.match(comparison.messages[0].content, /reverse your preference/);
+  assert.match(preparation.messages[0].content, /qualitative user goals as requirements/);
+  assert.match(preparation.messages[1].content, /Opportunity from Scout/);
+  assert.equal(preparation.messages.at(-1).content, 'Complete the objective with an Ultra team.');
+  assert.match(calls[0].invocationContext.ultraMap, /Choose B and check early/);
+  preferences.defaultModels = {};
+  assert.equal(goalStatusBeforeSecondCompletion, 'active');
+  const [toolResult, reflection] = reflectionMessages;
+  assert.deepEqual(toolResult, {
+    role: 'tool',
+    tool_call_id: 'complete-ultra-goal-first',
+    content: 'The Goal is still active.',
+  });
+  assert.equal(reflection.role, 'user');
+  assertDirectReflection(reflection.content);
+  assert.equal(JSON.stringify(getMessages(conversation.id)).includes(reflection.content), false);
+  assert.equal(firstCompletionConfirmedInToolHistory, true);
+  assert.ok(calls.length >= 4);
   assert.ok(calls.every((call) => call.invocationContext.ultraMode === true));
   assert.ok(calls.every((call) => call.invocationContext.workMode === 'goal'));
   assert.ok(calls.every((call) => call.invocationContext.orchestrationRole === 'orchestrator'));
   assert.equal(calls[0].invocationContext.goal.id, getGoalForConversation(conversation.id).id);
   assert.ok(calls[0].tools.some((tool) => tool.name === 'chat_spawn_subagent'));
-  const ultraWorkModeContext = (await resolveDynamicContext(calls[0].invocationContext)).match(
+  assert.ok(calls[0].tools.some((tool) => tool.name === 'get_goal_status'));
+  assert.ok(!calls.at(-1).tools.some((tool) => tool.name === 'get_goal_status'));
+  const goalContext = await resolveDynamicContext(calls[0].invocationContext);
+  assert.match(goalContext, /call get_goal_status periodically/);
+  const ultraWorkModeContext = goalContext.match(
     /<work_mode mode="ultra" role="orchestrator">[\s\S]*?<\/work_mode>/,
   )?.[0] ?? '';
   for (const requirement of [
@@ -104,12 +220,24 @@ try {
     'must run a model-driven production, independent critique, correction, and fresh validation loop',
     'must not be the independent final reviewer',
     'Do not conclude before independent critique has challenged the latest relevant candidate',
-    'There is no predetermined number of agents or rounds',
-    'further work would only repeat existing evidence',
+    'first candidate',
+    'compare the actual results',
+    'A clean defect review is not enough',
   ]) {
     assert.ok(ultraWorkModeContext.includes(requirement));
   }
   assert.doesNotMatch(ultraWorkModeContext, /\btrivial(?:ity|ities)?\b/i);
+  const initial = calls[0].invocationContext;
+  const resumed = await resolveDynamicContext({ ...initial, ultraMap: '', goal: { ...initial.goal, specification: 'Manual scope.' } });
+  assert.match(resumed, /compare the actual results/);
+  assert.match(resumed, /Manual scope\./);
+  assert.doesNotMatch(resumed, /Compare framing/);
+  for (const change of [{ ultraMode: false }, { goal: null }, { goal: { ...initial.goal, status: 'paused' } }]) {
+    assert.doesNotMatch(await resolveDynamicContext({ ...initial, ...change }), /Pursuit: optimize/);
+  }
+  const plainUltra = await resolveDynamicContext({ ...initial, goal: null });
+  assert.match(plainUltra, /There is no predetermined number of agents or rounds/);
+  assert.match(plainUltra, /further work would only repeat existing evidence/);
   assert.ok(
     getMessages(conversation.id)
       .filter((message) => ['user', 'assistant'].includes(message.role))
@@ -198,7 +326,6 @@ try {
       listModels: () => [model],
     },
     getPreferences: () => {
-      const preferences = database.getPreferences();
       return {
         ...preferences,
         defaultModels: {
@@ -219,7 +346,7 @@ try {
       scoutStepLabels.push(getMessages(request.ultraScout.threadId)
         .findLast((message) => message.role === 'assistant')
         .segments.find((segment) => segment.type === 'reasoning')?.text);
-      return { status: 'completed', content: 'Scout map.', model: 'test:auxiliary', segments: [] };
+      return { status: 'completed', content: 'DIRECT\nScout map.', model: 'test:auxiliary', segments: [] };
     },
   };
   const teamConversation = createConversation({ model: model.id, projectPath: process.cwd() });
@@ -315,8 +442,85 @@ try {
   assert.equal(teamCalls.length, streamCallsBeforeStop);
   assert.equal(getConversation(teamConversation.id).ultraScoutedAt, null);
 
+  const editThread = createConversation({ model: model.id, projectPath: process.cwd() });
+  const editRunner = new ChatRunner({
+    registry: runner.registry,
+    getPreferences: () => preferences,
+    sendEvent: () => {},
+  });
+  editRunner.start = async () => {};
+  const { goal: original } = await editRunner.startGoal({
+    conversationId: editThread.id,
+    model: model.id,
+    specification: 'Original request.',
+    ultraMode: true,
+    sendInitialPrompt: true,
+  });
+  for (const manual of [false, true]) {
+    if (manual) {
+      await editRunner.changeGoal({ conversationId: editThread.id, action: 'edit', specification: 'Manual scope.' });
+    }
+    database.updateUltraState(editThread.id, { map: 'Old map', scoutedAt: new Date().toISOString() });
+    await editRunner.replaceUserMessage({
+      conversationId: editThread.id,
+      messageId: database.getGoalRequest(original).id,
+      model: model.id,
+      workMode: 'goal',
+      ultraMode: true,
+      text: manual ? 'Another request.' : 'Revised request.',
+    });
+    assert.equal(getConversation(editThread.id).ultraScoutedAt, null);
+    assert.equal(database.getUltraState(editThread.id).pendingGoalId, manual ? null : original.id);
+    assert.equal(getGoalForConversation(editThread.id).specification, manual ? 'Manual scope.' : 'Revised request.');
+  }
+
+  const { goal: limitGoal } = await runner.startGoal({
+    conversationId: conversation.id,
+    model: model.id,
+    specification: 'Verify the reflection limit without explicit confirmation.',
+    ultraMode: true,
+  });
+  const reviewer = { isSubagent: true, parentConversationId: conversation.id };
+  database.updateUltraState(conversation.id, { context: { revision: 1, objective: 'Review a draft.' } });
+  const reviewerContext = {
+    ultraMode: true,
+    orchestrationRole: 'subagent',
+    ...runner.resolveUltraTeamContext(reviewer),
+  };
+  const review = await resolveDynamicContext(reviewerContext);
+  assert.match(review, /strongest opportunity/);
+  assert.doesNotMatch(review, /<goal_mode|Pursuit: optimize/);
+  assert.doesNotMatch(await resolveDynamicContext({ ...reviewerContext, pursuitTeam: false }), /strongest opportunity/);
+  assert.equal(runner.resolveUltraTeamContext({ ...reviewer, parentConversationId: teamConversation.id }).pursuitTeam, false);
+  const context = { chatRunner: runner, conversationId: conversation.id, goal: limitGoal, ultraMode: true };
+  const completion = { status: 'completed', summary: 'Validated all acceptance terms.' };
+  await assert.rejects(goalStatusTool.execute({ ...completion, summary: ' ' }, context), /summary is required/);
+  const reflections = new Set();
+  const callsBeforeReflections = auxiliaryCalls.length;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const { output, reflectionPrompt } = await goalStatusTool.execute(completion, context);
+    assert.equal(output, 'The Goal is still active.');
+    assertDirectReflection(reflectionPrompt);
+    assert.equal(getGoalForConversation(conversation.id).status, 'active');
+    reflections.add(reflectionPrompt);
+  }
+  assert.equal(reflections.size, 5);
+  assert.equal(auxiliaryCalls.length, callsBeforeReflections);
+  assert.match(await goalStatusTool.execute(completion, context), /^Goal completed\./);
+  const completedGoal = getGoalForConversation(conversation.id);
+  assert.equal(completedGoal.status, 'completed');
+  assert.equal(runner.resolveUltraTeamContext(reviewer).pursuitTeam, false);
   closeDatabase();
   database = null;
+  database = await import('../src/main/database.js?reopened');
+  database.updateGoal({
+    ...completedGoal,
+    status: 'active',
+    resultSummary: null,
+    endedAt: null,
+    resumedAt: new Date().toISOString(),
+  });
+  assert.equal(database.claimGoalFinalReflection(completedGoal.id, 5), null);
   console.log('Ultra mode tests passed.');
 } finally {
   database?.closeDatabase?.();

@@ -1,12 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import {
+  claimGoalFinalReflection,
   deleteMessage,
   ensureConversation,
   getConversation,
   getGoal,
   getGoalForConversation,
+  getGoalUsage,
   getMessages,
+  getUltraState,
   insertGoal,
+  updateUltraState,
   listContinuingGoals,
   updateGoal as updateGoalRecord,
   updateMessage,
@@ -20,7 +24,90 @@ import {
   queueOrderEvent,
 } from './queue-order.js';
 
+function validateGoalBudget(tokenLimit, timeLimitMs) {
+  for (const [field, value] of Object.entries({ tokenLimit, timeLimitMs })) {
+    if (value !== null && (!Number.isSafeInteger(value) || value <= 0)) {
+      throw new Error(`${field} must be a positive safe integer or null.`);
+    }
+  }
+}
+
+function goalElapsedMs(goal, now = Date.now()) {
+  const runningMs = goal.status === 'active' && goal.resumedAt
+    ? Math.max(0, now - Date.parse(goal.resumedAt))
+    : 0;
+  return goal.activeElapsedMs + runningMs;
+}
+
+function budgetReached(goal) {
+  return (goal.timeLimitMs !== null && goalElapsedMs(goal) >= goal.timeLimitMs)
+    || (goal.tokenLimit !== null && getGoalUsage(goal).tokens >= goal.tokenLimit);
+}
+
+function percentUsed(used, limit) {
+  return limit === null ? null : Number((used / limit * 100).toFixed(2));
+}
+
 export const goalMethods = {
+  claimGoalFinalReflection,
+
+  getGoalStatus(conversationId) {
+    const goal = getGoalForConversation(conversationId);
+    if (!goal || !CONTINUING_GOAL_STATUSES.has(goal.status)) {
+      throw new Error('This conversation does not have an active or paused Goal.');
+    }
+    const { tokens, assistantMessages } = getGoalUsage(goal);
+    const elapsedMs = goalElapsedMs(goal);
+    return {
+      goal_id: goal.id,
+      status: goal.status,
+      active_time_ms: elapsedMs,
+      tokens_transacted: tokens,
+      assistant_messages: assistantMessages,
+      token_limit: goal.tokenLimit,
+      token_percent_used: percentUsed(tokens, goal.tokenLimit),
+      time_limit_ms: goal.timeLimitMs,
+      time_percent_used: percentUsed(elapsedMs, goal.timeLimitMs),
+    };
+  },
+
+  enforceGoalBudget(goal) {
+    if (!goal) return false;
+    const run = this.runs.get(goal.conversationId);
+    const ownsRun = run?.goalId === goal.id;
+    if (ownsRun) {
+      clearTimeout(run.goalTimer);
+      run.goalTimer = null;
+      run.goalTokenLimit = goal.tokenLimit;
+    }
+    if (!CONTINUING_GOAL_STATUSES.has(goal.status)) return false;
+
+    if (budgetReached(goal)) {
+      if (goal.status === 'active') {
+        updateGoalRecord({
+          ...goal,
+          status: 'paused',
+          activeElapsedMs: goalElapsedMs(goal),
+          resumedAt: null,
+          updatedAt: new Date().toISOString(),
+        });
+        this.emitConversation(goal.conversationId);
+      }
+      if (ownsRun) this.stop(goal.conversationId, { includeSubagents: true, pauseGoal: false });
+      return true;
+    }
+
+    if (ownsRun && goal.status === 'active' && goal.timeLimitMs !== null) {
+      const remaining = goal.timeLimitMs - goalElapsedMs(goal);
+      run.goalTimer = setTimeout(() => {
+        if (this.runs.get(goal.conversationId) === run && !run.controller.signal.aborted) {
+          this.enforceGoalBudget(getGoal(goal.id));
+        }
+      }, Math.min(remaining, 2_147_483_647));
+    }
+    return false;
+  },
+
   async startGoal({
     conversationId,
     model,
@@ -31,7 +118,10 @@ export const goalMethods = {
     attachments = [],
     ultraMode = false,
     sendInitialPrompt = false,
+    tokenLimit = null,
+    timeLimitMs = null,
   }) {
+    validateGoalBudget(tokenLimit, timeLimitMs);
     const normalizedSpecification = String(specification ?? '').trim();
     if (!normalizedSpecification) throw new Error('Goal specification is required.');
     const conversation = ensureConversation(
@@ -44,8 +134,10 @@ export const goalMethods = {
     if (existingGoal && CONTINUING_GOAL_STATUSES.has(existingGoal.status)) {
       throw new Error('This conversation already has an active Goal.');
     }
-    const preparedSpecification = sendInitialPrompt
-      ? await this.prepareInitialPrompt(conversation, normalizedSpecification, { improveGoal: true })
+    const waitForScout = sendInitialPrompt && ultraMode && conversation.conversationType === 'thread'
+      && !conversation.ultraScoutedAt && this.quickChatRunner && this.getPreferences().defaultModels?.auxiliary?.modelId;
+    const preparedSpecification = sendInitialPrompt && !waitForScout
+      ? await this.prepareInitialPrompt(conversation, normalizedSpecification, { improveGoal: true, ultraMode })
       : normalizedSpecification;
 
     const now = new Date().toISOString();
@@ -58,6 +150,8 @@ export const goalMethods = {
       model,
       reasoningEffort,
       permissionMode,
+      tokenLimit,
+      timeLimitMs,
       activeElapsedMs: 0,
       resumedAt: now,
       resultSummary: null,
@@ -66,9 +160,16 @@ export const goalMethods = {
       updatedAt: now,
       endedAt: null,
     });
+    if (waitForScout) updateUltraState(conversation.id, { pendingGoalId: goal.id });
     this.emitConversation(conversation.id);
 
     if (!sendInitialPrompt) {
+      const run = this.runs.get(conversation.id);
+      if (run?.kind === 'chat' && !run.goalId) {
+        run.goalId = goal.id;
+        updateMessage(run.assistantMessageId, { goalId: goal.id });
+        this.enforceGoalBudget(goal);
+      }
       return {
         conversation: getConversation(conversation.id),
         goal,
@@ -91,11 +192,31 @@ export const goalMethods = {
     return { ...result, goal: getGoal(goal.id) };
   },
 
+  async prepareScoutedGoal(conversationId, goalId, signal) {
+    if (getUltraState(conversationId).pendingGoalId !== goalId) return;
+    const initial = getGoal(goalId);
+    if (initial?.status !== 'active' || initial.revision !== 1) return;
+    const specification = await this.prepareInitialPrompt(getConversation(conversationId), initial.specification, {
+      improveGoal: true,
+      ultraMode: true,
+      initialGoalId: goalId,
+      signal,
+    });
+    signal.throwIfAborted();
+    const current = getGoalForConversation(conversationId);
+    if (current?.id !== goalId || current.status !== 'active' || current.revision !== 1) return;
+    updateUltraState(conversationId, { pendingGoalId: null });
+    updateGoalRecord({ ...current, specification, updatedAt: new Date().toISOString() });
+    this.emitConversation(conversationId);
+  },
+
   async changeGoal({
     conversationId,
     action,
     specification,
     summary,
+    tokenLimit,
+    timeLimitMs,
   }) {
     const goal = getGoalForConversation(conversationId);
     if (!goal) {
@@ -121,14 +242,20 @@ export const goalMethods = {
 
     const now = new Date();
     const nowIso = now.toISOString();
-    const activeElapsedMs = goal.activeElapsedMs + (
-      goal.status === 'active' && goal.resumedAt
-        ? Math.max(0, now.getTime() - new Date(goal.resumedAt).getTime())
-        : 0
-    );
+    const activeElapsedMs = goalElapsedMs(goal, now.getTime());
     let updatedGoal;
 
-    if (action === 'pause') {
+    if (action === 'budget') {
+      if (tokenLimit === undefined && timeLimitMs === undefined) {
+        throw new Error('Specify a token or time limit. Use null to remove a limit.');
+      }
+      const limits = {
+        tokenLimit: tokenLimit === undefined ? goal.tokenLimit : tokenLimit,
+        timeLimitMs: timeLimitMs === undefined ? goal.timeLimitMs : timeLimitMs,
+      };
+      validateGoalBudget(limits.tokenLimit, limits.timeLimitMs);
+      updatedGoal = updateGoalRecord({ ...goal, ...limits, updatedAt: nowIso });
+    } else if (action === 'pause') {
       if (goal.status !== 'active') throw new Error('The Goal is already paused.');
       updatedGoal = updateGoalRecord({
         ...goal,
@@ -139,6 +266,9 @@ export const goalMethods = {
       });
     } else if (action === 'resume') {
       if (goal.status !== 'paused') throw new Error('The Goal is not paused.');
+      if (budgetReached(goal)) {
+        throw new Error('Goal budget reached. Raise or remove the exhausted limit before resuming.');
+      }
       updatedGoal = updateGoalRecord({
         ...goal,
         status: 'active',
@@ -157,13 +287,7 @@ export const goalMethods = {
     } else if (['stop', 'completed', 'blocked'].includes(action)) {
       const resultSummary = action === 'stop' ? 'Stopped by the user.' : String(summary ?? '').trim();
       if (action !== 'stop' && !resultSummary) throw new Error('A completion or blocker summary is required.');
-      const tokensTransacted = getMessages(conversationId)
-        .filter((message) => message.goalId === goal.id && message.role === 'assistant')
-        .reduce((total, message) => (
-          total
-          + (Number(message.usage?.inputTokens) || 0)
-          + (Number(message.usage?.outputTokens) || 0)
-        ), 0);
+      const tokensTransacted = getGoalUsage(goal).tokens;
       updatedGoal = updateGoalRecord({
         ...goal,
         status: action === 'stop' ? 'cancelled' : action,
@@ -178,6 +302,9 @@ export const goalMethods = {
       throw new Error('Unknown Goal action.');
     }
 
+    if (this.enforceGoalBudget(updatedGoal) && updatedGoal.status === 'active') {
+      return getGoal(updatedGoal.id);
+    }
     this.emitConversation(conversationId);
 
     if (action === 'stop') {
@@ -269,6 +396,7 @@ export const goalMethods = {
 
   continueGoal(goal, reason = 'continue') {
     if (!goal || goal.status !== 'active' || this.runs.has(goal.conversationId)) return false;
+    if (this.enforceGoalBudget(goal)) return false;
     const queuedItems = this.getQueuedItems(goal.conversationId, goal.model);
     const queuedGoalIndex = queuedItems.findIndex((item) => item.goalId === goal.id);
     const queuedGoalMessage = queuedGoalIndex >= 0
@@ -292,7 +420,7 @@ export const goalMethods = {
           hidden: true,
           text: [
             `<goal_continuation goal_id="${goal.id}" revision="${goal.revision}" reason="${reason}">`,
-            'Continue executing the active Goal from the current state, including all user follow-up criteria. Close unmet acceptance gaps and verify results; do not stop at an assessment or ask whether to proceed. Do not repeat completed work. Keep the Goal active while any permitted approach can advance it; blocking is a last resort after investigating alternatives.',
+            'Continue from the current state, including the user’s follow-up criteria. Complete only what remains within scope and verify the requested outcome. Do not repeat completed work or ask whether to proceed. Keep the Goal active while any permitted approach can advance it; blocking is a last resort after investigating alternatives.',
             '</goal_continuation>',
           ].join('\n'),
           attachments: [],
