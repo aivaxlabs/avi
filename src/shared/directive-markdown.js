@@ -1,6 +1,7 @@
 const KNOWN_DIRECTIVES = new Set([
   'mention',
   'message-mention',
+  'aside-toggle',
   'callout',
   'finding',
   'avi-chart',
@@ -21,6 +22,11 @@ export function directivesToMarkdown(text) {
   const source = String(text ?? '');
   if (!source || !source.includes(':')) return source;
   return convertBlocks(source);
+}
+
+export function extractMessageAsides(source, asides = new Map()) {
+  const text = /::aside\b/i.test(source) ? convertBlocks(source, asides) : source;
+  return { text, asides };
 }
 
 function splitLines(source) {
@@ -261,7 +267,7 @@ function findContainerEnd(lines, startLineIndex, openerLen) {
       }
     }
 
-    const closeMatch = /^[ ]{0,3}(:{3,})[ \t]*$/.exec(line);
+    const closeMatch = /^[ ]{0,3}(:{2,})[ \t]*$/.exec(line);
     if (closeMatch) {
       const closeLen = closeMatch[1].length;
       while (stack.length > 1 && stack.at(-1).len < closeLen) {
@@ -277,7 +283,7 @@ function findContainerEnd(lines, startLineIndex, openerLen) {
   return -1;
 }
 
-function convertBlocks(source) {
+function convertBlocks(source, asides = null) {
   const lines = splitLines(source);
   const output = [];
   let activeFence = null;
@@ -299,14 +305,14 @@ function convertBlocks(source) {
       continue;
     }
 
-    const containerMatch = /^[ ]{0,3}(:{3,})(?=[a-zA-Z])/.exec(line);
+    const containerMatch = /^[ ]{0,3}(:{3,}(?=[a-z])|::(?=aside\{))/i.exec(line);
     if (containerMatch) {
       const openerLen = containerMatch[1].length;
       const header = parseDirectiveHeader(line, containerMatch[0].length);
       if (header) {
         const tail = line.slice(header.endIndex);
         const sameLineClose = /^[ \t]*(:{3,})[ \t]*$/.exec(tail);
-        if (sameLineClose && sameLineClose[1].length >= openerLen) {
+        if (!asides && sameLineClose && sameLineClose[1].length >= openerLen) {
           const replacement = directiveToMarkdown({
             type: 'containerDirective',
             name: header.name,
@@ -319,12 +325,28 @@ function convertBlocks(source) {
         }
         if (/^[ \t]*$/.test(tail)) {
           const closeIdx = findContainerEnd(lines, i, openerLen);
+          const id = header.name.toLowerCase() === 'aside' && header.attributes.id?.trim();
+          if (asides && id && closeIdx === -1) break;
           if (closeIdx !== -1) {
+            if (asides && !id) {
+              for (; i <= closeIdx; i += 1) output.push(lines[i].text + lines[i].ending);
+              i -= 1;
+              continue;
+            }
             const body = lines
               .slice(i + 1, closeIdx)
               .map((entry) => entry.text + entry.ending)
               .join('')
               .replace(/\r?\n$/, '');
+            if (id) {
+              if (asides) {
+                if (!asides.has(id)) asides.set(id, body);
+              } else {
+                output.push(`# ${id}\n\n${convertBlocks(body)}${lines[closeIdx].ending}`);
+              }
+              i = closeIdx;
+              continue;
+            }
             const replacement = directiveToMarkdown({
               type: 'containerDirective',
               name: header.name,
@@ -349,6 +371,11 @@ function convertBlocks(source) {
       }
     }
 
+    if (asides) {
+      output.push(replaceInlineDirectives(line, true) + lineObj.ending);
+      continue;
+    }
+
     const leafMatch = /^[ ]{0,3}::(?=[a-zA-Z])/.exec(line);
     if (leafMatch) {
       const header = parseDirectiveHeader(line, leafMatch[0].length);
@@ -371,8 +398,8 @@ function convertBlocks(source) {
   return output.join('');
 }
 
-function replaceInlineDirectives(line) {
-  if (!line.includes(':')) return line;
+function replaceInlineDirectives(line, normalizeToggles = false) {
+  if (!line.includes(':') || (normalizeToggles && !/::aside-toggle\b/i.test(line))) return line;
   let result = '';
   let pos = 0;
 
@@ -399,7 +426,16 @@ function replaceInlineDirectives(line) {
     if (ch === ':') {
       const prev = pos > 0 ? line[pos - 1] : '';
       const next = pos + 1 < line.length ? line[pos + 1] : '';
-      if (prev !== ':' && prev !== '\\' && !/[a-zA-Z0-9_-]/.test(prev) && /[a-zA-Z]/.test(next)) {
+      if (next === ':' && prev !== ':' && /^::aside-toggle\{/i.test(line.slice(pos))) {
+        const toggle = parseDirectiveHeader(line, pos + 2);
+        const id = toggle.attributes.id?.trim();
+        if (id) {
+          result += normalizeToggles ? line.slice(pos + 1, toggle.endIndex) : `*#${id}*`;
+          pos = toggle.endIndex;
+          continue;
+        }
+      }
+      if (!normalizeToggles && prev !== ':' && prev !== '\\' && !/[a-zA-Z0-9_-]/.test(prev) && /[a-zA-Z]/.test(next)) {
         const header = parseDirectiveHeader(line, pos + 1);
         if (header && KNOWN_DIRECTIVES.has(header.name.toLowerCase())) {
           const replacement = directiveToMarkdown({
@@ -499,6 +535,10 @@ function directiveToMarkdown(node) {
   const attributes = node.attributes ?? {};
   const content = (node.label || node.body || '').trim();
 
+  if (name === 'aside-toggle' && node.type !== 'containerDirective') {
+    const id = attributes.id?.trim();
+    return id ? `*#${id}*` : null;
+  }
   if (name === 'mention') {
     const target = attributes['bot-id'] ?? attributes['thread-id'];
     return target ? `@${target}` : null;

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { Message } from '../src/renderer/components/Message.jsx';
+import { MentionContext, Message } from '../src/renderer/components/Message.jsx';
 
 function renderMessage(content) {
-  return renderToStaticMarkup(createElement(Message, {
+  const message = createElement(Message, {
     message: {
       id: 'assistant-message',
       role: 'assistant',
@@ -24,7 +24,9 @@ function renderMessage(content) {
     questionPending: false,
     showContinuations: false,
     onOpenFileReference() {},
-  }));
+  });
+  const value = { bots: [], threads: [], onOpenAside() {} };
+  return renderToStaticMarkup(createElement(MentionContext, { value }, message));
 }
 
 for (const content of [
@@ -269,5 +271,16 @@ const mentionMarkup = renderMessage('::message-mention{quote="deploy on friday"}
 assert.match(mentionMarkup, /class="message-mention"[^>]*>.*deploy on friday/);
 assert.doesNotMatch(mentionMarkup, /::message-mention/);
 assert.match(renderMessage('`::message-mention{quote="x"}`'), /::message-mention/);
+
+const toggle = '::aside-toggle{id=item-01}';
+const table = `| Details |\n| --- |\n| ${toggle} |\n| ${toggle} |`;
+const details = '::aside{id=item-01}\n**Panel only**\n::';
+const chat = renderMessage(`${table}\n\n${details}\n\nAfter`);
+assert.equal(chat.match(/<td><button[^>]+title="Open #item-01/g)?.length, 2);
+assert.match(chat, /After/);
+assert.doesNotMatch(chat, /Panel only|::aside/);
+assert.match(renderMessage(toggle), /<em>#item-01<\/em>/);
+assert.doesNotMatch(renderMessage(`${toggle}\n\n::aside{id=item-01}\nStill streaming`), /Still streaming/);
+assert.match(renderMessage(`\`item\`\n\n\`\`\`md\n${details}\n\`\`\``), /Panel only/);
 
 console.log('Rich content tests passed.');

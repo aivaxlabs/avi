@@ -290,6 +290,13 @@
     min-height: 0;
     overflow: hidden;
 
+    > .message-aside {
+      height: 100%;
+      overflow: auto;
+      padding: 16px;
+      user-select: text;
+    }
+
     &.with-toolbar {
       display: grid;
       grid-template-rows: 38px minmax(0, 1fr);

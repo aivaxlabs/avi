@@ -104,6 +104,11 @@ function transformDirective(node, file, processor) {
     return { type: 'text', value: sourceForNode(node, file) };
   }
 
+  if (node.name.toLowerCase() === 'aside-toggle' && node.type !== 'containerDirective') {
+    const target = node.attributes?.id?.trim();
+    if (target) return withElement(node, 'avi-aside-toggle', { target });
+  }
+
   if (node.name.toLowerCase() === 'secret') {
     const value = node.attributes?.value ?? sourceForChildren(node, file);
     node.children = [];

@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import { directivesToMarkdown } from '../src/shared/directive-markdown.js';
 
+const toggle = '::aside-toggle{id=item-01}';
+assert.equal(directivesToMarkdown(toggle), '*#item-01*');
+assert.equal(directivesToMarkdown(`| ${toggle} | \`${toggle}\` |`), `| *#item-01* | \`${toggle}\` |`);
+for (const fence of ['::', ':::']) {
+  const block = `${fence}aside{id="item-01"}\n**Body**\n\n::callout[Note]\n${fence}`;
+  assert.equal(directivesToMarkdown(block), '# item-01\n\n**Body**\n\n> **Note**');
+  const example = `~~~md\n${block}\n~~~`;
+  assert.equal(directivesToMarkdown(example), example);
+}
+
 const markdown = directivesToMarkdown([
   '::mention{thread-id="12345678-abcd"}',
   '::message-mention{quote="deploy on friday"}',

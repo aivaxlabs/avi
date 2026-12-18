@@ -132,6 +132,8 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
   filesTabOpen,
   gitReviewTabOpen,
   subagentsTabOpen,
+  messageAside,
+  onCloseAside,
   tasksTabOpen,
   canCreateSideChat,
   onSelectTab,
@@ -289,6 +291,9 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
     ...(gitReviewTabOpen
       ? [{ id: gitReviewTabId, label: 'Git Review', running: false, type: 'git-review' }]
       : []),
+    ...(messageAside
+      ? [{ id: 'aside', label: `#${messageAside.id}`, running: false, type: 'aside' }]
+      : []),
     ...(tasksTabOpen
       ? [{ id: tasksTabId, label: 'Tasks', running: false, type: 'tasks' }]
       : []),
@@ -405,7 +410,9 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
                         ));
                       }}
                     >
-                      {tab.type === 'tasks' ? (
+                      {tab.type === 'aside' ? (
+                        <BookOpen size={14} aria-hidden="true" />
+                      ) : tab.type === 'tasks' ? (
                         <ListChecks size={14} aria-hidden="true" />
                       ) : tab.type === 'subagents' ? (
                         <Network size={14} aria-hidden="true" />
@@ -448,8 +455,8 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
                         setClosingTabIds((ids) => [...ids, tab.id]);
                         window.setTimeout(() => {
                           Promise.resolve().then(() => (
-                            tab.type === 'tasks'
-                              ? onCloseTasksTab()
+                            tab.type === 'aside' ? onCloseAside()
+                              : tab.type === 'tasks' ? onCloseTasksTab()
                               : tab.type === 'subagents'
                                 ? onCloseSubagentsTab()
                                 : tab.type === 'bot-queue'
@@ -521,7 +528,16 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
               </button>
             </div>
           )}
-          {showingBotQueue ? (
+          {activeTab === 'aside' && messageAside ? (
+            <div className="message-aside" key={messageAside.text}>
+              <MarkdownSegment
+                text={messageAside.text}
+                finalized
+                onOpenFileReference={onOpenFileReference}
+                onFileReferenceAction={onFileReferenceAction}
+              />
+            </div>
+          ) : showingBotQueue ? (
             <div className="bot-queue">
               {botsLoading ? <p role="status">Loading bots...</p> : bots.length === 0 ? (
                 <div className="bot-queue-empty">

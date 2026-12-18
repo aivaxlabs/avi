@@ -1,6 +1,6 @@
 ---
 name: rich-chat-visualization
-description: Render callouts, findings, charts, progress bars, diffs, diagrams, equations, referenced file excerpts, tabs, copyable or hidden text, and message mentions in chat using supported Markdown Directives.
+description: Render callouts, findings, charts, progress bars, diffs, diagrams, equations, referenced file excerpts, tabs, auxiliary panel asides, copyable or hidden text, and message mentions in chat using supported Markdown Directives.
 user-invocable: false
 ---
 # Rich Chat Visualization
@@ -196,6 +196,25 @@ Open the `.dmg` and drag Avi to Applications.
 - Tab bodies render full Markdown recursively, including other directives and nested `avi-tabs` (add colons for each nesting level).
 - By default, the panel height matches the tallest tab. `height` is optional, in pixels (1–2000); it fixes the height and scrolls each tab internally.
 
+## Asides
+
+Keep the summary in chat and use an aside for optional Markdown details. Put `::aside-toggle{id=item-01}` in a table cell, inline or on its own line. Define the matching block at the top level of the same message:
+
+```markdown
+| Item | Details |
+| --- | --- |
+| Import | ::aside-toggle{id=item-01} |
+
+::aside{id=item-01}
+**Import results**
+
+- 24 rows accepted
+- 2 duplicates skipped
+::
+```
+
+Close the block with `::` on its own line. `:::aside` closed with `:::` also works. Multiple toggles can share one definition. IDs are case-sensitive and local to a message. The body is hidden from the transcript and opens in the auxiliary panel. Copied Markdown includes the body, so never use this to protect sensitive information.
+
 ## Hidden text
 
 Use `:secret[example]` inline or `::secret[example]` on its own line. Use a quoted `value` attribute for a single line with Markdown delimiters: `::secret{value="example"}`. For multiple lines, put the value inside a `:::secret` container closed with `:::`.
@@ -256,6 +275,6 @@ Use the `finding` leaf directive as the heading for a prioritized review, securi
 
 ## Composition and fallbacks
 
-Leaf and container directives must start on their own line. Keep a blank line before and after them. Multiple directives are allowed. Only `avi-tabs` and `avi-file-mention` render nested Markdown and directives in their body; other containers treat their body as literal source or ignore it.
+Leaf and container directives must start on their own line. Keep a blank line before and after them. Multiple directives are allowed. Only `aside`, `avi-tabs` and `avi-file-mention` render nested Markdown and directives in their body; other containers treat their body as literal source or ignore it.
 
 The chat renderer normalizes common, unambiguous LLM syntax mistakes, such as using the wrong directive colon count or putting a heading in `label`/`title`. Payload validation remains strict. Incomplete containers, ambiguous structures, invalid paths, levels, kinds, chart data, or oversized content remain ordinary Markdown/text. Content inside code fences is always literal. Never rely on arbitrary HTML, scripts, event handlers, inline styles, external assets, or embedded URLs.
