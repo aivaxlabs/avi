@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -47,9 +47,25 @@ try {
   database.insertMessage({
     conversationId: first.conversationId,
     role: 'assistant',
+    status: 'failed',
+    content: 'Failed work must not be included.',
+  });
+  for (const [index, content] of ['Older completed work.', 'Recent completed work.', 'One report still pending.'].entries()) {
+    database.insertMessage({
+      conversationId: first.conversationId,
+      role: 'assistant',
+      status: 'completed',
+      content,
+      segments: index === 2 ? [{ type: 'reasoning', text: 'Private reasoning' }] : [],
+    });
+  }
+  database.insertMessage({
+    conversationId: first.conversationId,
+    role: 'assistant',
     status: 'completed',
-    content: 'One report still pending.',
-    segments: [{ type: 'reasoning', text: 'Private reasoning' }],
+    content: 'Hidden work must not be included.',
+    hidden: true,
+    createdAt: new Date(Date.UTC(2020, 0, 5)).toISOString(),
   });
   database.updateBot(disabled.id, { enabled: false });
   manager.setBotSnooze(sleeping.id, { untilRestart: true });
@@ -68,31 +84,47 @@ try {
   assert.deepEqual(reviews[0].tools, []);
   assert.equal(reviews[0].reasoningEffort, 'low');
   const input = JSON.parse(reviews[0].messages.at(-1).content);
-  assert.deepEqual(input.bots.map(({ id }) => id).sort(), bots.slice(0, 4).map(({ id }) => id).sort());
+  assert.deepEqual(input.bots.map(({ id }) => id).sort(), bots.slice(0, 5).map(({ id }) => id).sort());
   const context = input.bots.find(({ id }) => id === first.id);
   assert.equal(context.instructions.trim(), 'Review pending reports.');
   assert.equal(context.routines[0].prompt, 'Annual review');
+  assert.ok(Date.parse(context.routines[0].nextRunAt) > now.getTime());
+  assert.deepEqual(context.previousWork.map(({ excerpt }) => excerpt), [
+    'Older completed work.',
+    'Recent completed work.',
+  ]);
+  assert.ok(context.previousWork.every(({ at }) => Date.parse(at)));
   assert.equal(context.lastWork.excerpt, 'One report still pending.');
   assert.ok(Date.parse(context.lastWork.at));
-  assert.doesNotMatch(JSON.stringify(input), /Private reasoning/);
+  assert.doesNotMatch(JSON.stringify(input), /Private reasoning|Failed work|Hidden work/);
   const suggest = (bot, suggestion) => ({ botId: bot.id, suggestion });
   reply.resolve(JSON.stringify({
     activations: [
-      suggest(disabled, 'Not eligible'), suggest(sleeping, 'Not available'),
-      suggest(first, 'Check <report>'), suggest(first, 'Again'), suggest(second, 'check <report>'),
-      suggest(second, 'Second'), suggest(third, 'Third'), suggest(fourth, 'Fourth'),
+      suggest(disabled, 'Not eligible'),
+      { botId: first.id, suggestion: 'Check <report>', reason: 'initiative' },
+      suggest(first, 'Again'), suggest(second, 'check <report>'),
+      suggest(second, 'Second'), suggest(sleeping, 'Wake once'), suggest(fourth, 'Fourth'),
     ],
   }));
   await manager.proactiveRound;
   assert.equal(starts.length, 1);
   assert.match(starts[0].text, /kind="proactive"[\s\S]*<proactive-suggestion>Check &lt;report&gt;<\/proactive-suggestion>/);
+  const trace = readFileSync(join(process.env.USERPROFILE, '.aivax', 'trace.log'), 'utf8');
+  assert.match(trace, /bots\.proactive-reviewed: [^\n]*eligible_count=5[^\n]*selected_count=3[^\n]*queued_count=3/);
+  assert.match(trace, /bots\.proactive-selected: [^\n]*reason="initiative" queued=true/);
+  assert.doesNotMatch(trace, /Private reasoning|Check <report>|One report still pending/);
+  assert.ok(trace.split('\n').some((line) => (
+    line.includes('bots.proactive-activated:') && line.includes(`bot_id="${first.id}"`)
+  )));
   assert.equal(starts[0].model, 'test:bot');
   assert.deepEqual(database.getBot(first.id).routineRuns, {});
-  assert.deepEqual([...manager.activationQueue.keys()], [second.id, third.id]);
-  manager.setBotSnooze(second.id, { untilRestart: true });
+  assert.deepEqual([...manager.activationQueue.keys()], [second.id, sleeping.id]);
+  database.updateBot(second.id, { enabled: false });
   manager.chatRunner.runs.clear();
   await manager.drainActivationQueue();
-  assert.equal(starts[1].conversationId, third.conversationId);
+  assert.equal(starts[1].conversationId, sleeping.conversationId);
+  assert.match(starts[1].text, /<proactive-suggestion>Wake once<\/proactive-suggestion>/);
+  assert.equal(manager.getBotSnooze(sleeping.id).active, true);
   assert.equal(manager.activationQueue.size, 0);
   manager.stop();
   await manager.start();
@@ -105,6 +137,13 @@ try {
   reply = Promise.withResolvers();
   await tickAfter(3 * hour);
   assert.equal(reviews.length, 2);
+  const nextReview = JSON.parse(reviews[1].messages.at(-1).content);
+  assert.deepEqual(nextReview.bots.find(({ id }) => id === first.id).recentActivations, [{
+    at: database.getBot(first.id).lastActivationAt,
+    reason: 'initiative',
+    suggestion: 'Check <report>',
+  }]);
+  assert.deepEqual(database.getBotProactiveHistory(second.id), []);
   database.updateBot(fourth.id, { enabled: false });
   reply.resolve(JSON.stringify({ activations: [suggest(fourth, 'Stale')] }));
   await manager.proactiveRound;
@@ -128,6 +167,35 @@ try {
   await manager.proactiveRound;
   assert.equal(manager.activationQueue.size, 0);
   assert.equal(starts.length, 2);
+
+  database.setBotSettings({ proactiveActivations: 'more' });
+  reply = Promise.withResolvers();
+  reply.resolve(JSON.stringify({ activations: [], reason: 'scheduled' }));
+  await tickAfter(6 * hour);
+  await manager.proactiveRound;
+  assert.equal(reviews.length, 5);
+  manager.chatRunner.runs.clear();
+  database.updateBotScheduler(third.id, { status: 'paused' });
+  reply = Promise.withResolvers();
+  await tickAfter(7 * hour);
+  reply.resolve(JSON.stringify({ activations: [suggest(third, 'Check once')] }));
+  await manager.proactiveRound;
+  assert.equal(starts[2].conversationId, third.conversationId);
+  assert.equal(database.getBot(third.id).status, 'paused');
+  const finalTrace = readFileSync(join(process.env.USERPROFILE, '.aivax', 'trace.log'), 'utf8');
+  assert.match(finalTrace, /bots\.proactive-reviewed: [^\n]*reason="scheduled"/);
+  assert.match(finalTrace, /bots\.proactive-rejected: [^\n]*stage="selection"[^\n]*reason="disabled"/);
+  for (let index = 1; index <= 5; index++) {
+    database.updateBotScheduler(first.id, {
+      proactiveActivation: { at: new Date().toISOString(), reason: 'verify', suggestion: `Report ${index}` },
+    });
+  }
+  assert.deepEqual(database.getBotProactiveHistory(first.id).map(item => item.suggestion), [
+    'Report 5', 'Report 4', 'Report 3', 'Report 2', 'Report 1',
+  ]);
+  database.updateBotScheduler(first.id, { clearProactiveHistory: true });
+  assert.deepEqual(database.getBotProactiveHistory(first.id), []);
+  assert.equal(database.getBotProactiveHistory(sleeping.id)[0].suggestion, 'Wake once');
   console.log('Proactive bot reviews passed.');
 } finally {
   manager.stop();

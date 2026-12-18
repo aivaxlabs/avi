@@ -5,7 +5,7 @@ Bot methods are available only on the global `WS /rpc` endpoint. Scalar bot IDs 
 ## Global activation settings and statistics
 
 - `bots:settings` (no payload): returns `{ maxConcurrentBots, executionMode, activationWindow, catchUpMissedRoutines, proactiveActivations }` from the existing `botSettings` preferences.
-- `bots:save-settings`: accepts partial settings. `maxConcurrentBots` is an integer 1–128; `executionMode` is `direct` or `orchestrator`; `activationWindow` is null or `{ days: number[], startMinute: number | null, endMinute: number | null }`. Days are 0–6, minutes 0–1439, equal bounds are invalid. `catchUpMissedRoutines` is a global boolean and defaults to `true`. `proactiveActivations` accepts only `disabled`, `few` (default, every 3 hours) or `more` (hourly). The interval is global, not per bot. Each review uses the configured auxiliary model and may activate zero to three eligible bots. Invalid values reject the patch. Returns normalized settings and reevaluates pending activations without interrupting work.
+- `bots:save-settings`: accepts partial settings. `maxConcurrentBots` is an integer 1–128; `executionMode` is `direct` or `orchestrator`; `activationWindow` is null or `{ days: number[], startMinute: number | null, endMinute: number | null }`. Days are 0–6, minutes 0–1439, equal bounds are invalid. `catchUpMissedRoutines` is a global boolean and defaults to `true`. `proactiveActivations` accepts only `disabled`, `few` (default, every 3 hours) or `more` (hourly). The interval is global, not per bot. Each review uses the configured auxiliary model with recent visible bot replies, routine timing and up to five delivered proactive suggestions per bot (internal history, not an RPC field), and may activate zero to three eligible bots. Reviews consider both follow-ups and new initiatives within each bot’s responsibilities, excluding results already scheduled in time. A proactive run can bypass an enabled bot’s individual Snooze, pause or activation window without resetting them. Global Snooze, global hours and concurrency still apply. Review counts, rejection stages and reason codes are local diagnostics, not settings fields. Invalid values reject the patch. Returns normalized settings and reevaluates pending activations without interrupting work.
 - `bots:statistics`: accepts `{ days: 1 | 7 | 30 }` (default 7). Returns `{ days, from, to, totals, bots, timeline }`. Concurrent requests for the same profile and period share one background calculation. Bot rows include `id`, `name`, `conversationId`, `descendants`, `scheduleState`, `running`, and `totals`. Totals include tokens, input/cached/output/reasoning tokens, responses, createdThreads, cost, pricedResponses and unpricedResponses. Timeline entries contain UTC date, usageMessages, tokens, cost and per-bot consumption. Costs are null for incomplete pricing; timestamps describe response usage, not activation duration. Archived descendants with retained messages are included.
 
 `bots:list` additionally exposes `queued`, `effectiveExecutionMode`, `importantUnreadCount` (unread important messages), and distinct `scheduleState` values `queued` and `outside-window`. These are activation admission states, not model inference. `bots:activate` can return `{ queued: true, reason }` instead of true when deferred; null means it did not start. Requests are deduplicated and do not create assistant placeholders until admitted. Global restrictions never gate existing work or restart resumptions. Pending requests are in-memory and do not survive restart.
@@ -54,6 +54,8 @@ The stored bot record returned by `bots:create` and `bots:update`.
 | `updatedAt` | ISO 8601 string | Last update time. |
 
 ### `BotSnapshot`
+
+Avi refreshes the snapshot before notifying clients of watched file edits, including for disabled bots. Clients can request `bots:list` after the notification without waiting for a scheduling cycle.
 
 `bots:list` returns every [`BotRecord`](#botrecord) field plus:
 
@@ -150,6 +152,7 @@ Replaces the routine list of one bot's `routines.json`. This is what the desktop
 | --- | --- | --- | --- |
 | `botId` | string | Yes | Bot ID. |
 | `routines` | array of `Routine` | Yes | The complete routine list, in order. Each entry takes `id`, `name`, `cron`, `prompt`, and `enabled`. |
+| `expectedRoutines` | array of `Routine` | No | Original ordered list. Reject the write if the saved entries differ or fail validation. Derived next run times are ignored. |
 
 ### Result
 
@@ -171,6 +174,7 @@ Replaces the contents of one bot's `BOT.md` instructions file atomically and rel
 | --- | --- | --- | --- |
 | `botId` | string | Yes | Bot ID. |
 | `instructions` | string | Yes | Full Markdown content to write to `BOT.md`. |
+| `expectedInstructions` | string | No | Original Markdown, including line endings. If the file no longer matches, the write is rejected. |
 
 ### Result
 

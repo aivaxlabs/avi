@@ -29,10 +29,9 @@ try {
     workingFolder: join(process.env.USERPROFILE, 'work'),
   });
   // Scheduled activations come only from routines; seed a pending occurrence for each priority test.
-  writeFileSync(join(resolveBotDataFolder(bot), 'routines.json'), JSON.stringify({
-    version: 1,
-    routines: [{ id: 'minute', name: 'Minute', cron: '* * * * *', prompt: 'Run the routine.' }],
-  }), 'utf8');
+  await manager.saveBotRoutines(bot.id, [
+    { id: 'minute', name: 'Minute', cron: '* * * * *', prompt: 'Run the routine.' },
+  ]);
   const makeDue = () => {
     database.updateBotScheduler(bot.id, { routineRuns: {} });
     database.setBotRoutineSchedule(bot.id, {

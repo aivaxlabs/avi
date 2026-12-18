@@ -40,6 +40,8 @@ RPC callers are trusted like the desktop UI: unlike agent tools, they may create
 
 ### `RecurringJob`
 
+Only jobs created by `notify_me` include a read-only `monitor` object: `{ threadId, intervalMinutes, maxObservations, observations }`. `observations` counts started checks. The fixed elapsed interval controls `nextRunAt`; the corresponding cron expression cannot be changed. Delivery or exhaustion removes the job, not its task history.
+
 `id`, `title`, `folderPath`, `model`, `reasoningEffort`, `instruction`, `permissionMode`, `cron`, `enabled`, `endsAt` (null when unlimited), `nextRunAt` (null when disabled or past `endsAt`), `lastRunAt`, `createdBy`, `createdAt`, `updatedAt`.
 
 Validation failures (missing instruction, relative or missing folder, unknown model, unsupported effort, invalid cron or status) and unknown IDs return the standard application-request error.

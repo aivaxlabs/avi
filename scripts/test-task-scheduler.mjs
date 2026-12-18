@@ -34,13 +34,14 @@ try {
   const chatRunner = {
     runs: new Map(),
     stop() {},
+    reply: 'Done.',
     async send(request) {
       sends.push(request);
       database.insertMessage({
         conversationId: request.conversationId,
         role: 'assistant',
         status: 'completed',
-        content: 'Done.',
+        content: chatRunner.reply,
         segments: [{ type: 'tool-call', name: 'read_file', status: 'completed' }],
         usage: { inputTokens: 120, outputTokens: 30 },
       });
@@ -81,14 +82,24 @@ try {
   await scheduler.dispatchDueTasks();
   assert.equal(sends.length, 0, 'future tasks must not run early');
 
-  const due = scheduler.scheduleTask({ instruction: 'Run now', folderPath: workspace });
+  const due = scheduler.scheduleTask({
+    instruction: 'Run now',
+    folderPath: workspace,
+    runAt: new Date(Date.now() - 60_000).toISOString(),
+  });
   await scheduler.dispatchDueTasks();
   await new Promise((resolveWait) => setTimeout(resolveWait, 50));
   assert.equal(sends.length, 1);
   assert.match(sends[0].text, /^<scheduled-task task_id="[^"]+" title="Run now"/);
+  assert.match(sends[0].text, /\n\nRun now\n<\/scheduled-task>$/);
+  assert.doesNotMatch(sends[0].text, /\[silence\]|<request>/);
   assert.equal(sends[0].fromAgent, true);
   assert.equal(sends[0].permissionMode, 'approve_for_me');
   const finished = scheduler.viewTask(due.id);
+  assert.ok(finished.startedAt > due.runAt, 'the task started after its scheduled time');
+  assert.ok(sends[0].text.includes(`run_at="${due.runAt}"`));
+  assert.ok(sends[0].text.includes(`invoked_at="${finished.startedAt}"`));
+  assert.doesNotMatch(sends[0].text, /recurring_job_id|Recurring job ID:/);
   assert.ok(finished.conversationId);
   assert.equal(database.getConversation(finished.conversationId).createdBy, 'agent');
   assert.equal(finished.status, 'completed');
@@ -152,10 +163,97 @@ try {
   scheduler.materializeRecurringJobs(new Date(Date.now() + 120_000));
   assert.equal(scheduler.listTasks({ recurringJobId: bounded.id }).tasks.length, 1, 'the due occurrence before endsAt still runs');
   assert.equal(scheduler.viewRecurringJob(bounded.id).nextRunAt, null, 'no occurrence is scheduled after endsAt');
+  await scheduler.dispatchDueTasks();
+  const recurringRun = sends.at(-1);
+  assert.ok(recurringRun.text.includes(`recurring_job_id="${bounded.id}"`));
+  assert.ok(recurringRun.text.includes(`Recurring job ID: ${bounded.id}`));
+  assert.doesNotMatch(recurringRun.text, /chat_send_prompt|\[silence\]/);
   const extended = scheduler.updateRecurringJob(bounded.id, { endsAt: null });
   assert.equal(extended.endsAt, null);
   assert.ok(extended.nextRunAt);
   scheduler.deleteRecurringJob(bounded.id);
+
+  const origin = database.createConversation({ model: model.id, projectPath: workspace, title: 'Original chat' });
+  const auxiliary = { id: 'test/auxiliary', reasoning: ['high'] };
+  scheduler.getModels = () => [model, auxiliary];
+  const caller = {
+    ...context,
+    conversationId: origin.id,
+    defaultModels: { auxiliary: { modelId: auxiliary.id, reasoningEffort: 'high' } },
+  };
+  const monitorInput = { instruction: 'Watch for confirmation and report its date.', intervalMinutes: 15, maxObservations: 2 };
+  const notify = (changes) => tool('notify_me').execute({ ...monitorInput, ...changes }, caller);
+  for (const maxObservations of [0, 129, 1.5, '2']) await assert.rejects(notify({ maxObservations }), /maxObservations/);
+  for (const intervalMinutes of [2, 4, '15', 90]) await assert.rejects(notify({ intervalMinutes }), /intervalMinutes/);
+  await assert.rejects(notify({ instruction: ' ' }), /instruction/);
+  const supportedIntervals = [3, 5, 15, 30, 60, 180, 360, 1440];
+  assert.deepEqual(tool('notify_me').inputSchema.properties.intervalMinutes.enum, supportedIntervals);
+  for (const intervalMinutes of supportedIntervals) {
+    const before = Date.now();
+    const result = await notify({ intervalMinutes, maxObservations: 128 });
+    const start = Date.parse(result.nextRunAt) - intervalMinutes * 60_000;
+    assert.ok(start >= before && start <= Date.now());
+    scheduler.deleteRecurringJob(result.recurringJobId);
+  }
+
+  async function observe(jobId) {
+    database.updateRecurringJob(jobId, { nextRunAt: new Date(Date.now() - 1000).toISOString() });
+    scheduler.materializeRecurringJobs();
+    const [task] = scheduler.listTasks({ recurringJobId: jobId, status: 'scheduled' }).tasks;
+    await scheduler.dispatchDueTasks();
+    await new Promise((resolveWait) => setImmediate(resolveWait));
+    const observation = scheduler.viewTask(task.id);
+    assert.equal(observation.status, 'completed', observation.error);
+    return observation;
+  }
+
+  const { recurringJobId } = await notify();
+  const beforeChecks = sends.length;
+  chatRunner.reply = '[silence]';
+  const pending = await observe(recurringJobId);
+  assert.equal(pending.output, '[silence]');
+  const first = sends.at(-1);
+  assert.equal(first.model, auxiliary.id);
+  assert.equal(first.reasoningEffort, 'high');
+  assert.equal(first.permissionMode, caller.permissionMode);
+  assert.ok(first.text.includes(`invoked_at="${pending.startedAt}"`));
+  assert.ok(first.text.includes(`Recurring job ID: ${recurringJobId}`));
+  assert.ok(first.text.includes(`Source thread ID: ${origin.id}`));
+  assert.match(first.text, /Observation: 1 of 2/);
+  assert.ok(first.text.includes(`<request>\n${monitorInput.instruction}\n</request>`));
+  assert.match(first.text, /end your recurring job.*chat_send_prompt exactly once/);
+  assert.match(first.text, /do not notify the source thread\..*exactly \[silence\]$/m);
+  assert.equal(scheduler.viewRecurringJob(recurringJobId).monitor.observations, 1);
+  await observe(recurringJobId);
+  assert.match(sends.at(-1).text, /Observation: 2 of 2/);
+  assert.equal(sends.length, beforeChecks + 2, 'no notification on expiry');
+  assert.ok(sends.slice(beforeChecks).every((check) => check.conversationId !== origin.id));
+  chatRunner.reply = 'Done.';
+  assert.equal(database.getRecurringJob(recurringJobId), null);
+
+  const success = await notify();
+  const send = chatRunner.send;
+  const delivered = [];
+  chatRunner.send = async (request) => {
+    if (request.conversationId === origin.id) {
+      delivered.push(request);
+      return { message: { id: 'accepted' } };
+    }
+    const report = (threadId) => tool('chat_send_prompt').execute({ threadId, prompt: 'Confirmed today.' }, {
+      ...context,
+      conversationId: request.conversationId,
+    });
+    await assert.rejects(report(request.conversationId), /originating thread/);
+    await report(origin.id);
+    await assert.rejects(report(origin.id), /no longer accepting/);
+    return send(request);
+  };
+  await observe(success.recurringJobId);
+  assert.equal(delivered.length, 1);
+  assert.match(delivered[0].text, /Confirmed today/);
+  assert.equal(delivered[0].model, origin.model);
+  assert.equal(database.getRecurringJob(success.recurringJobId), null);
+  chatRunner.send = send;
 
   database.updateScheduledTask(due.id, { status: 'running' });
   new TaskScheduler({ getChatRunner: () => null, getModels: () => [model], getPreferences: () => ({}) }).start();

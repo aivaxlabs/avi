@@ -99,8 +99,10 @@ export function BotSettingsDialog({
   const [openFileMenu, setOpenFileMenu] = useState(null);
   const fileMenuRef = useRef(null);
   // BOT.md and routines are edited as drafts and written only with the dialog's Save.
-  const [instructionsDraft, setInstructionsDraft] = useState(() => bot?.instructions ?? '');
-  const [routineDrafts, setRoutineDrafts] = useState(() => (bot?.routines ?? []).map((routine) => ({
+  const [originalInstructions, setOriginalInstructions] = useState(() => bot?.instructions ?? '');
+  const [instructionsDraft, setInstructionsDraft] = useState(originalInstructions);
+  const [originalRoutines] = useState(() => bot?.routines ?? []);
+  const [originalDrafts] = useState(() => originalRoutines.map((routine) => ({
     key: crypto.randomUUID(),
     id: routine.id,
     name: routine.name,
@@ -108,6 +110,9 @@ export function BotSettingsDialog({
     prompt: routine.prompt,
     enabled: routine.enabled !== false,
   })));
+  const [routineDrafts, setRoutineDrafts] = useState(originalDrafts);
+  const routinesChanged = routineDrafts !== originalDrafts;
+  const instructionsChanged = instructionsDraft !== originalInstructions;
   const [queueDrag, setQueueDrag] = useState(null);
   const [scheduleWindowEnabled, setScheduleWindowEnabled] = useState(() => Boolean(
     bot?.activationWindow?.days?.length
@@ -263,14 +268,18 @@ export function BotSettingsDialog({
   const scheduleConflicts = useMemo(() => findScheduleConflicts(routineDrafts), [routineDrafts]);
 
   async function save() {
-    if (!bot) return;
-    // The editor only loads routines Avi could read; saving over an unreadable routines.json would
-    // silently drop the entries it could not load, so the file has to be fixed first.
-    if ((bot.routinesErrors ?? []).length > 0) {
+    if (!bot || saving) return;
+    const workingFolder = draft.workingFolder.trim() || null;
+    const folderChanged = workingFolder !== (bot.workingFolder || null);
+    if (folderChanged && (instructionsChanged || routinesChanged)) {
+      setError('Save Work edits in the original folder before switching folders.');
+      return;
+    }
+    if (routinesChanged && (bot.routinesErrors ?? []).length > 0) {
       setError('routines.json has entries Avi could not read. Open the file and fix them before saving from this window, so they are not discarded.');
       return;
     }
-    if (routineErrors.some(Boolean) || duplicateRoutineIds.size > 0) {
+    if (routinesChanged && (routineErrors.some(Boolean) || duplicateRoutineIds.size > 0)) {
       setError('Fix the highlighted routines before saving.');
       return;
     }
@@ -283,7 +292,7 @@ export function BotSettingsDialog({
         avatarShape: draft.avatarShape,
         avatarColor: draft.avatarColor,
         personality: draft.personality || null,
-        workingFolder: draft.workingFolder.trim() || null,
+        ...(folderChanged ? { workingFolder } : {}),
         model: draft.model,
         reasoningEffort: draft.reasoningEffort || null,
         contextSize: draft.contextSize.trim() ? Number(draft.contextSize) : null,
@@ -299,10 +308,14 @@ export function BotSettingsDialog({
           : { days: [], startMinute: null, endMinute: null },
         priorityAutoContinue: draft.priorityAutoContinue,
       });
-      if (!bot.instructionsError && instructionsDraft !== (bot.instructions ?? '')) {
-        await onSaveInstructions?.(bot.id, instructionsDraft);
+      if (instructionsChanged) {
+        await onSaveInstructions(bot.id, instructionsDraft, originalInstructions);
+        setOriginalInstructions(instructionsDraft);
       }
-      await onSaveRoutines?.(bot.id, resolvedRoutines.map((result) => result.routine));
+      if (routinesChanged) {
+        const routines = resolvedRoutines.map((result) => result.routine);
+        await onSaveRoutines(bot.id, routines, originalRoutines);
+      }
       onClose();
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : String(nextError));

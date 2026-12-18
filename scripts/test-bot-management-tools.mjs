@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -76,7 +77,14 @@ try {
       return { message: { id: `message-${activationRequests.length}` } };
     },
   };
-  botManager = new BotManager();
+  const updates = new EventEmitter();
+  botManager = new BotManager({
+    sendEvent(channel, payload) {
+      if (channel === 'bots:event' && payload.type === 'bots:updated' && payload.botId) {
+        updates.emit(payload.botId);
+      }
+    },
+  });
   botManager.attachChatRunner(chatRunner);
   const context = {
     botManager,
@@ -106,6 +114,55 @@ try {
   assert.equal(created.bot.name, 'Release coordinator');
   assert.equal(created.bot.enabled, false);
   assert.equal(created.bot.permissionMode, 'approve_for_me');
+
+  const readSnapshot = async () => {
+    const { bots } = await tool('bots_list').execute({}, context);
+    return bots.find((bot) => bot.id === created.bot.id);
+  };
+  const initial = await readSnapshot();
+  assert.ok(initial.instructions, 'a disabled bot loads its instructions at creation');
+  const editFile = async (name, contents) => {
+    await Promise.all([
+      once(updates, created.bot.id, { signal: AbortSignal.timeout(5000) }),
+      writeFile(join(initial.dataFolder, name), contents, 'utf8'),
+    ]);
+    return readSnapshot();
+  };
+  const instructions = '# External instructions\n';
+  assert.equal((await editFile('BOT.md', instructions)).instructions, instructions);
+  const routine = {
+    id: 'external-routine',
+    name: 'External routine',
+    cron: '0 0 * * *',
+    prompt: 'Inspect the release notes.',
+  };
+  const edited = await editFile('routines.json', JSON.stringify({ version: 1, routines: [routine] }));
+  assert.equal(edited.instructions, instructions);
+  assert.deepEqual(edited.routines.map((item) => item.id), [routine.id]);
+  assert.deepEqual(edited.routinesErrors, []);
+  assert.equal(edited.enabled, false);
+  assert.equal(activationRequests.length, 0);
+
+  await botManager.updateBotConfig(created.bot.id, { workingFolder: join(resolvedProfile, 'other') });
+  assert.equal((await readSnapshot()).instructions, initial.instructions);
+  await botManager.updateBotConfig(created.bot.id, { workingFolder: workspace });
+  assert.equal((await readSnapshot()).instructions, instructions);
+  const fiveRoutines = Array.from({ length: 5 }, (_, index) => ({ ...routine, id: `routine-${index}` }));
+  await botManager.saveBotRoutines(created.bot.id, fiveRoutines, edited.routines);
+  const revised = 'Updated instructions.\n'.repeat(500);
+  await botManager.saveBotInstructions(created.bot.id, revised, instructions);
+  await assert.rejects(botManager.saveBotRoutines(created.bot.id, [], []), /routines.json changed/);
+  await assert.rejects(botManager.saveBotInstructions(created.bot.id, '', instructions), /BOT.md changed/);
+  const reopened = await readSnapshot();
+  assert.equal(reopened.instructions, revised);
+  assert.equal(reopened.routines.length, 5);
+  assert.equal(botManager.describeInvocationBot(created.bot.conversationId).instructions, revised);
+  assert.equal(await readFile(join(initial.dataFolder, 'BOT.md'), 'utf8'), revised);
+  const savedAgenda = JSON.parse(await readFile(join(initial.dataFolder, 'routines.json'), 'utf8'));
+  assert.equal(savedAgenda.routines.length, 5);
+  await botManager.saveBotRoutines(created.bot.id, [], reopened.routines);
+  await botManager.saveBotInstructions(created.bot.id, initial.instructions, revised);
+
   assert.equal(tool('bots_create').inputSchema.properties.permissionMode, undefined);
   assert.equal(tool('bots_update').inputSchema.properties.changes.properties.permissionMode, undefined);
   const botCount = botManager.describeBots().length;

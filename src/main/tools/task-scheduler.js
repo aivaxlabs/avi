@@ -27,6 +27,54 @@ function withDefaults(input, { workspacePath, model, reasoningEffort, permission
   };
 }
 
+const intervals = [3, 5, 15, 30, 60, 180, 360, 1440];
+const intervalLabels = intervals.map((minutes) => minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`);
+
+export const notifyMeTool = {
+  name: 'notify_me',
+  description: 'Monitor a condition of unknown duration in the background instead of sleeping in this turn. Returns immediately. An auxiliary model checks after each interval. Once the condition is confirmed, it notifies this thread once and ends its recurring job. Stops silently at the limit.',
+  canEditFile: false,
+  canPerformDestructiveActions: true,
+  inputSchema: {
+    type: 'object',
+    properties: {
+      instruction: {
+        type: 'string',
+        minLength: 1,
+        description: 'Self-contained instructions: where to look, what confirms success, and what to report back. Each check starts in a fresh thread.',
+      },
+      maxObservations: { type: 'integer', minimum: 1, maximum: 128 },
+      intervalMinutes: {
+        type: 'integer',
+        enum: intervals,
+        description: `Minutes between checks: ${intervalLabels.join(', ')}.`,
+      },
+    },
+    required: ['instruction', 'maxObservations', 'intervalMinutes'],
+    additionalProperties: false,
+  },
+  execute: async ({ instruction, maxObservations, intervalMinutes }, context) => {
+    if (typeof instruction !== 'string' || !instruction.trim()) throw new Error('instruction is required.');
+    if (!Number.isInteger(maxObservations) || maxObservations < 1 || maxObservations > 128) {
+      throw new Error('maxObservations must be an integer between 1 and 128.');
+    }
+    if (!intervals.includes(intervalMinutes)) throw new Error(`intervalMinutes must be one of ${intervals.join(', ')}.`);
+    const auxiliary = context.defaultModels?.auxiliary;
+    const job = requireScheduler(context.chatRunner).createMonitor({
+      instruction,
+      folderPath: context.workspacePath,
+      model: auxiliary?.modelId ?? context.model,
+      reasoningEffort: auxiliary ? auxiliary.reasoningEffort : context.reasoningEffort,
+      permissionMode: context.permissionMode,
+    }, {
+      threadId: context.conversationId,
+      intervalMinutes,
+      maxObservations,
+    });
+    return { recurringJobId: job.id, nextRunAt: job.nextRunAt, intervalMinutes, maxObservations };
+  },
+};
+
 export const taskSchedulerTools = [
   {
     name: 'task_scheduler_schedule_task',

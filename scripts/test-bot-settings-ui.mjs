@@ -100,11 +100,22 @@ window.__test.remount = () => {
   rootNode.render(<SettingsPage key={window.__test.renderKey} {...settingsProps} />);
 };
 window.__test.botSaves = [];
+window.__test.work = { instructions: 'Keep this line.\\nDelete this rule.', routines: [] };
+window.__test.fileWrites = [];
+window.__test.loadMonaco = () => import('/src/renderer/lib/monaco.js');
 window.__test.mountBot = (permissionMode) => {
   window.__test.renderKey += 1;
   rootNode.render(<BotSettingsDialog
     key={window.__test.renderKey}
-    bot={{ id: 'permission-test', name: 'Permission test', model: 'test:model', permissionMode }}
+    bot={{ id: 'permission-test', name: 'Permission test', model: 'test:model', permissionMode, ...window.__test.work }}
+    onSaveInstructions={async (_, instructions) => {
+      window.__test.fileWrites.push('instructions');
+      window.__test.work.instructions = instructions;
+    }}
+    onSaveRoutines={async (_, routines) => {
+      window.__test.fileWrites.push('routines');
+      window.__test.work.routines = routines;
+    }}
     models={[{ id: 'test:model', name: 'Test model' }]}
     onClose={() => {}}
     onSave={async (config) => { window.__test.botSaves.push(config); }}
@@ -323,6 +334,50 @@ const checks = `(async () => {
   button('Save bot').click();
   await wait(() => window.__test.botSaves.length === 3, 'read-only save');
   check('Bot can use Read-only', window.__test.botSaves[2].permissionMode === 'read_only');
+  check('Profile saves leave both files untouched', window.__test.fileWrites.length === 0);
+  return results;
+})()`;
+
+const workChecks = `(async () => {
+  const results = [];
+  const check = (name, value) => results.push({ name, pass: Boolean(value) });
+  const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === text);
+  const wait = async (predicate, label) => {
+    for (let index = 0; index < 200; index += 1) {
+      if (predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error('UI timeout: ' + label);
+  };
+  const { monaco } = await window.__test.loadMonaco();
+  const openWork = async () => {
+    window.__test.mountBot('read_only');
+    await wait(() => document.querySelector('#bot-settings-tab-profile')?.getAttribute('aria-selected') === 'true', 'fresh dialog');
+    document.querySelector('#bot-settings-tab-work').click();
+    await wait(() => document.querySelector('[aria-label="Edit BOT.md"]'), 'Work tab');
+  };
+  await openWork();
+  document.querySelector('[aria-label="Edit BOT.md"]').click();
+  await wait(() => monaco.editor.getModels().length, 'open instructions');
+  monaco.editor.getModels()[0].setValue('Keep this line.');
+  await wait(() => button('Apply') && !button('Apply').disabled, 'edit instructions');
+  button('Apply').click();
+  await wait(() => !document.querySelector('.long-text-dialog'), 'apply instructions');
+  button('Save bot').click();
+  await wait(() => window.__test.work.instructions === 'Keep this line.', 'save instructions');
+  check('An empty agenda is not written on instruction edits', window.__test.fileWrites.join() === 'instructions');
+
+  window.__test.work.routines = Array.from({ length: 5 }, (_, index) => ({
+    id: 'routine-' + index, name: 'Daily ' + index, cron: '0 ' + index + ' * * *', prompt: 'Test', enabled: true,
+  }));
+  await openWork();
+  check('Reopened instructions show one line', document.querySelector('[aria-label="Edit BOT.md"]').textContent === '1 line');
+  const fifth = document.querySelector('[aria-label="Enable routine 5"]');
+  fifth.click();
+  await wait(() => !fifth.checked, 'change fifth routine');
+  button('Save bot').click();
+  await wait(() => window.__test.fileWrites.length === 2, 'save routines');
+  check('Editing the fifth routine preserves all five', window.__test.work.routines.length === 5 && !window.__test.work.routines[4].enabled);
 
   return results;
 })()`;
@@ -356,11 +411,14 @@ app.whenReady().then(async () => {
     testWindow = new BrowserWindow({ show: false, width: 1280, height: 900, webPreferences: { backgroundThrottling: false } });
     testWindow.webContents.on('console-message', (_event, _level, message) => console.log(message));
     await testWindow.loadURL(`http://127.0.0.1:${server.httpServer.address().port}/__bot-settings`);
-    const results = await testWindow.webContents.executeJavaScript(checks, true);
+    const workOnly = process.argv.includes('--work-only');
+    const results = workOnly ? [] : await testWindow.webContents.executeJavaScript(checks, true);
+    results.push(...await testWindow.webContents.executeJavaScript(workChecks, true));
     for (const result of results) {
       console.log(`${result.pass ? 'PASS' : 'FAIL'} ${result.name}`);
       assert.equal(result.pass, true);
     }
+    if (workOnly) return;
     await testWindow.webContents.executeJavaScript(`(async () => {
       window.__test.mode = 'success';
       window.__test.remount();

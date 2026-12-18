@@ -11,7 +11,7 @@ Each task and job stores its folder (default `$HOME`), model, reasoning effort, 
 
 ## Runs and results
 
-A due task starts in a new agent-created thread in its folder. The instruction arrives in a `<scheduled-task>` envelope that tells the model nobody is watching. The task page shows the status (Scheduled, Running, Completed, Failed, Cancelled), the final model output or error, and stats: duration, input/output/total tokens, and tool calls. **Open thread** opens the run's thread.
+A due task starts in a new agent-created thread in its folder. The `<scheduled-task>` envelope distinguishes the scheduled time (`run_at`) from the actual start (`invoked_at`), both in UTC. The agent also sees the local start date and time with the UTC offset and, for recurring runs only, the recurring job ID (`recurring_job_id`). The task page shows the status (Scheduled, Running, Completed, Failed, Cancelled), the final model output or error, and stats: duration, input/output/total tokens, and tool calls. **Open thread** opens the run's thread.
 
 These threads are hidden from the Sidebar by default like other agent-created threads, but appear automatically when they need you, for example a pending approval or question, or a failed run.
 
@@ -22,6 +22,12 @@ Behavior to know:
 - A task still running when Avi closes is marked Failed.
 - Cancelling a running task stops its thread. Deleting a recurring job cancels its unstarted tasks and keeps finished ones.
 - The scheduler does not start when Avi runs with `--inactive-bots`.
+
+## Waiting for a result
+
+Ask Avi to watch for a specific event, such as a reply confirming an order cancellation. In a regular chat with **Approve for me** or **Full access**, `notify_me` schedules a recurring check without keeping the turn open. You can pause or delete it under **Scheduled jobs**.
+
+The first check runs after the selected interval (3, 5, 15 or 30 minutes, or 1, 3, 6 or 24 hours). Each check uses a fresh thread with the original folder and permission mode, and the Auxiliary model or, if unset, the calling model. Avi sends the result back to the original chat only when the condition is confirmed. If you see `[silence]` in a check’s history, the condition was not confirmed and no notification was requested. The job is removed after delivery or silently after 1–128 attempts. Started checks count even if they fail; skipped occurrences do not.
 
 ## Agents
 
