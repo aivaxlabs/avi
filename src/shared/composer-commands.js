@@ -1,3 +1,10 @@
+export const snoozeMinutes = [3, 5, 10];
+export const delayOptions = [...snoozeMinutes, 30, 60, 120, 240, 360, 720].map((minutes) => ({
+  id: `delay-${minutes}`,
+  value: minutes,
+  label: minutes < 60 ? `${minutes} minutes` : minutes === 60 ? '1 hour' : `${minutes / 60} hours`,
+}));
+
 export const composerCommands = [
   {
     id: 'ultra',
@@ -22,6 +29,11 @@ export const composerCommands = [
     name: 'pursuit',
     description: 'Combine Goal and Ultra to pursue an objective with a team of agents',
     availableInBot: false,
+  },
+  {
+    id: 'delay',
+    name: 'delay',
+    description: 'Send this prompt after a delay',
   },
   {
     id: 'efforts',

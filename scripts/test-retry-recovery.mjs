@@ -266,7 +266,7 @@ try {
         { type: 'tool-call', key: 'round:0:done', callId: 'done', name: 'confirmed_tool', argumentsText: '{}', resultText: 'CONFIRMED', status: 'completed', sequence: 2,
           mediaContent: [{ type: 'image_url', image_url: { path: imagePath } }] },
         { type: 'provider-continuation', round: 0, model: changedModel ? 'other:model' : model.id, interface: model.interface, items: continuation, sequence: 3 },
-        { type: 'tool-call', key: 'round:1:pending', callId: 'pending', name: 'pending_tool', argumentsText: JSON.stringify({ __invocation_goal: 'Finish pending work', __requires_human_approval: false }), sequence: 4 },
+        { type: 'tool-call', key: 'round:1:pending', callId: 'pending', name: 'pending_tool', argumentsText: JSON.stringify({ invocation_goal: 'Finish pending work', requires_human_approval: false }), sequence: 4 },
         { type: 'error', code: 'invalid_prompt', text: 'Simulated provider rejection', sequence: 5 },
       ],
     });

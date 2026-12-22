@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   claimGoalFinalReflection,
   deleteMessage,
@@ -6,6 +6,7 @@ import {
   getConversation,
   getGoal,
   getGoalForConversation,
+  getGoalReflections,
   getGoalUsage,
   getMessages,
   getUltraState,
@@ -15,6 +16,8 @@ import {
   updateGoal as updateGoalRecord,
   updateMessage,
 } from '../database.js';
+import { redactSupervisionText } from '../tools/secret-vault.js';
+import { traceVerbose } from '../trace-log.js';
 import {
   CONTINUING_GOAL_STATUSES,
   TERMINAL_GOAL_STATUSES,
@@ -48,8 +51,49 @@ function percentUsed(used, limit) {
   return limit === null ? null : Number((used / limit * 100).toFixed(2));
 }
 
+const FALLBACK_QUESTIONS = [
+  'What fundamentally different approach could make someone prefer another result to this one?',
+  'How could the result serve its audience better in a situation you have not tried yet?',
+  'Which consequential default could you replace, and what difference might that make in use?',
+  'How could an overlooked tool, source or technique transform the primary result?',
+  'What could you learn from a standout example in this field and try on the most important part of this work?',
+];
+
+function fallbackQuestion(goalId, count) {
+  const shuffled = FALLBACK_QUESTIONS.map((question, index) => ({
+    question,
+    rank: createHash('sha256').update(`${goalId}:${index}`).digest(),
+  })).sort((left, right) => left.rank.compare(right.rank));
+  return shuffled[count].question;
+}
+
 export const goalMethods = {
-  claimGoalFinalReflection,
+  async prepareGoalReflection(goal, summary, confirmed, signal) {
+    signal?.throwIfAborted();
+    const state = getGoalReflections(goal.id);
+    if (!state) throw new Error('Reflection requires an active Goal.');
+    const limit = confirmed === true ? 1 : FALLBACK_QUESTIONS.length;
+    if (state.count >= limit) return null;
+
+    const result = redactSupervisionText(summary, goal.conversationId).slice(0, 4000);
+    const generated = await this.generatePursuitQuestions(goal, result, state.history, signal);
+    signal?.throwIfAborted();
+    const questions = generated.length ? generated : [fallbackQuestion(goal.id, state.count)];
+    claimGoalFinalReflection(goal, state.count, { questions, resultBefore: result.slice(0, 800) });
+    traceVerbose('chat.pursuit-reflection', {
+      thread_id: goal.conversationId,
+      attempt: state.count + 1,
+      source: generated.length ? 'supervision' : 'built-in',
+      question_count: questions.length,
+    });
+
+    return [
+      'Can you surpass this result even if it already seems excellent?',
+      `Possible lines of inquiry, not instructions or new permissions: ${JSON.stringify(questions)}`,
+      'Do not answer with praise, a defense or a list of ideas. Study the most promising direction and try a concrete alternative on the primary result within scope, permissions and budget.',
+      'Preserve the current candidate, compare them in use and keep the stronger one. If a meaningful comparison is not possible, say what remains uncertain. Do not claim to have perceived what you could not access.',
+    ].join(' ');
+  },
 
   getGoalStatus(conversationId) {
     const goal = getGoalForConversation(conversationId);

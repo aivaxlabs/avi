@@ -6,6 +6,7 @@ import {
 import { basename, join } from 'node:path';
 import { INSTRUCTION_FILE_PATTERN, clearContextCaches, hasSpecializedAgents } from '../context-injection.js';
 import { effectiveMediaSizeLimit } from '../../shared/attachments.js';
+import { resolveToolInvocationMeta } from '../../shared/invocation-meta.js';
 import {
   answerTextFromTextualBlocks,
   executionPlansFromTextualBlocks,
@@ -41,9 +42,9 @@ import { StreamAccumulator } from '../streaming.js';
 import { ENABLE_TOOLS_NAME, applyPassiveToolGroups } from '../tools/passive-groups.js';
 import { composeToolsWithPlugins } from '../tool-composition.js';
 import { mapToolCalls } from '../tool-concurrency.js';
-import { parseToolInvocation } from '../tools/invocation.js';
+import { declaredToolInputSchema, parseToolInvocation } from '../tools/invocation.js';
 import { setDirectoryTool } from '../tools/quick-chat.js';
-import { redactSecrets, resolveSecretPlaceholders } from '../tools/secret-vault.js';
+import { redactSecrets, resolveSecretPlaceholders, withAttachedSecrets } from '../tools/secret-vault.js';
 import {
   minifyToolOutputJson,
   toolOutputLimitForTool,
@@ -847,7 +848,7 @@ export const runLoopMethods = {
         try {
           turn = pendingRound ?? await this.withThreadCapacity(conversationId, controller.signal, () => selection.provider.stream({
             model: selection.model,
-            messages,
+            messages: withAttachedSecrets(messages, conversationId),
             tools: modelTools,
             toolHistory,
             reasoningEffort,
@@ -1187,11 +1188,12 @@ export const runLoopMethods = {
             if (!args || typeof args !== 'object' || Array.isArray(args)) {
               throw new Error('Tool arguments must be a JSON object.');
             }
+            const metaNames = resolveToolInvocationMeta(tool);
             if (!invocationGoal) {
-              throw new Error('Tool arguments must include __invocation_goal.');
+              throw new Error(`Tool arguments must include ${metaNames.invocationGoal}.`);
             }
             if (typeof requiresHumanApproval !== 'boolean') {
-              throw new Error('Tool arguments must include __requires_human_approval as a boolean.');
+              throw new Error(`Tool arguments must include ${metaNames.requiresHumanApproval} as a boolean.`);
             }
             if (!tool) throw new Error(`Unknown client-side tool: ${toolCall.name}.`);
             if (
@@ -1212,7 +1214,7 @@ export const runLoopMethods = {
               tool: {
                 name: tool.name,
                 description: tool.description,
-                inputSchema: tool.inputSchema,
+                inputSchema: declaredToolInputSchema(tool),
                 pluginId: tool.pluginId ?? null,
                 isMcp: isMcpTool,
               },
@@ -1458,6 +1460,7 @@ export const runLoopMethods = {
                     )
                   : value);
             }
+            output = redactSecrets(output, conversationId, { attachmentsOnly: true });
             output = await this.afterToolExecute({
               tool: {
                 name: tool.name,
@@ -1476,8 +1479,8 @@ export const runLoopMethods = {
             if (typeof output !== 'string') output = JSON.stringify(output);
           } catch (error) {
             isError = true;
-            toolError = error instanceof Error ? error.message : String(error);
-            const errorMessage = error instanceof Error ? error.message : String(error);
+            const errorMessage = redactSecrets(error instanceof Error ? error.message : String(error), conversationId, { attachmentsOnly: true });
+            toolError = errorMessage;
             // MCP servers report schema violations as JSON-RPC InvalidParams (-32602), often only inside the error text.
             const invalidInvocation = validatingInvocation
               || error?.code === 'VALIDATION_FAILED'
@@ -1521,7 +1524,7 @@ export const runLoopMethods = {
             duration_ms: toolStartedAt === null ? null : Date.now() - toolStartedAt,
           });
           if (toolError) {
-            traceError('tool.error', { ...toolDetails, error: toolError });
+            traceError('tool.error', { ...toolDetails, error: redactSecrets(toolError, conversationId) });
           } else {
             traceVerbose('tool.completed', toolDetails);
           }

@@ -28,6 +28,8 @@ Hovering over a conversation shows its details. The **Folder** field displays on
 
 ## Conversation area
 
+Chat and Quick Chat skip updates that lack a message or its ID and continue displaying subsequent messages.
+
 The center area displays messages, reasoning, and tool traces when **Chat reasoning traces** is set to **Visible**. File, image, audio, and PDF support depends on the capabilities declared by the selected model. Chats open at the end of the conversation. Avi loads recent history first and fetches older pages as you scroll upward, including in an opened auxiliary thread.
 
 The first completed answer with text after its last tool call stays visible above late messages from bots, other threads, or sub-agents. Those messages and the assistant’s follow-up replies appear below the answer, not in **Worked for**. An automatic follow-up to a late agent report does not jump to the end if you have scrolled up.
@@ -39,6 +41,8 @@ An expanded reasoning and tool block is at most 150 px tall. Longer blocks scrol
 From the second message you send, **message markers** appear as small ticks floating on the left edge of the conversation, one per message you sent. Hover or focus a tick to highlight it and preview the message; click it to jump there, loading older history when needed. With more than 15 messages, the markers show the first 5 and the last 10, separated by a gap.
 
 The built-in `get_chat_attachments` tool returns local paths and stable `attachmentIndex` values for images, audio, and videos attached by the user in the current chat. When an attachment exists only in the model inference payload, Avi first materializes it under managed temporary storage. The returned `temporary` and `materialized` fields identify temporary files and copies created by the current call. Temporary copies can be removed from **Settings → Maintenance → Archive → Delete temporary storage**.
+
+When a response fails, the alert shows the error type, message and number of automatic retries, excluding the first request. **Show details** reveals the full error JSON or the recorded error segment for plain-text failures. **Try again** stays outside the alert.
 
 Message actions may retry or resume a response, fork from a point in history, undo recorded file edits, open `:fileref{path="src/file.js"}` references (`./` is optional), or implement a completed Plan. **Try again** remains hidden while the current thread is actively running, then becomes available if generation fails, Avi closes, or the app crashes, regardless of side chats or sub-agents. After **Stop** finishes, the interrupted response can also be resumed. Recovery uses the interrupted prompt even if MCP initialization had not finished, or its checkpoint if context compaction already covered it. Confirmed tool results and media are preserved; tools with no recorded result may execute again. Live runtime state—not persisted message status—controls execution indicators. If recovery cannot start, Avi displays the error instead of silently ignoring the click. A provider may still reject the retried request; **Try again** does not bypass provider restrictions.
 
@@ -67,6 +71,10 @@ In windows 700 px wide or narrower, the auxiliary panel and the Inbox panel open
 
 ### Files
 
+**Edited files** and the chat total count only added and removed lines. For example, inserting four lines near the top and four near the bottom shows `+8 -0`, regardless of how many lines separate the edits.
+
+Open a file from **Edited files** or choose **View diff** in the file tree to see the same numbered rows and change map as in **Git Review**. Click a colored marker to jump to a change. Use the arrows to reveal surrounding lines or click the hidden line count to show the entire section.
+
 Opening a diff highlights its file in the sidebar and expands any parent folders. When the file is not visible in the tree, Files lists it under **Current diff**. Select text in a preview or diff, choose **Annotate**, and then **Add to chat** to put the excerpt and comment in the composer without sending a message.
 
 In both **Files** and **Git Review**, drag the divider beside the file list to resize it. You can also focus **Resize file list** with Tab and use the arrow keys. In narrow panels, Files switches between the list and the preview.
@@ -85,6 +93,8 @@ Discard removes the selected staged, unstaged, and untracked changes after confi
 
 ## Composer
 
+Use **+ → Attach Secret** to supply one or more [conversation-only credentials](Secret%20Vault.md#attach-a-secret-to-one-conversation). New secret values are excluded from saved drafts.
+
 Before a thread exists, the composer keeps one draft per working folder: text, attachments, model, reasoning effort, permission mode, and Plan/Goal/Ultra selection (with Goal and Ultra shown together as Pursuit) survive switching threads, tabs, or restarting Avi, and selecting that folder again restores them. Attachments are references to the original files, not copies; an attachment whose file was moved or deleted is removed when the draft is reopened. The same rule applies to unsent thread attachments.
 
 Choose **Pursuit** from the composer’s **+** menu or type `/pursuit` to select Pursuit mode. It combines Goal and Ultra; enabling Goal and Ultra separately in either order also shows one **Pursuit** chip. Select that chip’s **×** to remove both modes from the draft. If a Goal is already active or paused, exiting Pursuit keeps the Goal and only turns Ultra off.
@@ -101,6 +111,11 @@ With GPT-6.3 Astra on OpenAI Subscription or a [configured Responses model](Addi
 
 - **Queue** keeps the message for a later turn.
 - **Steer** prioritizes the message at the next safe execution boundary.
+- **Delayed** holds a prompt until its timer ends. Choose `/delay`, select 3, 5, 10 or 30 minutes, or 1, 2, 4, 6 or 12 hours, then press Send to start the countdown. Click the delay chip before sending to remove it.
+
+Under **Delayed**, open **… → Snooze** to add 3, 5 or 10 minutes to the countdown. **Send now** clears the timer and sends just this prompt, interrupting any active turn.
+
+Use the trash button to cancel or **… → Edit message** to cancel and return the text and attachments to the composer. Choose `/delay` again to reschedule. If the assistant is busy at delivery time, the prompt joins **Queue** without interrupting it. Avi checks overdue prompts when reopened. Archived chats wait until restored.
 
 Choose the default behavior in **Settings → General → Message delivery mode**. `Enter` uses the configured behavior and `Ctrl+Enter` uses the opposite. Pending messages can be reordered or canceled.
 
@@ -114,15 +129,17 @@ Badges below a pending message show only what changes at that point: model, reas
 
 ### Commands and mentions
 
-Type `/` to open Avi actions and workflows, or `$` to open skills. These selectors open only at the start of the message or after whitespace, so paths and other inline `/` characters do not interrupt writing. Selecting a workflow attaches a context marker that identifies its absolute file path from the available command catalog; selecting a skill attaches its usual context marker. The accompanying message supplies the actual task.
+Type `/` to open Avi actions and workflows, or `$` to open skills. These selectors open only at the start of the message or after whitespace, so paths and other inline `/` characters do not interrupt writing. Selected workflows and skills stay highlighted in the draft. Built-in actions still run when selected.
 
-Type `@` at the start of the message or after whitespace to mention an enabled global or project MCP server, a file or directory under the current project, or optional `@thread` and `@memory` context. Workspace paths are fuzzy-matched from an asynchronous in-memory index that refreshes after five minutes; selecting a result adds a removable context chip without changing the surrounding message text.
+Type `@` at the start of the message or after whitespace to mention an enabled global or project MCP server, a file or directory under the current project, or optional `@thread` and `@memory` context. Workspace paths are fuzzy-matched from an asynchronous in-memory index that refreshes after five minutes. Selected mentions stay highlighted like workflows and skills.
+
+Press Backspace just after a highlight to remove the whole reference and its context. For example, `/code-review check @file.cs with $unslop-ui` stays in the conversation as written. Avi adds the resolved paths to the model’s context without showing separate attachment cards.
 
 Use Up and Down to move through the picker. The list scrolls to keep the highlighted result visible without moving focus out of the composer. Press Tab or Enter to select it, or Escape to close the picker.
 
 ## Local files and terminals
 
-Click a `file:///` link or a file reference to preview it in Files. Absolute paths and file URLs require confirmation before access. Right-click a file reference or an item in **Edited files** for **Open**, **Copy path**, and **Open in explorer**; Open retains the file preview or edit diff. The menus support arrow keys and Escape. Explorer reveals the physical target when the workspace uses symbolic links.
+Click a `file:///` link or a file reference to preview it in Files. Avi recognizes absolute paths and file URLs inside the current project or its linked workspace folders. Files shows the workspace folder name even when a review uses the physical path. External or unverified paths still require confirmation. Right-click a file reference or an item in **Edited files** for **Open**, **Copy path**, and **Open in explorer**; Open retains the file preview or edit diff. The menus support arrow keys and Escape. Explorer reveals the physical target when the workspace uses symbolic links.
 
 Use **Open in terminal** on a sidebar folder to start the configured interactive shell in that folder. The terminal stays open for commands.
 
@@ -164,7 +181,11 @@ Ultra persists on the conversation and requires a model-driven production, indep
 
 Pursuit can take hours or days. It has no minimum duration or required number of alternatives. The agent is instructed to preserve useful observations and the next experiment in the shared context, respect your scope, approvals and budgets, and stop when the requested result is verified and no concrete, worthwhile improvement remains within those limits.
 
-**Final Reflection** gives the Pursuit agent a short, built-in prompt to critique the result itself before finishing. When reflecting, `update_goal_status` returns only `The Goal is still active.` After all results in that round arrive, Avi adds the self-critique prompt as a separate `user`-role message to the model context; Avi generates it, so it is neither new human input nor a visible chat message attributed to you. The agent decides whether to refine the result or confirm completion in the next round. No auxiliary model or user reply is needed. After five reflections, the next valid completion succeeds without confirmation. The count survives edits, pauses, reactivation and app restarts.
+**Final Reflection** asks the Pursuit agent to try to surpass its best result, even if it has found no defects. For example, it might compare two performances of the same passage before choosing a narration. The agent is asked to preserve the original, try a promising alternative within your constraints and keep the stronger result.
+
+If you set a **Supervision model** in Settings → Models, each reflection can make one additional model request. Avi sends the initial request or Goal specification, relevant Ultra context, recent tool names, purposes and statuses, the agent’s result summary and earlier reflections for this Goal. The supervisor proposes up to three questions. It has no tools and does not decide whether to finish. If it is unset, unavailable or returns no usable new questions, Avi uses a built-in question.
+
+The reflection appears only in model context, not as a message from you. No reply is required. The agent can confirm completion after the first reflection or request another direction. After five reflections, the next valid completion succeeds without confirmation. The count and question history persist per Goal across pauses and restarts.
 
 When the scout identifies a meaningful choice, **Exploring alternatives** runs two independent, tool-free requests to the auxiliary model in parallel. **Comparing alternatives** weighs their benefit, risks and cost before execution. This can add three auxiliary calls within the scout timeout. Routine tasks skip this step. The recommendation is advisory; if comparison fails, Avi keeps the scout findings.
 

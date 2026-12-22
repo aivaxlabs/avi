@@ -23,7 +23,7 @@ import {
   relative,
   resolve,
 } from 'node:path';
-import { defaultMediaSizeLimit, mediaSizeLimitOptions } from '../shared/attachments.js';
+import { defaultMediaSizeLimit, isInlineContext, mediaSizeLimitOptions, withInlineContext } from '../shared/attachments.js';
 import { questionAfkTimeoutOptions } from '../shared/questions.js';
 import { answerTextFromTextualBlocks } from '../shared/textual-blocks.js';
 import { normalizeDefaultModels } from './default-models.js';
@@ -487,6 +487,7 @@ db.exec(`
     resumed_at TEXT,
     result_summary TEXT,
     final_reflection_count INTEGER NOT NULL DEFAULT 0,
+    final_reflections TEXT NOT NULL DEFAULT '[]',
     token_limit INTEGER,
     time_limit_ms INTEGER,
     tokens_transacted INTEGER,
@@ -581,6 +582,9 @@ if (!recurringJobColumns.includes('monitor')) db.exec('ALTER TABLE recurring_job
 const goalColumns = db.prepare("PRAGMA table_info('goals')").all().map((column) => column.name);
 if (!goalColumns.includes('token_limit')) db.exec('ALTER TABLE goals ADD COLUMN token_limit INTEGER');
 if (!goalColumns.includes('time_limit_ms')) db.exec('ALTER TABLE goals ADD COLUMN time_limit_ms INTEGER');
+if (!goalColumns.includes('final_reflections')) {
+  db.exec("ALTER TABLE goals ADD COLUMN final_reflections TEXT NOT NULL DEFAULT '[]'");
+}
 if (!goalColumns.includes('final_reflection_count')) {
   if (goalColumns.includes('final_reflection_requested')) {
     db.exec('ALTER TABLE goals RENAME COLUMN final_reflection_requested TO final_reflection_count');
@@ -676,6 +680,13 @@ if (db.prepare("PRAGMA table_info('messages')").all().find((column) => column.na
       ON messages(conversation_id, created_at);
     COMMIT;
   `);
+}
+if (!messageColumns.some((column) => column.name === 'deliver_at')) {
+  db.exec('ALTER TABLE messages ADD COLUMN deliver_at TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_messages_delivery ON messages(deliver_at) WHERE deliver_at IS NOT NULL');
+if (!db.prepare("PRAGMA table_info('conversation_composer_states')").all().some((column) => column.name === 'delay_minutes')) {
+  db.exec('ALTER TABLE conversation_composer_states ADD COLUMN delay_minutes INTEGER');
 }
 // `updated_at` is stored after the large message columns, so reading it from the table walks every
 // overflow page of the row. The latest-message joins read it from this index instead, and name it
@@ -924,7 +935,33 @@ const historyFromMessage = `
     )
 `;
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS attached_secrets (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    token TEXT NOT NULL,
+    message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+    label TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    encrypted BLOB NOT NULL,
+    PRIMARY KEY (conversation_id, token)
+  );
+  CREATE INDEX IF NOT EXISTS attached_secret_message ON attached_secrets(message_id);
+`);
+
 const statements = {
+  attachSecret: db.prepare('INSERT INTO attached_secrets VALUES (?, ?, ?, ?, ?, ?)'),
+  reattachSecret: db.prepare(`
+    UPDATE attached_secrets SET message_id = ?
+    WHERE conversation_id = ? AND token = ? AND message_id IS NULL RETURNING label
+  `),
+  attachedSecretHints: db.prepare(`
+    SELECT s.token, s.label, s.hint FROM attached_secrets s JOIN messages m ON m.id = s.message_id
+    WHERE s.conversation_id = ? AND m.status NOT IN ('queued', 'steered') ORDER BY s.rowid
+  `),
+  attachedSecretValue: db.prepare(`
+    SELECT s.encrypted FROM attached_secrets s JOIN messages m ON m.id = s.message_id
+    WHERE s.conversation_id = ? AND s.token = ? AND m.status NOT IN ('queued', 'steered')
+  `),
   setValue: db.prepare(`
     INSERT INTO session_values (key, value, updated_at)
     VALUES (@key, @value, @updatedAt)
@@ -967,14 +1004,24 @@ const statements = {
       AND conversation_id = @conversationId
   `),
   goalRequest: db.prepare(`
-    SELECT id FROM messages
+    SELECT id, substr(content, 1, 8000) AS content FROM messages
     WHERE conversation_id = ? AND goal_id = ? AND role = 'user'
       AND hidden = 0 AND from_agent = 0 AND status = 'sent'
     ORDER BY created_at, rowid LIMIT 1
   `),
+  goalReflectionSteps: db.prepare(`
+    SELECT segments FROM messages
+    WHERE conversation_id = ? AND goal_id = ? AND role = 'assistant' AND hidden = 0
+    ORDER BY created_at DESC, rowid DESC LIMIT 32
+  `),
+  goalReflections: db.prepare(`
+    SELECT final_reflection_count AS count, final_reflections AS history
+    FROM goals WHERE id = ? AND status = 'active'
+  `),
   claimGoalFinalReflection: db.prepare(`
-    UPDATE goals SET final_reflection_count = final_reflection_count + 1
-    WHERE id = ? AND status = 'active' AND final_reflection_count < ?
+    UPDATE goals SET final_reflection_count = final_reflection_count + 1,
+      final_reflections = json_insert(final_reflections, '$[#]', json(?))
+    WHERE id = ? AND status = 'active' AND revision = ? AND final_reflection_count = ?
     RETURNING final_reflection_count
   `),
   getGoal: db.prepare('SELECT * FROM goals WHERE id = ?'),
@@ -1249,10 +1296,10 @@ const statements = {
   upsertComposerState: db.prepare(`
     INSERT INTO conversation_composer_states (
       conversation_id, permission_mode, model, reasoning_effort, work_mode,
-      ultra_mode, draft_text, attachments, updated_at
+      ultra_mode, draft_text, delay_minutes, attachments, updated_at
     ) VALUES (
       @conversationId, @permissionMode, @model, @reasoningEffort, @workMode,
-      @ultraMode, @draftText, @attachments, @updatedAt
+      @ultraMode, @draftText, @delayMinutes, @attachments, @updatedAt
     )
     ON CONFLICT(conversation_id) DO UPDATE SET
       permission_mode = excluded.permission_mode,
@@ -1261,6 +1308,7 @@ const statements = {
       work_mode = excluded.work_mode,
       ultra_mode = excluded.ultra_mode,
       draft_text = excluded.draft_text,
+      delay_minutes = excluded.delay_minutes,
       attachments = excluded.attachments,
       updated_at = excluded.updated_at
   `),
@@ -1560,18 +1608,19 @@ const statements = {
     FROM conversations
     WHERE deleted_at IS NULL
   `),
+  setMessageAttachments: db.prepare('UPDATE messages SET attachments = ? WHERE id = ?'),
   insertMessage: db.prepare(`
     INSERT INTO messages (
       id, conversation_id, role, model, reasoning_effort, permission_mode,
       work_mode, ultra_mode, goal_id, hidden, from_agent, queue_priority, queue_position,
       stopped_by_user, status, content, segments, edits, attachments,
-      continuations, usage, created_at, updated_at
+      continuations, usage, created_at, updated_at, deliver_at
     )
     VALUES (
       @id, @conversationId, @role, @model, @reasoningEffort, @permissionMode,
       @workMode, @ultraMode, @goalId, @hidden, @fromAgent, @queuePriority, @queuePosition,
       @stoppedByUser, @status, @content, @segments, @edits, @attachments,
-      @continuations, @usage, @createdAt, @updatedAt
+      @continuations, @usage, @createdAt, @updatedAt, @deliverAt
     )
   `),
   updateMessage: db.prepare(`
@@ -1693,6 +1742,16 @@ const statements = {
   getMessagePageAnchor: db.prepare(`
     SELECT 1 FROM messages
     WHERE id = ? AND conversation_id = ?
+  `),
+  dueMessages: db.prepare(`
+    SELECT m.id, m.conversation_id AS conversationId, m.model, m.deliver_at AS deliverAt FROM messages m
+    JOIN conversations c ON c.id = m.conversation_id
+    WHERE m.deliver_at <= ? AND m.status = 'queued' AND c.deleted_at IS NULL AND c.archived_at IS NULL
+    ORDER BY m.deliver_at, m.rowid
+  `),
+  changeDeliveryTime: db.prepare(`
+    UPDATE messages SET deliver_at = ?, updated_at = ?
+    WHERE id = ? AND status = 'queued' AND deliver_at = ?
   `),
   getPendingMessages: db.prepare(`
     SELECT * FROM messages
@@ -2431,9 +2490,33 @@ export function getGoalRequest(goal) {
   return statements.goalRequest.get(goal.conversationId, goal.id);
 }
 
-export function claimGoalFinalReflection(id, limit) {
-  const row = statements.claimGoalFinalReflection.get(id, limit);
-  return row?.final_reflection_count ?? null;
+export function getGoalReflectionSteps(goal) {
+  const steps = [];
+  for (const row of statements.goalReflectionSteps.iterate(goal.conversationId, goal.id)) {
+    const segments = parse(row.segments, []) ?? [];
+    for (const segment of segments.reverse()) {
+      if (segment.type !== 'tool-call' || segment.name === 'update_goal_status') continue;
+      if (segment.status !== 'completed' && segment.status !== 'error') continue;
+      steps.push({
+        tool: segment.name,
+        purpose: segment.invocationGoal?.slice(0, 160),
+        status: segment.status,
+      });
+      if (steps.length === 32) return steps.reverse();
+    }
+  }
+  return steps.reverse();
+}
+
+export function getGoalReflections(id) {
+  const row = statements.goalReflections.get(id);
+  return row ? { count: row.count, history: parse(row.history, []) } : null;
+}
+
+export function claimGoalFinalReflection(goal, expectedCount, reflection) {
+  // 2026-12-20: A delayed supervisor must not spend a reflection on a revised or interrupted Goal.
+  const row = statements.claimGoalFinalReflection.get(stringify(reflection), goal.id, goal.revision, expectedCount);
+  if (!row) throw new Error('The Goal changed during reflection. Check the current Goal before continuing.');
 }
 
 export function getGoal(id) {
@@ -3085,6 +3168,7 @@ export function getComposerState(conversationId, { restoreLastMessage = false } 
     workMode: sideChatWithoutOwnSelection ? null : selection.work_mode,
     ultraMode: sideChatWithoutOwnSelection ? false : Boolean(selection.ultra_mode),
     draftText: row?.draft_text ?? '',
+    delayMinutes: row?.delay_minutes ?? null,
     attachments: parse(row?.attachments, []),
     updatedAt: message?.updated_at ?? row.updated_at,
   };
@@ -3138,6 +3222,7 @@ function normalizeComposerState(state) {
     reasoningEffort: typeof state.reasoningEffort === 'string' ? state.reasoningEffort : null,
     workMode,
     ultraMode: workMode === 'plan' ? false : Boolean(state.ultraMode),
+    delayMinutes: Number.isInteger(state.delayMinutes) ? state.delayMinutes : null,
     draftText: typeof state.draftText === 'string' ? state.draftText : '',
     attachments: Array.isArray(state.attachments) ? state.attachments : [],
   };
@@ -3329,6 +3414,46 @@ export function listInferenceUsage(from, to) {
   }));
 }
 
+export function listAttachedSecretHints(conversationId) {
+  return statements.attachedSecretHints.all(conversationId);
+}
+
+export function getAttachedSecretValue(conversationId, token) {
+  const row = statements.attachedSecretValue.get(conversationId, token);
+  return row ? JSON.parse(safeStorage.decryptString(Buffer.from(row.encrypted))) : null;
+}
+
+function attachMessageSecret({ id, value, label = '' }, conversationId, messageId) {
+  // 2026-12-19: Editing removes the original message before resending its chips. Only reclaim detached rows in this thread.
+  if (value === undefined && typeof id === 'string') {
+    const prior = statements.reattachSecret.get(messageId, conversationId, id);
+    if (!prior) throw new Error('Secret unavailable in this conversation. Attach it again.');
+    return { kind: 'secret', id, name: prior.label || 'Secret' };
+  }
+  if (typeof value !== 'string' || !value.length) throw new Error('Secret cannot be empty.');
+  if (typeof label !== 'string' || label.length > 128 || /[\r\n]/.test(label)) {
+    throw new Error('Use a single-line secret label of at most 128 characters.');
+  }
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Electron secure storage encryption is unavailable.');
+
+  const token = randomBytes(8).toString('hex');
+  const characters = Array.from(value);
+  const suffix = characters.length > 3 ? characters.slice(-3).join('') : '';
+  const flags = [
+    `${characters.length} ${characters.length === 1 ? 'char' : 'chars'}`,
+    /[\r\n]/.test(value) && 'newline',
+    value.startsWith(' ') && 'leading space',
+    value.endsWith(' ') && 'trailing space',
+    value.trim().includes(' ') && 'internal space',
+    value.includes('\t') && 'tab',
+  ];
+  const preview = JSON.stringify(suffix).slice(1, -1).replaceAll(' ', '\\s');
+  const hint = `preview: ****${preview} [${flags.filter(Boolean).join(', ')}]`;
+  const encrypted = safeStorage.encryptString(JSON.stringify(value));
+  statements.attachSecret.run(conversationId, token, messageId, label.trim(), hint, encrypted);
+  return { kind: 'secret', id: token, name: label.trim() || 'Secret' };
+}
+
 export function insertMessage(message) {
   const now = timestamp();
   const persistedMedia = normalizePersistedMessageMedia(
@@ -3356,19 +3481,32 @@ export function insertMessage(message) {
     hidden: message.hidden ? 1 : 0,
     fromAgent: message.fromAgent ? 1 : 0,
     queuePriority: message.queuePriority ? 1 : 0,
+    deliverAt: message.deliverAt ?? null,
     queuePosition: Number.isInteger(message.queuePosition) ? message.queuePosition : null,
     stoppedByUser: message.stoppedByUser ? 1 : 0,
     status: message.status ?? 'completed',
     content: message.content ?? '',
     segments: stringify(persistedMedia.segments),
     edits: stringify(message.edits ?? []),
-    attachments: stringify(persistedMedia.attachments),
+    attachments: '[]',
     continuations: stringify(message.continuations ?? []),
     usage: stringify(message.usage ?? {}),
     createdAt: Object.hasOwn(message, 'createdAt') ? message.createdAt : now,
     updatedAt: now,
   };
-  statements.insertMessage.run(row);
+  const { attachments } = persistedMedia;
+  if (attachments.some((item) => item.kind === 'secret')) {
+    inImmediateTransaction(() => {
+      statements.insertMessage.run(row);
+      const chips = attachments.map((item) => item.kind === 'secret'
+        ? attachMessageSecret(item, row.conversationId, row.id)
+        : item);
+      statements.setMessageAttachments.run(stringify(chips), row.id);
+    });
+  } else {
+    row.attachments = stringify(attachments);
+    statements.insertMessage.run(row);
+  }
   touchConversation(row.conversationId);
   return getMessage(row.id);
 }
@@ -3567,6 +3705,14 @@ export function getUserAttachments(conversationId) {
     .flatMap((row) => parse(row.attachments, []));
 }
 
+export function getDueMessages(timestamp) {
+  return statements.dueMessages.all(timestamp);
+}
+
+export function changeDeliveryTime(id, previousDeadline, nextDeadline) {
+  return statements.changeDeliveryTime.run(nextDeadline, timestamp(), id, previousDeadline).changes === 1;
+}
+
 export function getPendingMessages(conversationId) {
   return statements.getPendingMessages.all(conversationId).map(mapMessage);
 }
@@ -3751,6 +3897,7 @@ export function forkConversation(id, {
       copiedMessageIds.set(messages[index].id, messageId);
       insertMessage({
         ...messages[index],
+        attachments: messages[index].attachments.filter((item) => item.kind !== 'secret'),
         id: messageId,
         conversationId: target.id,
         goalId: null,
@@ -4143,6 +4290,7 @@ export function messageToApiBlocks(message, capabilities = {}) {
 }
 
 export function messageToApiBlock(message, capabilities = {}) {
+  const attachments = (message.attachments ?? []).filter((item) => !isInlineContext(item));
   const content = message.role === 'user' && message.fromAgent
     ? [
       '<agent_message>',
@@ -4151,16 +4299,16 @@ export function messageToApiBlock(message, capabilities = {}) {
       message.content,
       '</agent_message>',
     ].join('\n')
-    : message.content;
+    : withInlineContext(message.content, message.attachments ?? []);
   return {
     role: message.role,
     content: message.role === 'assistant'
       ? answerTextFromTextualBlocks(message.content)
-      : message.attachments.length === 0
+      : attachments.length === 0
         ? content
         : [
           ...(content.trim() ? [{ type: 'text', text: content }] : []),
-          ...message.attachments.map((attachment) => (
+          ...attachments.map((attachment) => (
             attachmentToApiBlock(attachment, capabilities)
           )),
         ],
@@ -4168,6 +4316,7 @@ export function messageToApiBlock(message, capabilities = {}) {
 }
 
 export function attachmentToApiBlock(attachment, capabilities = {}) {
+  if (attachment.kind === 'secret') return { type: 'text', text: '[Secret attached]' };
   if (attachment.kind === 'context_marker') {
     return {
       type: 'text',
@@ -4799,6 +4948,7 @@ function mapMessage(row) {
     hidden: Boolean(row.hidden),
     fromAgent: Boolean(row.from_agent),
     queuePriority: Boolean(row.queue_priority),
+    ...(row.deliver_at ? { deliverAt: row.deliver_at } : {}),
     queuePosition: Number.isInteger(row.queue_position) ? row.queue_position : null,
     stoppedByUser: Boolean(row.stopped_by_user),
     status: row.status,

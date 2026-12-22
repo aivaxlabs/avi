@@ -50,15 +50,28 @@ try {
     assert.match(prompt, /\?/);
     assert.doesNotMatch(prompt, /[\r\n]|The Goal is still active|Final Reflection|update_goal_status|confirmed:|advisory/i);
   }
-  preferences.defaultModels = { auxiliary: { modelId: 'test:auxiliary' } };
+  const supervisionCalls = [];
+  const voiceQuestion = 'How could you make the narration more expressive?';
+  const pacingQuestion = 'What could a longer pause do for the opening scene?';
+  const supervision = { modelId: 'test:supervision', reasoningEffort: 'medium' };
+  let supervise = () => ({ assistantContent: JSON.stringify({ questions: [voiceQuestion] }), toolCalls: [] });
+  preferences.defaultModels = {
+    auxiliary: { modelId: 'test:auxiliary' },
+    supervision,
+  };
   const runner = new ChatRunner({
     getPreferences: () => preferences,
     registry: {
-      resolve: () => ({
-        model,
+      resolve: (id) => ({
+        model: id === supervision.modelId ? { ...model, id } : model,
         provider: {
           getContributions: () => ({ tools: [] }),
           stream: async (request) => {
+            if (id === supervision.modelId) {
+              supervisionCalls.push(request);
+              request.onEvent({ type: 'usage', usage: { inputTokens: 13, outputTokens: 7 } });
+              return supervise(request);
+            }
             if (request.messages.at(-1)?.content === 'Generate the continuation replies for the conversation above.') {
               return { assistantContent: '{"continuations":[]}', toolCalls: [] };
             }
@@ -98,8 +111,8 @@ try {
                     status: 'completed',
                     confirmed: true,
                     summary: 'Ultra Goal verified.',
-                    __requires_human_approval: false,
-                    __invocation_goal: 'Complete the verified Ultra Goal.',
+                    requires_human_approval: false,
+                    invocation_goal: 'Complete the verified Ultra Goal.',
                   }),
                 }],
               };
@@ -132,8 +145,8 @@ try {
                     status: 'completed',
                     confirmed: true,
                     summary: 'Ultra Goal verified and improved after reflection.',
-                    __requires_human_approval: false,
-                    __invocation_goal: 'Complete the Goal after reflection.',
+                    requires_human_approval: false,
+                    invocation_goal: 'Complete the Goal after reflection.',
                   }),
                 }],
               };
@@ -200,7 +213,22 @@ try {
   });
   assert.equal(reflection.role, 'user');
   assertDirectReflection(reflection.content);
-  assert.equal(JSON.stringify(getMessages(conversation.id)).includes(reflection.content), false);
+  assert.ok(reflection.content.includes(voiceQuestion));
+  assert.equal(supervisionCalls.length, 1);
+  const [supervisor] = supervisionCalls;
+  assert.deepEqual(supervisor.tools, []);
+  assert.deepEqual(supervisor.toolHistory, []);
+  assert.equal(supervisor.reasoningEffort, supervision.reasoningEffort);
+  assert.equal(supervisor.messages.length, 2);
+  const evidence = JSON.parse(supervisor.messages[1].content);
+  assert.equal(evidence.request, 'Complete the objective with an Ultra team.');
+  assert.equal(evidence.result, 'Ultra Goal verified.');
+  assert.deepEqual(evidence.history, []);
+  assert.equal(JSON.stringify(getMessages(conversation.id)).includes(voiceQuestion), false);
+  assert.equal(JSON.stringify(getGoalForConversation(conversation.id)).includes(voiceQuestion), false);
+  const usage = database.listInferenceUsage('2000', '2100').filter((record) => record.type === 'supervision');
+  assert.equal(usage.length, 1);
+  assert.equal(usage[0].model, supervision.modelId);
   assert.equal(firstCompletionConfirmedInToolHistory, true);
   assert.ok(calls.length >= 4);
   assert.ok(calls.every((call) => call.invocationContext.ultraMode === true));
@@ -307,8 +335,8 @@ try {
                 name,
                 argumentsText: JSON.stringify({
                   ...input,
-                  __requires_human_approval: false,
-                  __invocation_goal: `Call ${name}.`,
+                  requires_human_approval: false,
+                  invocation_goal: `Call ${name}.`,
                 }),
               }],
             });
@@ -510,6 +538,71 @@ try {
   const completedGoal = getGoalForConversation(conversation.id);
   assert.equal(completedGoal.status, 'completed');
   assert.equal(runner.resolveUltraTeamContext(reviewer).pursuitTeam, false);
+  assert.equal(supervisionCalls.length, 1);
+
+  preferences.defaultModels = { supervision };
+  const { goal: film } = await runner.startGoal({
+    conversationId: conversation.id,
+    model: model.id,
+    specification: 'Create a short film.',
+    ultraMode: true,
+  });
+  const filmContext = { ...context, goal: film };
+  database.updateUltraState(conversation.id, {
+    context: { objective: 'Narrate a story.', userRequests: ['unrelated request'] },
+  });
+  database.insertMessage({
+    conversationId: conversation.id,
+    goalId: film.id,
+    role: 'assistant',
+    status: 'completed',
+    content: 'unrelated draft',
+    segments: [{
+      type: 'tool-call',
+      name: 'generate_audio',
+      invocationGoal: 'Record the first line.',
+      status: 'completed',
+      argumentsText: 'private arguments',
+      resultText: 'private tool output',
+    }],
+  });
+  const controller = new AbortController();
+  supervise = () => {
+    controller.abort(new Error('Stopped during supervision'));
+    return { assistantContent: '{}', toolCalls: [] };
+  };
+  await assert.rejects(goalStatusTool.execute(completion, { ...filmContext, signal: controller.signal }), /Stopped during supervision/);
+  assert.equal(database.getGoalReflections(film.id).count, 0);
+  supervise = () => ({ assistantContent: JSON.stringify({ questions: [voiceQuestion, voiceQuestion] }), toolCalls: [] });
+  const firstFilm = await goalStatusTool.execute(completion, filmContext);
+  const filmData = JSON.parse(supervisionCalls.at(-1).messages[1].content);
+  assert.deepEqual(filmData.history, []);
+  assert.equal(filmData.request, film.specification);
+  assert.deepEqual(filmData.ultra, { objective: 'Narrate a story.' });
+  assert.deepEqual(filmData.recentSteps, [{ tool: 'generate_audio', purpose: 'Record the first line.', status: 'completed' }]);
+  assert.doesNotMatch(JSON.stringify(filmData), /unrelated|private|Ultra Goal verified/);
+  assert.equal(firstFilm.reflectionPrompt.split(voiceQuestion).length, 2);
+  supervise = () => ({
+    assistantContent: JSON.stringify({ questions: [voiceQuestion.toUpperCase(), 'Looks fine.', pacingQuestion] }),
+    toolCalls: [],
+  });
+  const secondFilm = await goalStatusTool.execute({ ...completion, summary: 'Compared voices.' }, filmContext);
+  const nextData = JSON.parse(supervisionCalls.at(-1).messages[1].content);
+  assert.deepEqual(nextData.history, [{ questions: [voiceQuestion], resultBefore: completion.summary }]);
+  assert.equal(nextData.result, 'Compared voices.');
+  assert.ok(secondFilm.reflectionPrompt.includes(pacingQuestion));
+  assert.doesNotMatch(secondFilm.reflectionPrompt, /more expressive|looks fine/i);
+  supervise = () => ({ assistantContent: 'not JSON', toolCalls: [] });
+  assertDirectReflection((await goalStatusTool.execute(completion, filmContext)).reflectionPrompt);
+  supervise = () => { throw new Error('Supervisor unavailable'); };
+  assertDirectReflection((await goalStatusTool.execute(completion, filmContext)).reflectionPrompt);
+  supervise = () => ({
+    assistantContent: JSON.stringify({ questions: ['What would changing the ending do?'] }),
+    toolCalls: [{ name: 'update_goal_status' }],
+  });
+  const refused = await goalStatusTool.execute(completion, filmContext);
+  assert.doesNotMatch(refused.reflectionPrompt, /changing the ending/);
+  assert.equal(getGoalForConversation(conversation.id).status, 'active');
   closeDatabase();
   database = null;
   database = await import('../src/main/database.js?reopened');
@@ -520,7 +613,10 @@ try {
     endedAt: null,
     resumedAt: new Date().toISOString(),
   });
-  assert.equal(database.claimGoalFinalReflection(completedGoal.id, 5), null);
+  assert.equal(database.getGoalReflections(completedGoal.id).count, 5);
+  const saved = database.getGoalReflections(film.id);
+  assert.equal(saved.count, 5);
+  assert.deepEqual(saved.history[1].questions, [pacingQuestion]);
   console.log('Ultra mode tests passed.');
 } finally {
   database?.closeDatabase?.();

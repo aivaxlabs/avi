@@ -1,23 +1,4 @@
-import { createHash } from 'node:crypto';
 import { QUESTIONS_SCHEMA, formatQuestionAnswers, normalizeQuestions } from '../../shared/questions.js';
-
-const MAX_FINAL_REFLECTIONS = 5;
-const FINAL_REFLECTION_PROMPTS = [
-  'Ignore the effort already spent. What would make someone choose a different result over this one? Try the strongest credible challenger if it could change your choice, then keep the better result.',
-  'What would disappoint someone using the result, even though every check passed? Try it in that situation. Improve the result itself if it falls short, not the explanation around it.',
-  'Which choice most shaped the result? If you accepted a default without testing a promising alternative, compare them now. What did you observe that justifies keeping or changing it?',
-  'What could an overlooked tool, source or technique do for the result the user actually wants? Pursue a concrete gain within scope, not an extra deliverable. If none remains, finish.',
-  'If the user saw only the result and none of the work behind it, what would still feel ordinary or incomplete? Address the biggest real gap and check the result again, or finish if the evidence supports it.',
-];
-
-function finalReflectionPrompt(goalId, count) {
-  // 2026-12-15: The random Goal ID seeds a stable shuffle, so only the count needs storage.
-  const shuffled = FINAL_REFLECTION_PROMPTS.map((prompt, index) => ({
-    prompt,
-    rank: createHash('sha256').update(`${goalId}:${index}`).digest(),
-  })).sort((left, right) => left.rank.compare(right.rank));
-  return shuffled[count - 1].prompt;
-}
 
 export { normalizeQuestions };
 
@@ -180,7 +161,7 @@ export const taskTools = [
         },
         confirmed: {
           type: 'boolean',
-          description: 'Set true only after a previous completion attempt asked for self-critique. Verify that no material in-scope improvement remains and cite the observation supporting that judgment in summary.',
+          description: 'Set true only after a previous completion attempt prompted exploration. Investigate the strongest in-scope opportunity and cite the observation that justified changing or keeping the result in summary. Leave unconfirmed to explore another direction.',
         },
         summary: {
           type: 'string',
@@ -191,7 +172,7 @@ export const taskTools = [
       required: ['status', 'summary'],
       additionalProperties: false,
     },
-    execute: async ({ status, summary, confirmed }, { chatRunner, conversationId, goal, ultraMode }) => {
+    execute: async ({ status, summary, confirmed }, { chatRunner, conversationId, goal, ultraMode, signal }) => {
       if (!['completed', 'blocked'].includes(status)) {
         throw new Error('status must be completed or blocked.');
       }
@@ -199,14 +180,8 @@ export const taskTools = [
       if (!normalizedSummary) throw new Error('summary is required.');
 
       if (status === 'completed' && ultraMode && goal) {
-        const limit = confirmed === true ? 1 : MAX_FINAL_REFLECTIONS;
-        const count = chatRunner.claimGoalFinalReflection(goal.id, limit);
-        if (count !== null) {
-          return {
-            output: 'The Goal is still active.',
-            reflectionPrompt: finalReflectionPrompt(goal.id, count),
-          };
-        }
+        const reflectionPrompt = await chatRunner.prepareGoalReflection(goal, normalizedSummary, confirmed, signal);
+        if (reflectionPrompt) return { output: 'The Goal is still active.', reflectionPrompt };
       }
 
       const result = await chatRunner.changeGoal({

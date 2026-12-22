@@ -205,8 +205,8 @@ try {
           argumentsText: JSON.stringify({
             status: 'completed',
             summary: 'This tool must not execute after the ceiling.',
-            __requires_human_approval: false,
-            __invocation_goal: 'Complete the Goal.',
+            requires_human_approval: false,
+            invocation_goal: 'Complete the Goal.',
           }),
         }],
       };

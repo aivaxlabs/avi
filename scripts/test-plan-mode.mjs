@@ -200,8 +200,8 @@ try {
               name: 'read_media_file',
               argumentsText: JSON.stringify({
                 path: mediaPath,
-                __invocation_goal: 'Inspect the image.',
-                __requires_human_approval: false,
+                invocation_goal: 'Inspect the image.',
+                requires_human_approval: false,
               }),
             }],
           }
@@ -240,8 +240,8 @@ try {
               callId: 'list-threads',
               name: 'chat_list_threads',
               argumentsText: JSON.stringify({
-                __invocation_goal: 'List available threads.',
-                __requires_human_approval: false,
+                invocation_goal: 'List available threads.',
+                requires_human_approval: false,
               }),
             }],
           }
@@ -462,8 +462,8 @@ try {
               callId: 'invented-tool',
               name: 'run_in_terminal',
               argumentsText: JSON.stringify({
-                __invocation_goal: 'Attempt a mutation.',
-                __requires_human_approval: false,
+                invocation_goal: 'Attempt a mutation.',
+                requires_human_approval: false,
               }),
             }],
           }
@@ -524,8 +524,8 @@ try {
               type: 'single_choice',
               question: 'Choose',
             }],
-            __invocation_goal: 'Ask without valid options.',
-            __requires_human_approval: false,
+            invocation_goal: 'Ask without valid options.',
+            requires_human_approval: false,
           }),
         }],
       };
@@ -580,8 +580,8 @@ try {
                 options: ['ABC-1234'],
               },
             ],
-            __invocation_goal: 'Clarify the execution plan.',
-            __requires_human_approval: true,
+            invocation_goal: 'Clarify the execution plan.',
+            requires_human_approval: true,
           }),
         }],
       };
@@ -650,8 +650,8 @@ try {
               type: 'free_text',
               question: 'Optional detail?',
             }],
-            __invocation_goal: 'Ask an optional detail.',
-            __requires_human_approval: false,
+            invocation_goal: 'Ask an optional detail.',
+            requires_human_approval: false,
           }),
         }],
       };
@@ -693,8 +693,8 @@ try {
               type: 'free_text',
               question: 'Wait here?',
             }],
-            __invocation_goal: 'Wait for the user.',
-            __requires_human_approval: false,
+            invocation_goal: 'Wait for the user.',
+            requires_human_approval: false,
           }),
         }],
       };

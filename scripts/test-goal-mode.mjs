@@ -121,8 +121,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'completed',
               summary: 'Export support was validated.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Complete the Goal after validation.',
+              requires_human_approval: false,
+              invocation_goal: 'Complete the Goal after validation.',
             }),
           }],
         };
@@ -269,8 +269,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'completed',
               summary: 'All acceptance terms were verified.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Complete the active Goal with verified evidence.',
+              requires_human_approval: false,
+              invocation_goal: 'Complete the active Goal with verified evidence.',
             }),
           }],
         };
@@ -335,8 +335,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'blocked',
               summary: 'A required external credential is unavailable.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Report the real external blocker.',
+              requires_human_approval: false,
+              invocation_goal: 'Report the real external blocker.',
             }),
           }],
         };
@@ -415,8 +415,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'completed',
               summary: 'The resumed Goal was verified.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Complete the resumed Goal.',
+              requires_human_approval: false,
+              invocation_goal: 'Complete the resumed Goal.',
             }),
           }],
         };
@@ -496,8 +496,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'blocked',
               summary: 'The revised requirement depends on unavailable input.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Classify the revised Goal accurately.',
+              requires_human_approval: false,
+              invocation_goal: 'Classify the revised Goal accurately.',
             }),
           }],
         };
@@ -643,8 +643,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'completed',
               summary: 'Both consecutive runs and preservation of earlier exports were verified.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Complete the original objective and additional criteria.',
+              requires_human_approval: false,
+              invocation_goal: 'Complete the original objective and additional criteria.',
             }),
           }],
         };
@@ -862,8 +862,8 @@ try {
             name: 'start_goal',
             argumentsText: JSON.stringify({
               specification: 'Agent-defined persistent Goal.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Start a persistent Goal for this work.',
+              requires_human_approval: false,
+              invocation_goal: 'Start a persistent Goal for this work.',
             }),
           }],
         };
@@ -882,8 +882,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'completed',
               summary: 'The agent-defined Goal was verified.',
-              __requires_human_approval: false,
-              __invocation_goal: 'Complete the agent-defined Goal.',
+              requires_human_approval: false,
+              invocation_goal: 'Complete the agent-defined Goal.',
             }),
           }],
         };

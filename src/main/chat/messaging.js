@@ -1,5 +1,6 @@
-import { effectiveMediaSizeLimit } from '../../shared/attachments.js';
+import { effectiveMediaSizeLimit, isInlineContext } from '../../shared/attachments.js';
 import { reactionEmojis, userMessageDeliveredResult } from '../../shared/bot-chat.js';
+import { delayOptions, snoozeMinutes } from '../../shared/composer-commands.js';
 import { findMentions } from '../../shared/mentions.js';
 import { answerTextFromTextualBlocks } from '../../shared/textual-blocks.js';
 import {
@@ -16,6 +17,8 @@ import {
   getMessageIdsWithContinuations,
   getMessages,
   getPendingMessages,
+  getDueMessages,
+  changeDeliveryTime,
   hasMessageContaining,
   insertMessage,
   listBots,
@@ -236,6 +239,7 @@ export const messagingMethods = {
     text,
     attachments = [],
     steer = false,
+    delayMinutes = null,
     reasoningEffort = null,
     permissionMode = 'approve_for_me',
     workMode = null,
@@ -250,6 +254,9 @@ export const messagingMethods = {
     semaphoreResumeToken = null,
     replacementSendToken = null,
   }) {
+    if (delayMinutes !== null && !delayOptions.some(({ value }) => value === delayMinutes)) {
+      throw new Error('Choose a supported delay duration.');
+    }
     const normalizedMessageId = typeof messageId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(messageId)
       ? messageId
       : null;
@@ -273,7 +280,8 @@ export const messagingMethods = {
       selectedModel.model.capabilities,
       effectiveMediaSizeLimit(selectedModel.model, this.getPreferences().tuning),
     );
-    text = String(text ?? '').trim();
+    text = String(text ?? '');
+    if (!attachments.some(isInlineContext)) text = text.trim();
     if (!text && attachments.length === 0) {
       throw new Error('Write a message or attach a file.');
     }
@@ -299,6 +307,24 @@ export const messagingMethods = {
     } else {
       ultraMode = conversation.orchestrationMode === 'ultra';
       if (workMode === 'plan') workMode = null;
+    }
+    if (delayMinutes !== null) {
+      const message = this.createUserMessage({
+        messageId: normalizedMessageId,
+        conversationId: conversation.id,
+        model,
+        reasoningEffort,
+        permissionMode,
+        workMode,
+        ultraMode,
+        goalId: workMode === 'goal' ? getGoalForConversation(conversation.id)?.id : null,
+        text,
+        attachments,
+        status: 'queued',
+        deliverAt: new Date(Date.now() + delayMinutes * 60_000).toISOString(),
+      });
+      this.emit(conversation.id, { type: 'message', message });
+      return { conversation: getConversation(conversation.id), message, queued: true };
     }
     if (userInitiated && !fromAgent) this.noteBotUserInteraction(conversation.id);
     const focusedBotMessage = userInitiated && !fromAgent && conversation.isBot;
@@ -679,11 +705,36 @@ export const messagingMethods = {
   async shutdown() {
     this.shuttingDown = true;
     clearInterval(this.watchdogTimer);
+    clearInterval(this.deliveryTimer);
     const activeRuns = [...this.runs.entries()];
     for (const [conversationId] of activeRuns) {
       this.stop(conversationId, { pauseGoal: false });
     }
     await Promise.allSettled(activeRuns.map(([, run]) => run.completion));
+  },
+
+  deliverDueMessages(now = Date.now()) {
+    if (this.shuttingDown) return;
+    const timestamp = new Date(now).toISOString();
+    for (const { id, conversationId, model, deliverAt } of getDueMessages(timestamp)) {
+      const run = this.runs.get(conversationId);
+      if (this.replacingConversations.has(conversationId) || run?.controller.signal.aborted
+        || this.semaphores.waitSnapshot(conversationId) || !this.registry.resolve(model)) continue;
+
+      const conversation = getConversation(conversationId);
+      if (!conversation || !changeDeliveryTime(id, deliverAt, null)) continue;
+      const items = this.getQueuedItems(conversationId, model);
+      const selected = items.find((item) => item.userMessageId === id);
+      if (run) {
+        run.queue.push(selected);
+        const order = persistPendingOrder(conversationId, run.queue);
+        this.emit(conversationId, { type: 'message', message: getMessage(id) });
+        this.emit(conversationId, queueOrderEvent(order));
+      } else {
+        const remaining = items.filter((item) => item !== selected);
+        this.dispatchPendingBatch(conversation, [selected], remaining, { pauseQueue: true });
+      }
+    }
   },
 
   cancelQueuedMessage({ conversationId, messageId }) {
@@ -738,6 +789,24 @@ export const messagingMethods = {
     return order;
   },
 
+  snoozeDelayed({ conversationId, messageId, minutes }) {
+    if (!snoozeMinutes.includes(minutes)) {
+      throw new Error('Snooze duration must be 3, 5 or 10 minutes.');
+    }
+    const message = getMessage(messageId);
+    if (!message?.deliverAt || message.conversationId !== conversationId || message.role !== 'user'
+      || message.status !== 'queued' || message.hidden) {
+      throw new Error('This message is no longer delayed in this conversation.');
+    }
+    const start = Math.max(Date.now(), Date.parse(message.deliverAt));
+    const deliverAt = new Date(start + minutes * 60_000).toISOString();
+    if (!changeDeliveryTime(messageId, message.deliverAt, deliverAt)) {
+      throw new Error('The scheduled delivery changed. Try again.');
+    }
+    this.emit(conversationId, { type: 'message', message: getMessage(messageId) });
+    return { messageId, deliverAt };
+  },
+
   async sendQueuedImmediately({ conversationId, messageId }) {
     const message = getMessage(messageId);
     if (!message || message.conversationId !== conversationId || message.role !== 'user'
@@ -763,6 +832,9 @@ export const messagingMethods = {
     if (!conversation || this.shuttingDown || this.runs.has(conversationId)
       || this.replacingConversations.has(conversationId) || this.semaphores.waitSnapshot(conversationId)) {
       throw new Error('The conversation changed before the message could be sent.');
+    }
+    if (message.deliverAt && !changeDeliveryTime(messageId, message.deliverAt, null)) {
+      throw new Error('The scheduled delivery changed. Try again.');
     }
     const items = this.getQueuedItems(conversationId, conversation.model);
     const selected = items.find((item) => item.userMessageId === messageId);
@@ -1039,6 +1111,7 @@ export const messagingMethods = {
 
   getQueuedItems(conversationId, fallbackModel) {
     const persistedItems = getPendingMessages(conversationId)
+      .filter((message) => !message.deliverAt)
       .map((message) => ({
         userMessageId: message.id,
         model: message.model || fallbackModel,
@@ -1091,8 +1164,10 @@ export const messagingMethods = {
     text,
     attachments,
     status,
+    deliverAt = null,
   }) {
     const message = insertMessage({
+      deliverAt,
       ...(messageId ? { id: messageId } : {}),
       conversationId,
       role: 'user',

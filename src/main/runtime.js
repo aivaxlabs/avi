@@ -719,7 +719,17 @@ const startBots = inactiveBots ? Promise.resolve() : globalMcpInitialization
 if (!inactiveBots) powerMonitor.on('resume', () => void botManager.runSchedulerTick({ resumed: true }));
 void startBots.finally(() => botInitialization.resolve());
 void startBots.then(() => botManager.listBotDataByBot()).catch(() => {});
-if (!inactiveBots) void globalMcpInitialization.finally(() => taskScheduler.start());
+if (!inactiveBots) void globalMcpInitialization.finally(() => {
+  taskScheduler.start();
+  chatRunner.deliveryTimer = setInterval(() => {
+    try {
+      chatRunner.deliverDueMessages();
+    } catch (error) {
+      traceError('chat.delayed-delivery-error', { error: error.message });
+    }
+  }, 1000);
+  chatRunner.deliveryTimer.unref();
+});
 if (inactiveBots) {
   traceInfo('bots.initialization-skipped', { operation: 'startup', status: 'inactive-by-flag' });
 }
@@ -2301,7 +2311,8 @@ function registerIpc() {
       reasoningEffort: conversation.lastReasoningEffort,
       queue: {
         steer: pendingMessages.filter((message) => message.status === 'steered'),
-        queued: pendingMessages.filter((message) => message.status === 'queued'),
+        queued: pendingMessages.filter((message) => message.status === 'queued' && !message.deliverAt),
+        delayed: pendingMessages.filter((message) => message.deliverAt),
       },
       run: {
         active: chatState.conversationIds.includes(conversationId),
@@ -3097,6 +3108,7 @@ function registerIpc() {
     model: payload?.model,
   }));
   applicationIpc.handle('chat:cancel-queued', (_event, payload) => chatRunner.cancelQueuedMessage(payload));
+  applicationIpc.handle('chat:snooze-delayed', (_event, payload) => chatRunner.snoozeDelayed(payload));
   applicationIpc.handle('chat:send-queued-immediately', (_event, payload) => chatRunner.sendQueuedImmediately(payload));
   applicationIpc.handle('chat:reorder-queued', (_event, payload) => chatRunner.reorderQueuedMessages(payload));
   applicationIpc.handle('chat:run-semaphore-now', (_event, conversationId) => (
@@ -3324,6 +3336,9 @@ function registerIpc() {
   });
   applicationIpc.handle('files:workspace', (_event, folderPath) => (
     inspectWorkspaceFiles(folderPath)
+  ));
+  applicationIpc.handle('files:relative-path', (_event, payload = {}) => (
+    workspaceManager.relativeFilePath(payload.folderPath, payload.filePath)
   ));
   applicationIpc.handle('files:directory', (_event, payload = {}) => (
     listWorkspaceDirectory(payload.folderPath, payload.directoryPath)

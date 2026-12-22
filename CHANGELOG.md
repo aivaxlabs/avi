@@ -3,6 +3,10 @@
 ## [Canary]
 
 ### Added
+- **Computer Use scripts** — group desktop actions in one isolated JavaScript call. On Windows, target accessible controls by role or capture a single window. Existing monitor actions remain available on Windows, macOS and Linux.
+- **Delayed prompts** — choose `/delay` in the composer to schedule a prompt from 3 minutes to 12 hours ahead. Under **Delayed**, follow the countdown, send now, snooze for another 3, 5 or 10 minutes, edit or cancel.
+- **Attach Secret** — add multiple credentials from the composer’s **+** menu. Tools can use them throughout one conversation, including after compaction. The model gets optional labels, masked previews and whitespace hints.
+- **OpenCode model picker** — **My Models** brings all models from Avi’s model picker together above the individual provider groups.
 - **Server information** — authenticated RPC clients can use `server:info` to view profiles, global MCP status and non-private skills without retrieving server configuration or skill contents.
 - **Avi Mobile voice messages** — send WAV recordings directly to audio-capable models over RPC without transcription. Desktop rejects truncated or mislabeled WAV uploads.
 - **Avi App pairing** — connect a phone through your HTTPS tunnel with a single-use QR in **Settings → Remote control → Avi App**. Rotate or delete the selected key to revoke RPC access without sharing the key itself.
@@ -15,10 +19,16 @@
 - **Send immediately** — interrupt the current turn from a Steer or Queue message’s menu and send just that message. The rest of the queue stays paused.
 - **Goal budgets** — enter an amount and select a unit for each cumulative token or active-time limit in the compact Goal limits dialog. Reaching either limit pauses it; adjust or remove a limit in the Goal strip and resume. Token totals include assistant input and output across earlier iterations, may exceed the limit by a full response, and do not separately count sub-agent usage.
 - **Queue and Steer** — pending messages show up to three attachment icons and an ellipsis for more. Badges mark changes to the model, reasoning effort, mode, Ultra and permissions. A model switch now applies to all messages waiting behind it.
-- **Final Reflection** — when Pursuit asks the agent to critique its work, the status tool returns only “The Goal is still active.” Avi then adds a generated, non-visible prompt to the model context after all results from that round; it is not a new user message, and no extra model call is made.
+- **Final Reflection** — Pursuit can use the configured Supervision model to suggest new directions based on the work and earlier questions for this Goal. Each reflection can add one tool-free model request. The agent receives an internal prompt to try to improve the result, not just defend it. Built-in questions remain available without a supervisor.
 - **Message asides** — open Markdown details from a reply or table in the auxiliary panel. Each message resolves its own IDs, and copied Markdown includes the details.
 
 ### Changed
+- **Model routers** — when a provider reports `plan_allowance_exhausted`, fallback and round-robin routers immediately try the next available model and skip the affected model for 10 minutes.
+- **Chat errors** — regular and bot chats show the error type, message and retry count. **Show details** reveals the full JSON. Focused bot chats group identical consecutive failures and keep **Try again** below the alert.
+- **Tool metadata** — tool schemas now name the invocation goal and approval classification `invocation_goal` and `requires_human_approval` instead of using leading underscores. When a tool already declares one of those names, Avi assigns that tool an alternate metadata name instead of overwriting the tool’s property. Calls that omit them or send conflicting values are still rejected.
+- **Terminal** — `read_terminal_output` shows the terminal ID, elapsed time and status or exit code on one line. `--- terminal output ---` separates this header from the output received so far.
+- **Composer** — selected mentions, workflows and skills stay highlighted in your text instead of appearing as attachments. Backspace removes a whole reference. The model receives the resolved context separately.
+- **Files** — diffs opened from chat or the file tree now use the Git Review viewer with old and new line numbers, expandable context and a change map.
 - **Pursuit** — agents now look for overlooked ways to improve the requested result, compare promising alternatives in use and invite independent critique before settling on an approach. Final reflection focuses on the result itself, not extra deliverables.
 - **OpenCode** — the model list now shows provider names instead of internal IDs.
 - **File writes** — `write_file` now creates missing parent directories instead of failing, and tells the agent which directories it created.
@@ -28,12 +38,20 @@
 - **Proactive Activations** — reviews can wake a sleeping bot once without changing its schedule or clearing its pause. Global restrictions still apply. Reviews now look for new initiatives even when a routine covers the same topic, check each bot’s last five delivered suggestions to avoid repeats, and log why suggestions are rejected. Local diagnostics distinguish suggestions, queued work and chat delivery, and record why a review selected no bots when the model provides a recognized reason.
 
 ### Fixed
+- **Chat history** — missing messages no longer crash the renderer during conversation updates.
+- **Tool validation** — chat tool execution now validates normalized arguments and exposes `invocation.tool.inputSchema` to interceptors using each tool's declared schema rather than the metadata-decorated model schema, fixing false `input.invocation_goal is required.` failures when models supply valid invocation metadata.
+- **OpenCode sidebar** — agent-created chats now follow the default Desktop visibility rules, keeping blocked chats, pending requests and idle chats that need attention visible.
+- **Workspace links** — opening a review now selects files under their linked folder names without an external-file warning when the review uses the physical path.
+- **Edited files** — per-file counts and chat totals no longer include unchanged lines between separate edits.
 - **Bot settings** — reopening Work shows saved instructions and routines even for disabled bots. Saving instructions no longer rewrites the agenda, and the editor rejects stale drafts instead of overwriting newer edits.
 - **Background checks** — `notify_me` now requests a local `[silence]` reply when a condition is unconfirmed, so an intentionally quiet check is not mistaken for a truncated response.
 - **Streaming** — Avi now retries requests automatically when a provider reports `smart_route_stream_commit_failure` during streaming.
 - **Context recovery** — Avi also compacts the conversation and retries once when a provider reports `context_too_large` without an HTTP status during streaming.
 - **Ultra Goals** — replacing the initial request refreshes the map and automatically prepared specification. Avi retries an incomplete or echoed specification once and preserves manual edits.
 - **Tool calls** — Avi recognizes unambiguous invocation goals and approval flags without changing tool parameters or permissions. Missing, conflicting or invalid metadata is rejected.
+
+### Tests
+- **Tool validation** — regression coverage now passes model arguments through the invocation parser before plugin validation, including an explicit `false` approval flag.
 
 ## [0.16.0] — 2026-12-13
 
@@ -83,7 +101,7 @@
 - **Permission descriptions** — the composer and bot settings now distinguish read-only investigation, approval for writes, and approval for risky actions; the getting-started and RPC references clarify the policies and their enforcement limits.
 - **Composer picker** — arrow-key navigation scrolls the list to keep the highlighted item visible without moving focus out of the composer.
 - **Model picker while editing a message** — the menu stays above the folder and usage bar so **Advanced** remains clickable.
-- **File panels** — opening a diff highlights the selected file in Files, and Git Review aligns folder and file icons at the same tree depth. Both panels use consistent code typography and diff colors.
+- **File panels** — opening a diff highlights the selected file in Files, and Git Review aligns folder and file icons at the same tree depth. Both panels use consistent code typography and diff colors. Narrow Files panels hide the list resizer instead of leaving a blank block above the diff preview.
 - **Remote chat permissions** — new threads created through OpenCode, Avi Workspace, or the RPC API start with the profile’s default permission mode.
 - **OpenCode chat sync** — the sidebar shares Avi’s read state, and queued or steered prompts appear as pending instead of appearing as already sent.
 - **On-demand memory guidance** — agents no longer assume that a `MEMORY.md` marked `embeddable: false` is already in the prompt.

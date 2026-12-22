@@ -525,7 +525,7 @@ try {
     }],
   });
   assert.ok(injected.includes(
-    'Every tool call must include both `__invocation_goal` as a non-empty string and `__requires_human_approval` as a boolean.',
+    'Every tool call must include the invocation-goal string and the approval boolean declared by that tool\'s schema — usually `invocation_goal` and `requires_human_approval`; when the schema shows an alternate name, use the name it shows.',
   ));
   for (const botOnlyMarker of [
     'BOTS.md',
@@ -543,7 +543,7 @@ try {
       assert.equal(blocks.length, 1, `${permissionMode} in ${quickChat ? 'Quick Chat' : 'full chat'} must have one permission block`);
       const block = blocks[0][0];
       assert.match(block, new RegExp(`<permission_mode mode="${permissionMode}">`));
-      assert.match(block, /__requires_human_approval/);
+      assert.match(block, /the approval field from the tool schema \(usually requires_human_approval\)/);
 
       if (permissionMode === 'ask_for_approval') {
         assert.match(block, /\b(read|reading|inspect|query|search)/i);

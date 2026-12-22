@@ -109,6 +109,155 @@ try {
   assert.equal(steeredResult.assistantMessage ?? null, null);
   assert.equal(queuedRunner.runs.get(queuedConversation.id).controller.signal.aborted, false);
 
+  // Delayed messages persist without entering the runnable queue before their deadline.
+  const delayedPrompts = [];
+  const delayedProvider = {
+    getContributions: () => ({ tools: [] }),
+    stream: ({ messages }) => {
+      delayedPrompts.push(JSON.stringify(messages));
+      return Promise.resolve({ assistantContent: 'Delivered', toolCalls: [] });
+    },
+  };
+  const delayedEvents = [];
+  const delayedRunner = buildRunner(delayedProvider, delayedEvents);
+  const delayedConversation = createConversation({ model: model.id, projectPath: process.cwd() });
+  const beforeSchedule = Date.now();
+  const delayedResult = await delayedRunner.send({
+    conversationId: delayedConversation.id,
+    model: model.id,
+    text: 'Deliver after restart',
+    delayMinutes: 3,
+  });
+  let deadline = Date.parse(delayedResult.message.deliverAt);
+  assert.equal(delayedResult.queued, true);
+  assert.equal(delayedResult.message.status, 'queued');
+  assert.equal(new Date(deadline).toISOString(), delayedResult.message.deliverAt);
+  assert.ok(deadline >= beforeSchedule + 180_000 && deadline <= Date.now() + 180_000);
+  assert.equal(delayedRunner.getQueuedItems(delayedConversation.id, model.id).length, 0);
+  assert.equal(delayedRunner.runs.has(delayedConversation.id), false);
+
+  const originalDeadline = deadline;
+  for (const minutes of [3, 5, 10]) {
+    const snoozeResult = delayedRunner.snoozeDelayed({
+      conversationId: delayedConversation.id,
+      messageId: delayedResult.message.id,
+      minutes,
+    });
+    assert.equal(snoozeResult instanceof Promise, false);
+    assert.equal(snoozeResult.messageId, delayedResult.message.id);
+    assert.equal(Date.parse(snoozeResult.deliverAt), deadline + minutes * 60_000);
+    deadline = Date.parse(snoozeResult.deliverAt);
+  }
+
+  for (const minutes of [0, 4, 11]) {
+    assert.throws(() => delayedRunner.snoozeDelayed({
+      conversationId: delayedConversation.id,
+      messageId: delayedResult.message.id,
+      minutes,
+    }), /Snooze duration must be 3, 5 or 10 minutes/);
+  }
+  assert.throws(() => delayedRunner.snoozeDelayed({
+    conversationId: 'different-conversation',
+    messageId: delayedResult.message.id,
+    minutes: 3,
+  }), /no longer delayed in this conversation/);
+  assert.equal(Date.parse(database.getMessage(delayedResult.message.id).deliverAt), deadline);
+
+  const cancelledConversation = createConversation({ model: model.id, projectPath: process.cwd() });
+  const cancelledResult = await delayedRunner.send({
+    conversationId: cancelledConversation.id,
+    model: model.id,
+    text: 'Cancel this scheduled message',
+    delayMinutes: 3,
+  });
+  assert.equal(delayedRunner.cancelQueuedMessage({
+    conversationId: cancelledConversation.id,
+    messageId: cancelledResult.message.id,
+  }).cancelled, true);
+  assert.equal(database.getMessage(cancelledResult.message.id), null);
+  await assert.rejects(() => delayedRunner.send({
+    conversationId: delayedConversation.id,
+    model: model.id,
+    text: 'Invalid delay',
+    delayMinutes: -1,
+  }));
+
+  // A fresh runner discovers persisted deadlines; repeated scans must not deliver twice.
+  const restartedEvents = [];
+  const restartedRunner = buildRunner(delayedProvider, restartedEvents);
+  restartedRunner.deliverDueMessages(originalDeadline);
+  assert.equal(restartedRunner.runs.has(delayedConversation.id), false);
+  assert.equal(database.getMessage(delayedResult.message.id).status, 'queued');
+  assert.equal(delayedPrompts.some((prompt) => /Deliver after restart/.test(prompt)), false);
+  restartedRunner.deliverDueMessages(deadline - 1);
+  assert.equal(restartedRunner.runs.has(delayedConversation.id), false);
+  assert.equal(database.getMessage(delayedResult.message.id).status, 'queued');
+  restartedRunner.deliverDueMessages(deadline);
+  assert.equal(database.getMessage(delayedResult.message.id).status, 'sent');
+  restartedRunner.deliverDueMessages(deadline);
+  await waitFor(() => !restartedRunner.runs.has(delayedConversation.id));
+  assert.ok(delayedPrompts.some((prompt) => /Deliver after restart/.test(prompt)));
+  restartedRunner.deliverDueMessages(deadline + 1);
+  assert.equal(restartedEvents.filter((event) => event.type === 'run-state' && event.running).length, 1);
+  assert.equal(database.getMessage(cancelledResult.message.id), null);
+
+  const immediateDelayedConversation = createConversation({ model: model.id, projectPath: process.cwd() });
+  const immediateDelayedResult = await delayedRunner.send({
+    conversationId: immediateDelayedConversation.id,
+    model: model.id,
+    text: 'Send this delayed message immediately',
+    delayMinutes: 3,
+  });
+  const immediateDelayedDeadline = Date.parse(immediateDelayedResult.message.deliverAt);
+  const immediateRunStartsBefore = delayedEvents.filter((event) => event.type === 'run-state' && event.running).length;
+  const immediateQueueResult = await delayedRunner.sendQueuedImmediately({
+    conversationId: immediateDelayedConversation.id,
+    messageId: immediateDelayedResult.message.id,
+  });
+  assert.equal(immediateQueueResult.message.id, immediateDelayedResult.message.id);
+  await waitFor(() => !delayedRunner.runs.has(immediateDelayedConversation.id));
+  assert.equal(database.getMessage(immediateDelayedResult.message.id).status, 'sent');
+  delayedRunner.deliverDueMessages(immediateDelayedDeadline);
+  assert.equal(
+    delayedEvents.filter((event) => event.type === 'run-state' && event.running).length,
+    immediateRunStartsBefore + 1,
+  );
+  assert.equal(database.getMessage(immediateDelayedResult.message.id).status, 'sent');
+
+  // A due message joins an active run's normal queue even when steer was requested.
+  let finishActiveStream;
+  const activePrompts = [];
+  const activeRunner = buildRunner({
+    getContributions: () => ({ tools: [] }),
+    stream: ({ messages }) => {
+      activePrompts.push(JSON.stringify(messages));
+      if (activePrompts.length > 1) return Promise.resolve({ assistantContent: 'Done', toolCalls: [] });
+      return new Promise((resolveStream) => {
+        finishActiveStream = () => resolveStream({ assistantContent: 'First done', toolCalls: [] });
+      });
+    },
+  });
+  const activeConversation = createConversation({ model: model.id, projectPath: process.cwd() });
+  await activeRunner.send({ conversationId: activeConversation.id, model: model.id, text: 'Active work' });
+  await waitFor(() => typeof finishActiveStream === 'function');
+  const activeRun = activeRunner.runs.get(activeConversation.id);
+  const activeDelayed = await activeRunner.send({
+    conversationId: activeConversation.id,
+    model: model.id,
+    text: 'Queue after active work',
+    delayMinutes: 3,
+    steer: true,
+  });
+  assert.equal(activeDelayed.message.status, 'queued');
+  assert.equal(activeRun.queue.some((item) => item.userMessageId === activeDelayed.message.id), false);
+  activeRunner.deliverDueMessages(Date.parse(activeDelayed.message.deliverAt));
+  assert.equal(activeRun.controller.signal.aborted, false);
+  assert.equal(database.getMessage(activeDelayed.message.id).status, 'queued');
+  assert.equal(activeRun.queue.filter((item) => item.userMessageId === activeDelayed.message.id).length, 1);
+  finishActiveStream();
+  await waitFor(() => !activeRunner.runs.has(activeConversation.id));
+  assert.ok(activePrompts.some((prompt) => /Queue after active work/.test(prompt)));
+
   // Focused bot chats interrupt the active run at once and continue with the new message.
   database.setBotSettings({ chatMode: 'focused' });
   const focusedPrompts = [];
