@@ -52,8 +52,8 @@ try {
         callId: `continue-${chatAttempts}`,
         name: 'continue_work',
         argumentsText: JSON.stringify({
-          __invocation_goal: 'Continue the compaction failure regression',
-          __requires_human_approval: false,
+          invocation_goal: 'Continue the compaction failure regression',
+          requires_human_approval: false,
         }),
       };
       onEvent({ type: 'tool-call', ...toolCall });

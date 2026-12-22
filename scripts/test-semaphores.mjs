@@ -363,8 +363,8 @@ try {
             callId: 'sleep-call',
             name: 'sleep_semaphore',
             argumentsText: JSON.stringify({
-              __invocation_goal: 'Wait for protected implementation work',
-              __requires_human_approval: false,
+              invocation_goal: 'Wait for protected implementation work',
+              requires_human_approval: false,
               name: 'runner-lock',
               count: 1,
               maxCount: 1,
@@ -404,15 +404,15 @@ try {
               holding.name === 'idle-lock'
               && request.invocationContext.conversationId === idleHolder.id
                 ? {
-                  __invocation_goal: 'Report the user blocker',
-                  __requires_human_approval: false,
+                  invocation_goal: 'Report the user blocker',
+                  requires_human_approval: false,
                   name: holding.name,
                   status: 'blocked',
                   summary: 'User input is required before releasing the protected work.',
                 }
                 : {
-                  __invocation_goal: 'Release completed protected work',
-                  __requires_human_approval: false,
+                  invocation_goal: 'Release completed protected work',
+                  requires_human_approval: false,
                   name: holding.name,
                   count: holding.count,
                 }),
@@ -864,8 +864,8 @@ try {
               callId: 'mixed-sleep',
               name: 'sleep_semaphore',
               argumentsText: JSON.stringify({
-                __invocation_goal: 'Acquire the lock first',
-                __requires_human_approval: false,
+                invocation_goal: 'Acquire the lock first',
+                requires_human_approval: false,
                 name: 'mixed-lock',
                 count: 1,
                 maxCount: 1,
@@ -875,8 +875,8 @@ try {
               callId: 'mixed-list',
               name: 'list_semaphores',
               argumentsText: JSON.stringify({
-                __invocation_goal: 'Inspect queues',
-                __requires_human_approval: false,
+                invocation_goal: 'Inspect queues',
+                requires_human_approval: false,
               }),
             },
           ],

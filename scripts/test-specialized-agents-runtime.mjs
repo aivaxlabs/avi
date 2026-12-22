@@ -60,8 +60,8 @@ try {
   const requests = [];
   const invoked = new Set();
   const toolCall = (callId, name, input) => ({ callId, name, argumentsText: JSON.stringify({
-    __invocation_goal: 'Delegate to a specialized agent',
-    __requires_human_approval: false,
+    invocation_goal: 'Delegate to a specialized agent',
+    requires_human_approval: false,
     ...input,
   }) });
   const stream = async ({ messages, tools, reasoningEffort, invocationContext }) => {

@@ -626,8 +626,8 @@ try {
     continuation: [{
       ...completedToolItem,
       arguments: JSON.stringify({
-        __invocation_goal: 'Keep this local.',
-        __requires_human_approval: false,
+        invocation_goal: 'Keep this local.',
+        requires_human_approval: false,
         complete: true,
       }),
     }],
@@ -635,8 +635,8 @@ try {
       callId: 'steer-order-call',
       name: 'order_tool',
       argumentsText: JSON.stringify({
-        __invocation_goal: 'Keep this local too.',
-        __requires_human_approval: false,
+        invocation_goal: 'Keep this local too.',
+        requires_human_approval: false,
         order: 1,
       }),
     }],
@@ -1341,8 +1341,8 @@ try {
       name: 'pending_history_tool',
       argumentsText: JSON.stringify({
         value: 'missing-output',
-        __invocation_goal: 'Repair the incomplete tool round before inference.',
-        __requires_human_approval: false,
+        invocation_goal: 'Repair the incomplete tool round before inference.',
+        requires_human_approval: false,
       }),
       status: 'running',
     }],
@@ -1396,8 +1396,8 @@ try {
       name: 'pending_history_tool',
       argumentsText: JSON.stringify({
         value: 'retry-missing-output',
-        __invocation_goal: 'Repair the historical tool call before retry inference.',
-        __requires_human_approval: false,
+        invocation_goal: 'Repair the historical tool call before retry inference.',
+        requires_human_approval: false,
       }),
       status: 'running',
     }],
@@ -1475,8 +1475,8 @@ try {
       name: 'pending_history_tool',
       argumentsText: JSON.stringify({
         value: 'direct-retry-missing-output',
-        __invocation_goal: 'Repair the directly retried tool call before inference.',
-        __requires_human_approval: false,
+        invocation_goal: 'Repair the directly retried tool call before inference.',
+        requires_human_approval: false,
       }),
       status: 'running',
     }],
@@ -1536,8 +1536,8 @@ try {
             argumentsText: JSON.stringify({
               status: 'completed',
               summary: 'The central pre-inference repair completed the restarted Goal.',
-              __invocation_goal: 'Complete the restarted Goal after repairing its tool output.',
-              __requires_human_approval: false,
+              invocation_goal: 'Complete the restarted Goal after repairing its tool output.',
+              requires_human_approval: false,
             }),
           }],
         };
@@ -1593,8 +1593,8 @@ try {
       name: 'restart_pending_tool',
       argumentsText: JSON.stringify({
         value: 'restart-missing-output',
-        __invocation_goal: 'Repair the interrupted Goal tool before inference.',
-        __requires_human_approval: false,
+        invocation_goal: 'Repair the interrupted Goal tool before inference.',
+        requires_human_approval: false,
       }),
       status: 'running',
     }],
@@ -1681,13 +1681,13 @@ try {
         argumentsText: JSON.stringify(round === 0
           ? {
               threadId: inspectedConversation.id,
-              __invocation_goal: 'Verify inspected task result truncation',
-              __requires_human_approval: false,
+              invocation_goal: 'Verify inspected task result truncation',
+              requires_human_approval: false,
             }
           : {
               value: 'abcde'[round],
-              __invocation_goal: 'Verify adaptive tool result truncation',
-              __requires_human_approval: false,
+              invocation_goal: 'Verify adaptive tool result truncation',
+              requires_human_approval: false,
             }),
       };
       onEvent({ type: 'content', text: `Adaptive round ${round}.` });
@@ -1853,8 +1853,8 @@ try {
             callId: 'immutable-source',
             name: 'immutable_source',
             argumentsText: JSON.stringify({
-              __invocation_goal: 'Create a truncated result file',
-              __requires_human_approval: false,
+              invocation_goal: 'Create a truncated result file',
+              requires_human_approval: false,
             }),
           }
         : {
@@ -1863,8 +1863,8 @@ try {
             name: 'immutable_partial_read',
             argumentsText: JSON.stringify({
               filePath: parseToolOutput(toolHistory[0].results[0].output).resultPath,
-              __invocation_goal: 'Read part of the truncated result file',
-              __requires_human_approval: false,
+              invocation_goal: 'Read part of the truncated result file',
+              requires_human_approval: false,
             }),
           };
       onEvent({ type: 'tool-call', ...toolCall });
@@ -1958,8 +1958,8 @@ try {
           callId: 'per-inference',
           name: 'per_inference_context',
           argumentsText: JSON.stringify({
-            __invocation_goal: 'Verify compaction after an intermediate inference',
-            __requires_human_approval: false,
+            invocation_goal: 'Verify compaction after an intermediate inference',
+            requires_human_approval: false,
           }),
         };
         onEvent({ type: 'content', text: 'Intermediate inference.' });
@@ -2138,8 +2138,8 @@ try {
           name: 'collect_context',
           argumentsText: JSON.stringify({
             value: 'important',
-            __invocation_goal: 'Preserve the tool result through compaction',
-            __requires_human_approval: false,
+            invocation_goal: 'Preserve the tool result through compaction',
+            requires_human_approval: false,
           }),
         });
         return {
@@ -2151,8 +2151,8 @@ try {
             name: 'collect_context',
             argumentsText: JSON.stringify({
               value: 'important',
-              __invocation_goal: 'Preserve the tool result through compaction',
-              __requires_human_approval: false,
+              invocation_goal: 'Preserve the tool result through compaction',
+              requires_human_approval: false,
             }),
           }],
         };
@@ -2308,8 +2308,8 @@ try {
           callId: 'threshold-context-call',
           name: 'threshold_context',
           argumentsText: JSON.stringify({
-            __invocation_goal: 'Preserve threshold tool context',
-            __requires_human_approval: false,
+            invocation_goal: 'Preserve threshold tool context',
+            requires_human_approval: false,
           }),
         });
         return {
@@ -2320,8 +2320,8 @@ try {
             callId: 'threshold-context-call',
             name: 'threshold_context',
             argumentsText: JSON.stringify({
-              __invocation_goal: 'Preserve threshold tool context',
-              __requires_human_approval: false,
+              invocation_goal: 'Preserve threshold tool context',
+              requires_human_approval: false,
             }),
           }],
         };

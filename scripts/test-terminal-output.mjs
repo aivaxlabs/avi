@@ -55,14 +55,21 @@ try {
   const terminalId = prompt.match(/Terminal ID: (\S+)/)[1];
   assert.match(prompt, /Status: running\nname\? $/, 'a pending chunk is visible when the output is read');
 
+  const partial = await readTerminalOutput.execute({ id: terminalId });
+  assert.ok(partial.startsWith(`terminal ${terminalId} | elapsed: `));
+  assert.match(partial, /elapsed: \d+(?:ms|,\ds) \| running\n--- terminal output ---\nname\? $/);
+
   const answered = await sendToTerminal.execute({ id: terminalId, command: 'Avi', waitForOutput: true });
   assert.match(answered, /name\? hello Avi\n$/);
   const terminal = terminals.get(terminalId);
   if (terminal.running) await new Promise((resolve) => terminal.events.once('close', resolve));
-  assert.equal(
-    await readTerminalOutput.execute({ id: terminalId }),
-    `Terminal ID: ${terminalId}\nname? hello Avi\n`,
-  );
+  for (const [duration, elapsed] of [[12, '12ms'], [6200, '6,2s']]) {
+    terminal.finishedAt = terminal.startedAt + duration;
+    assert.equal(
+      await readTerminalOutput.execute({ id: terminalId }),
+      `terminal ${terminalId} | elapsed: ${elapsed} | exitcode=0\n--- terminal output ---\nname? hello Avi\n`,
+    );
+  }
 
   console.log('Terminal output buffer tests passed.');
 } finally {

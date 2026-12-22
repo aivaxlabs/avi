@@ -241,8 +241,8 @@ try {
               argumentsText: JSON.stringify({
                 prompt: 'Edit the uploaded image.',
                 referenced_image_paths: ['/mnt/data/0.jpg'],
-                __invocation_goal: 'Edit the image attached to this turn.',
-                __requires_human_approval: false,
+                invocation_goal: 'Edit the image attached to this turn.',
+                requires_human_approval: false,
               }),
             }],
           }

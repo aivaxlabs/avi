@@ -1,6 +1,13 @@
 import { lstat, mkdir, readdir, readlink, realpath, rmdir, stat, symlink, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+function childPath(root, path) {
+  const child = relative(root, path);
+  if (!child || child === '..' || child.startsWith(`..${sep}`) || isAbsolute(child)) return null;
+  return child;
+}
 
 export class WorkspaceManager {
   constructor(root = join(homedir(), '.aivax', 'workspaces')) {
@@ -36,6 +43,28 @@ export class WorkspaceManager {
       folders.push({ name: entry.name, path: target, available });
     }
     return { path, name: basename(path), folders };
+  }
+
+  async relativeFilePath(folderPath, filePath) {
+    const target = /^file:\/\//i.test(filePath) ? fileURLToPath(filePath) : filePath;
+    if (!isAbsolute(target) || target.split(/[\\/]/).includes('..')) return null;
+
+    const root = resolve(folderPath);
+    const direct = childPath(root, target);
+    const physicalRoot = await realpath(root);
+    const physicalChild = childPath(physicalRoot, target);
+    const folders = this.isWorkspace(root) ? (await this.inspect(root)).folders : [];
+    const links = folders.filter((folder) => folder.available)
+      .sort((left, right) => right.path.length - left.path.length);
+    if (!direct && !physicalChild && !links.some((link) => childPath(link.path, target))) return null;
+
+    const resolved = await realpath(target);
+    if (childPath(physicalRoot, resolved)) return direct ?? physicalChild;
+    for (const link of links) {
+      const child = childPath(link.path, resolved);
+      if (child) return join(link.name, child);
+    }
+    return null;
   }
 
   save(payload = {}) {

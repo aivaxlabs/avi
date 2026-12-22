@@ -68,7 +68,7 @@ export async function saveCompactionSnapshot(messages, inputTokens, outputTokens
   const directory = join(snapshotRoot, date);
   const snapshot = { createdAt, inputTokens, outputTokens, messages: messages.map(snapshotMessage) };
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const json = JSON.stringify(snapshot, null, 2).replace(/\{\{[A-Za-z0-9_.@-]{1,128}:[A-Z0-9]{10}\}\}/g, '[redacted]');
+  const json = JSON.stringify(snapshot, null, 2).replace(/\{\{(?:[A-Za-z0-9_.@-]{1,128}:[A-Z0-9]{10}|secret:[a-f0-9]{16})\}\}/g, '[redacted]');
   await writeFile(join(directory, file), json, { flag: 'wx', mode: 0o600 });
   if (lastCleanupDate !== date) {
     lastCleanupDate = date;
