@@ -138,6 +138,7 @@ const CONVERSATION_RPC_METHODS = new Set([
   'chat:compress-quick',
   'chat:compress',
   'chat:cancel-queued',
+  'chat:snooze-delayed',
   'chat:send-queued-immediately',
   'chat:reorder-queued',
   'chat:run-semaphore-now',
@@ -777,6 +778,7 @@ export class RemoteMcpServer {
               ...result.queue,
               steer: result.queue.steer.map(projectRemoteMessage),
               queued: result.queue.queued.map(projectRemoteMessage),
+              delayed: result.queue.delayed?.map(projectRemoteMessage) ?? [],
             },
           } : {}),
         };

@@ -248,6 +248,7 @@ const server = new RemoteMcpServer({
       };
     }
     if (channel === 'chat:send') return { conversation: { id: payload.conversationId }, queued: false };
+    if (channel === 'chat:snooze-delayed') return { messageId: payload.messageId, deliverAt: '2026-12-19T17:00:00.000Z' };
     if (channel === 'chat:send-queued-immediately') return { message: { id: payload.messageId }, queueOrder: [] };
     if (channel === 'chat:stop') return true;
     if (channel === 'tags:list') return { tags: [{ id: 'review', name: 'Review', color: '#e3b341' }] };
@@ -880,10 +881,14 @@ try {
     (await callRpc(streamSocket, 'attachments:read', { messageId: 'message-3', attachmentId: 'attachment-1', path: 'C:\\Windows\\win.ini' })).error.data.message,
     /^Unsupported attachments:read parameter: path\.$/,
   );
-  assert.deepEqual((await callRpc(streamSocket, 'chat:send', { model: 'test:model', text: 'Plan this', workMode: 'plan', attachments: [] })).result, {
+  assert.deepEqual((await callRpc(streamSocket, 'chat:send', { model: 'test:model', text: 'Plan this', workMode: 'plan', delayMinutes: 10, attachments: [] })).result, {
     conversation: { id: 'rpc-thread' },
     queued: false,
   });
+  assert.ok(conversationDiscovery.methods.includes('chat:snooze-delayed'));
+  assert.ok(!globalDiscovery.methods.includes('chat:snooze-delayed'));
+  const snoozed = await callRpc(streamSocket, 'chat:snooze-delayed', { messageId: 'pending-1', minutes: 5 });
+  assert.equal(snoozed.result.deliverAt, '2026-12-19T17:00:00.000Z');
   const immediate = await callRpc(streamSocket, 'chat:send-queued-immediately', { messageId: 'pending-1' });
   assert.equal(immediate.result.message.id, 'pending-1');
   const foreign = await callRpc(streamSocket, 'chat:send-queued-immediately', {
@@ -959,10 +964,15 @@ try {
       payload: {
         model: 'test:model',
         text: 'Plan this',
+        delayMinutes: 10,
         workMode: 'plan',
         attachments: [],
         conversationId: 'rpc-thread',
       },
+    },
+    {
+      channel: 'chat:snooze-delayed',
+      payload: { conversationId: 'rpc-thread', messageId: 'pending-1', minutes: 5 },
     },
     {
       channel: 'chat:send-queued-immediately',

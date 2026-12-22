@@ -87,14 +87,14 @@ try {
   );
   const exposedSchema = decorateToolsForInvocation([tool])[0].inputSchema;
   if (
-    !Object.hasOwn(exposedSchema.properties ?? {}, '__invocation_goal')
-    || !Object.hasOwn(exposedSchema.properties ?? {}, '__requires_human_approval')
-    || Object.hasOwn(exposedSchema.properties.__requires_human_approval, 'enum')
-    || !exposedSchema.required.includes('__requires_human_approval')
+    !Object.hasOwn(exposedSchema.properties ?? {}, 'invocation_goal')
+    || !Object.hasOwn(exposedSchema.properties ?? {}, 'requires_human_approval')
+    || Object.hasOwn(exposedSchema.properties.requires_human_approval, 'enum')
+    || !exposedSchema.required.includes('requires_human_approval')
   ) {
     throw new Error('MCP tool schema does not expose model-controlled approval properties.');
   }
-  const expectedMetaParameters = ['__invocation_goal', '__requires_human_approval'];
+  const expectedMetaParameters = ['invocation_goal', 'requires_human_approval'];
   if (
     JSON.stringify(Object.keys(exposedSchema.properties).slice(0, 2))
       !== JSON.stringify(expectedMetaParameters)
@@ -112,7 +112,7 @@ try {
     decorateToolsForInvocation([tool], permissionMode)[0]
       .inputSchema
       .properties
-      .__requires_human_approval
+      .requires_human_approval
       .description
   ));
   const [askDescription, approveDescription, fullDescription, readOnlyDescription] = permissionDescriptions;
@@ -131,10 +131,10 @@ try {
   }
   for (const permissionMode of ['ask_for_approval', 'approve_for_me', 'full_access', 'read_only']) {
     const neverSchema = decorateToolsForInvocation([{ ...tool, approval: 'never' }], permissionMode)[0].inputSchema;
-    const approvalProperty = neverSchema.properties.__requires_human_approval;
+    const approvalProperty = neverSchema.properties.requires_human_approval;
     if (
       approvalProperty.type !== 'boolean'
-      || !neverSchema.required.includes('__requires_human_approval')
+      || !neverSchema.required.includes('requires_human_approval')
       || !/\bfalse\b/i.test(approvalProperty.description)
       || /\btrue\b/i.test(approvalProperty.description)
     ) {
@@ -145,7 +145,7 @@ try {
     [tool],
     'approve_for_me',
     { honorExplicitAuthorization: true },
-  )[0].inputSchema.properties.__requires_human_approval.description;
+  )[0].inputSchema.properties.requires_human_approval.description;
   if (
     !botApprovalDescription.includes('within the user’s current request')
     || !botApprovalDescription.includes('Never ask the user to approve the same decision twice')
@@ -216,13 +216,13 @@ try {
   }])[0];
   await boundaryTool.execute({
     value: 'kept',
-    __invocation_goal: 'removed',
-    __requires_human_approval: false,
+    invocation_goal: 'removed',
+    requires_human_approval: false,
   }, { signal: new AbortController().signal });
   if (
     forwardedArguments.value !== 'kept'
-    || Object.hasOwn(forwardedArguments, '__invocation_goal')
-    || Object.hasOwn(forwardedArguments, '__requires_human_approval')
+    || Object.hasOwn(forwardedArguments, 'invocation_goal')
+    || Object.hasOwn(forwardedArguments, 'requires_human_approval')
   ) {
     throw new Error('MCP boundary forwarded local control properties.');
   }

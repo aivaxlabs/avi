@@ -2,9 +2,26 @@
 
 Plugins can register tools globally or scope them to one thread or bot thread.
 
-The bundled Computer Use tools keep the same names, arguments, and result shapes on Windows, macOS, and Linux. Their platform-specific preparation installs the `get-windows` native addon only on Windows; this packaging detail does not change tool registration or invocation contracts. See [Computer Use preparation](../../Plugins.md#computer-use).
+The built-in `read_terminal_output` returns `terminal <id> | elapsed: 12ms | running` as Avi metadata on the first line. The second line is always `--- terminal output ---`. Accumulated stdout and stderr follow, even without a trailing newline. If nothing has arrived, the response ends at the separator. After exit, elapsed time stops advancing and the header shows, for example, `terminal <id> | elapsed: 6,2s | exitcode=0`. Interrupted processes report `stopped` or `signal=<name>`.
 
-Chat and Quick Chat require a nonempty `__invocation_goal` string and a boolean `__requires_human_approval`. Avi rejects conflicting metadata before requesting approval or executing the tool. Normalization preserves the tool’s declared input properties.
+The bundled Computer Use tools preserve the `actions` format on Windows, macOS and Linux. [Computer Use scripts](#computer-use-scripts) add a capability-aware alternative. See [preparation](../../Plugins.md#computer-use).
+
+Chat and Quick Chat require a nonempty `invocation_goal` string and a boolean `requires_human_approval`. Avi rejects conflicting metadata before requesting approval or executing the tool. When a tool already declares a property with one of those names, Avi assigns that tool an alternate metadata name from an ordered pool, so the tool keeps its declared property. Normalization strips Avi's metadata fields and validates the remaining tool input against the tool's declared input schema, preserving any properties declared by the tool itself.
+
+## Computer Use scripts
+
+Start a visible session with `computer_toggle_session({action: 'start'})`. The owning conversation can submit `computer_use({session_id, code})` instead of `computer_use({session_id, actions})`. The same approval, cancellation, Escape and manual pause rules apply. End with `computer_toggle_session({action: 'end', session_id})` even on failure.
+
+```js
+// Example code body: inspect capabilities without changing focus or taking a screenshot.
+return { capabilities: await computer.capabilities(), windows: await computer.windows() };
+```
+
+- Await each operation. A fresh sandbox accepts up to 16,384 source characters, 50 requests, four images, 16 MiB of guest heap and 30 seconds per call. Return JSON (up to 131,072 serialized characters). The tool returns `{ok, session_id, operations, result}` and requested images separately. No implicit preview in code mode.
+- `computer.capabilities()` reports `platform`, `inputMonitor`, `accessibility`, `windowCapture` and an optional `reason`. These are capabilities, not permission grants. `computer.windows()` returns observed windows. Use `computer.window(id)` with an observed ID or `await computer.app(name).mainWindow()` for one exact application match, ignoring case.
+- On Windows, `win.snapshot()` lists up to 200 controls (`elements`, `truncated`); password and offscreen controls are skipped. `win.click(ref)` invokes a control; `win.fill(ref,text)` sets a writable value. References expire after another snapshot, actions or interruptions. `win.getByRole(role,{name}).click()` and `.fill(text)` require one exact match in a complete snapshot. `win.waitFor({role,name,timeout})` polls for a match (default 3,000 ms, maximum 10,000). `win.focus()`, `win.press(keys)` and `win.type(text)` use foreground checks for keyboard input, not an atomic target lock.
+- `win.screenshot()` optionally accepts `{x,y,width,height}` in original window pixels. The resulting JPEG is not a monitor coordinate map. If a control is inaccessible, inspect the image before deciding whether to continue. Denied window access never triggers automatic monitor capture. For authorized visual fallback use `computer.screenshot(monitor_id)` and `computer.action(action)` with the existing monitor-local action format except `sleep`. Script pointer actions require explicit coordinates from the last monitor screenshot, consumed after one action. Window order, identity and bounds are compared when available (`layout_checked`); this does not detect changes inside a window. On macOS and Linux use these visual operations, not Windows window methods.
+- Errors reject the operation. A native timeout does not prove an action failed; reobserve before retrying. JavaScript globals, Node modules, network and filesystem handles are not shared with the plugin.
 
 ## Built-in chat tools
 
@@ -18,7 +35,11 @@ Goal completion evidence should match the requested outcome. For a review-only G
 
 In Pursuit (an active Goal with Ultra), the orchestrator is instructed to use the shared team context to retain the strongest candidate, observations and open experiments. Direct Ultra team members receive guidance to distinguish improvement opportunities from defects without inheriting the parent Goal. When confirming completion, the agent should cite the observation that justified keeping or changing the primary result in `summary`. This is model guidance, not a semantic check on the evidence or an additional required field.
 
-`update_goal_status` accepts an optional boolean `confirmed`. With Ultra enabled, the first valid `status: "completed"` attempt for an active Goal returns only `The Goal is still active.` instead of completion metrics, even with `confirmed: true`. After all results from that round are available, Avi adds a short, built-in self-critique prompt as a separate `user`-role message to the model context. Avi generates this message; it is not new human input or a visible chat message attributed to the user. In a later round, `confirmed: true` completes the Goal. Otherwise Avi keeps the Goal active for up to five reflections. Prompts are shuffled per Goal without repetition. Reflection does not call an auxiliary model or change acceptance terms. The next valid completion after five reflections succeeds without confirmation. The count persists across restarts. A nonempty summary remains required. Ultra accepts only one status update per round. `blocked`, non-Ultra runs and direct `goals:change` RPC calls do not trigger reflection.
+`update_goal_status` accepts an optional boolean `confirmed`. With Ultra enabled, the first valid `status: "completed"` attempt for an active Goal returns only `The Goal is still active.` instead of completion metrics, even with `confirmed: true`. After all results from that round are available, Avi adds a separate internal `user`-role prompt asking the agent to investigate and compare a better candidate, not defend the current one. It is not a visible message or new human input.
+
+The configured Supervision model can propose one to three questions per reflection in a tool-free call. It receives the initial request (or specification), relevant Ultra context, up to 32 recent tool steps without arguments or outputs, the current `summary` and prior questions with short result summaries for this Goal. Avi filters repeated question text and uses a built-in question if no usable question is available. The supervisor cannot change acceptance terms or approve completion. The counter and question history persist across restarts outside the chat transcript.
+
+In a later round, `confirmed: true` completes the Goal. Otherwise Avi keeps the Goal active for up to five reflections. The next valid completion after five reflections succeeds without confirmation. A nonempty summary remains required. Ultra accepts only one status update per round. `blocked`, non-Ultra runs and direct `goals:change` RPC calls do not trigger reflection.
 
 `read_media_file` accepts optional `read_mode: "native" | "fast" | "high-quality"`. Omit it for the existing native-first behavior. Explicit AIVAX modes require a connected account with Media Descriptions enabled; see [AIVAX Features](../../AIVAX%20Features.md).
 
@@ -103,4 +124,4 @@ Internal `ChatRunner`, database, Electron, and renderer objects are not part of 
 
 `annotations.destructive: true` always forces Avi's approval path unless the thread is already running in Full access. A plugin or interceptor may increase approval requirements but cannot lower host requirements.
 
-The model still supplies `__invocation_goal` and `__requires_human_approval`; Avi validates and removes these internal fields before calling the plugin handler.
+The model still supplies `invocation_goal` and `requires_human_approval`; Avi validates and removes these internal fields before calling the plugin handler.

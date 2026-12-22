@@ -21,6 +21,7 @@ When inserting a message switches models in delivery order (steered first, then 
 | `model` | string | Yes | Configured model ID. |
 | `text` | string | No | Message text. May be empty when attachments are present. |
 | `attachments` | [`Attachment[]`](types.md#attachment) | No | Message attachments. Defaults to `[]`. |
+| `delayMinutes` | integer | No | Schedule delivery in 3, 5, 10, 30, 60, 120, 240, 360 or 720 minutes. Overrides `steer`. Other durations are rejected. |
 | `steer` | boolean | No | Prefer steering an active run instead of ordinary queueing. Defaults to `false`. |
 | `reasoningEffort` | string \| null | No | Provider-specific reasoning effort. Defaults to `null`. |
 | `permissionMode` | [`PermissionMode`](types.md#common-scalar-types) | No | Tool approval behavior. For threads with a saved composer mode, uses that mode. Otherwise defaults to `"approve_for_me"`. |
@@ -327,7 +328,7 @@ Updated [`Conversation`](types.md#conversation), including `contextCheckpoint`, 
 
 ## `chat:cancel-queued`
 
-Cancels one queued or steered message owned by this conversation.
+Cancels one queued, steered or delayed message owned by this conversation. Delayed messages have `status: queued` and an ISO `deliverAt`. They cannot be reordered or steered while delayed. When due, Desktop clears `deliverAt` and dispatches the message or appends it to the active queue.
 
 ### Params
 
@@ -345,9 +346,13 @@ Cancels one queued or steered message owned by this conversation.
 | `steerMessageIds` | string[] | Current steer-group IDs. |
 | `queuedMessageIds` | string[] | Current ordinary queue IDs. |
 
+## `chat:snooze-delayed`
+
+On a conversation stream, pass `messageId` (string) and `minutes` (integer: 3, 5 or 10). Adds that time to the existing deadline, or to the current time if already overdue. Only visible delayed user messages in this conversation are eligible. Returns `{ messageId, deliverAt }` and emits a `message` event with the updated ISO deadline.
+
 ## `chat:send-queued-immediately`
 
-On a conversation stream, pass `messageId` (required string) for a visible pending user message in that conversation. Avi stops the active turn and its sub-agents if needed, then starts just that message with its saved settings and attachments. Other Steer and Queue items remain paused in order after the reply. This action does not bypass a semaphore wait.
+On a conversation stream, pass `messageId` (required string) for a visible pending user message in that conversation, including a delayed prompt. Sending now clears its timer. Avi stops the active turn and its sub-agents if needed, then starts just that message with its saved settings and attachments. Other Steer and Queue items remain paused in order after the reply. This action does not bypass a semaphore wait.
 
 Returns the dispatched `message`, remaining `queueOrder` (also `messageIds`), `steerMessageIds` and `queuedMessageIds`. A stale or foreign ID is rejected before interrupting the turn.
 

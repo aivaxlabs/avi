@@ -100,8 +100,8 @@ try {
             argumentsText: JSON.stringify({
               filePath: approvedPath,
               content: 'approved',
-              __invocation_goal: 'Write the approved fixture.',
-              __requires_human_approval: true,
+              invocation_goal: 'Write the approved fixture.',
+              requires_human_approval: true,
             }),
           },
           {
@@ -110,8 +110,8 @@ try {
             argumentsText: JSON.stringify({
               filePath: disallowedPath,
               content: 'disallowed',
-              __invocation_goal: 'Write the disallowed fixture.',
-              __requires_human_approval: true,
+              invocation_goal: 'Write the disallowed fixture.',
+              requires_human_approval: true,
             }),
           },
         ],
@@ -357,16 +357,16 @@ try {
             argumentsText: JSON.stringify({
               filePath: readOnlyPath,
               content: 'blocked',
-              __invocation_goal: 'Write while read-only.',
-              __requires_human_approval: true,
+              invocation_goal: 'Write while read-only.',
+              requires_human_approval: true,
             }),
           },
           {
             callId: 'read-only-list',
             name: 'chat_list_threads',
             argumentsText: JSON.stringify({
-              __invocation_goal: 'List threads while read-only.',
-              __requires_human_approval: false,
+              invocation_goal: 'List threads while read-only.',
+              requires_human_approval: false,
             }),
           },
         ],
@@ -446,8 +446,8 @@ try {
               argumentsText: JSON.stringify({
                 filePath: join(resolvedProfile, 'cancelled.txt'),
                 content: 'cancelled',
-                __invocation_goal: 'Wait for approval before cancellation.',
-                __requires_human_approval: true,
+                invocation_goal: 'Wait for approval before cancellation.',
+                requires_human_approval: true,
               }),
             }],
           };

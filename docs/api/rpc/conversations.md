@@ -229,6 +229,7 @@ Persists the composer draft for the URL conversation.
 | `workMode` | `"plan"` \| `"goal"` \| null | No | Work mode. Invalid values become `null`. |
 | `ultraMode` | boolean | No | Ultra mode flag. Defaults to `false` and is forced to `false` when `workMode` is `"plan"`. |
 | `draftText` | string | No | Draft text. Defaults to an empty string. |
+| `delayMinutes` | integer | No | Selected delay for the next send. Saving a draft does not schedule delivery. |
 | `attachments` | [`Attachment[]`](types.md#attachment) | No | Draft attachments. Defaults to `[]`. |
 
 ### Result
@@ -294,7 +295,7 @@ The same `limit` and `cursor` fields as `conversations:messages`.
 
 ## Conversation-scoped workspace helpers
 
-`mentions:list` accepts optional `query` and returns `{ paths, servers }`. `context:commands` takes no parameters and returns the available skills and workflows (`{ id, type, name, description }`). Desktop composer actions are internally classified as `interceptor` commands and excluded from the RPC response, including workflows whose names match those reserved actions. Skills with the same names remain available. Avi Workspace therefore receives no interceptor commands such as `/side`, `/quick-compress`, or `/optimize-prompt`. `files:diff` accepts only `filePath` and returns Avi's workspace diff response. All three methods force the URL conversation's `projectPath`; caller-provided folder paths are ignored.
+`mentions:list` accepts optional `query` and returns `{ paths, servers }`. `context:commands` takes no parameters and returns the available skills and workflows (`{ id, type, name, description, path }`, where `path` is the absolute host path). Desktop composer actions are internally classified as `interceptor` commands and excluded from the RPC response, including workflows whose names match those reserved actions. Skills with the same names remain available. Avi Workspace therefore receives no interceptor commands such as `/side`, `/quick-compress`, or `/optimize-prompt`. `files:diff` accepts only `filePath` and returns Avi's workspace diff response. All three methods force the URL conversation's `projectPath`; caller-provided folder paths are ignored.
 
 The [desktop composer picker](../../UI%20basics.md#commands-and-mentions) keeps the highlighted result visible during keyboard navigation. This does not change RPC results or their ordering.
 

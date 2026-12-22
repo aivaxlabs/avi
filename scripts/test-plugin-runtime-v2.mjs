@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AviError, PluginRuntime, createPluginDisposable } from '../src/main/plugin-runtime.js';
+import { decorateToolsForInvocation, parseToolInvocation } from '../src/main/tools/invocation.js';
 
 const root = await mkdtemp(join(tmpdir(), 'avi-plugin-runtime-v2-'));
 const events = [];
@@ -245,6 +246,105 @@ try {
       error instanceof AviError && error.code === 'CAPABILITY_REQUIRED'
     ));
     await rt.deactivateAll('complete');
+  }
+
+  // --- Regression: decorated tool metadata must not fail beforeTool schema validation ---
+  {
+    const rt = new PluginRuntime({ pluginsDir: root });
+    let observedTool;
+    await rt.activate({
+      id: 'decorated-schema-test',
+      capabilities: ['tools.intercept'],
+      activate(avi) {
+        avi.interceptors.tools.register({
+          id: 'inspect-schema',
+          beforeExecute(invocation) {
+            observedTool = invocation.tool;
+            return { action: 'continue' };
+          },
+        });
+      },
+    });
+    const [decorated] = decorateToolsForInvocation([{
+      name: 'search_fixture',
+      description: 'Fixture search tool',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          search_terms: { type: 'array', minItems: 1, items: { type: 'string' } },
+          __version: { type: 'integer' },
+        },
+        required: ['search_terms', '__version'],
+      },
+    }]);
+    const parsed = parseToolInvocation({
+      invocation_goal: 'Search the fixture',
+      requires_human_approval: false,
+      search_terms: ['SeguroCor'],
+      __version: 1,
+    }, decorated);
+    assert.equal(parsed.invocationGoal, 'Search the fixture');
+    assert.equal(parsed.requiresHumanApproval, false);
+
+    const valid = await rt.beforeTool({
+      tool: {
+        name: decorated.name,
+        description: decorated.description,
+        inputSchema: decorated.inputSchema,
+        invocationMeta: decorated.invocationMeta,
+        declaredInputSchema: decorated.declaredInputSchema,
+      },
+      input: parsed.input,
+    });
+    assert.deepEqual(valid.input, { search_terms: ['SeguroCor'], __version: 1 });
+    assert.equal(Object.hasOwn(observedTool, 'declaredInputSchema'), false);
+    assert.equal(Object.hasOwn(observedTool, 'invocationMeta'), false);
+    assert.equal(Object.hasOwn(observedTool.inputSchema.properties, 'invocation_goal'), false);
+    assert.equal(Object.hasOwn(observedTool.inputSchema.properties, 'requires_human_approval'), false);
+    assert.deepEqual(observedTool.inputSchema.required, ['search_terms', '__version']);
+
+    await assert.rejects(
+      () => rt.beforeTool({
+        tool: {
+          name: decorated.name,
+          inputSchema: decorated.inputSchema,
+          invocationMeta: decorated.invocationMeta,
+        },
+        input: { search_terms: ['SeguroCor'] },
+      }),
+      (error) => error instanceof AviError && error.code === 'VALIDATION_FAILED' && error.message === 'input.__version is required.',
+    );
+
+    const [collidingDecorated] = decorateToolsForInvocation([{
+      name: 'goal_fixture',
+      description: 'Fixture declaring invocation_goal',
+      inputSchema: {
+        type: 'object',
+        properties: { invocation_goal: { type: 'string', minLength: 1 } },
+        required: ['invocation_goal'],
+      },
+    }]);
+    const collidingValid = await rt.beforeTool({
+      tool: {
+        name: collidingDecorated.name,
+        inputSchema: collidingDecorated.inputSchema,
+        invocationMeta: collidingDecorated.invocationMeta,
+      },
+      input: { invocation_goal: 'tool-owned' },
+    });
+    assert.deepEqual(collidingValid.input, { invocation_goal: 'tool-owned' });
+    await assert.rejects(
+      () => rt.beforeTool({
+        tool: {
+          name: collidingDecorated.name,
+          inputSchema: collidingDecorated.inputSchema,
+          invocationMeta: collidingDecorated.invocationMeta,
+        },
+        input: {},
+      }),
+      (error) => error instanceof AviError && error.code === 'VALIDATION_FAILED' && error.message === 'input.invocation_goal is required.',
+    );
+    await rt.deactivateAll('test');
   }
 
   // --- Regression: P1 validateSchema keywords ---

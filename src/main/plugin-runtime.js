@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { PLUGIN_API_VERSION } from './plugin-api.js';
+import { declaredToolInputSchema } from './tools/invocation.js';
 import { traceError } from './trace-log.js';
 
 const ID_PATTERN = /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i;
@@ -141,7 +142,6 @@ export function validatePluginSchema(value, schema, path = 'input') {
   }
   if (type === 'object') {
     for (const key of schema.required ?? []) {
-      if (key.startsWith('__')) continue;
       if (!Object.hasOwn(value, key)) throw new AviError('VALIDATION_FAILED', `${path}.${key} is required.`);
     }
     if (schema.additionalProperties === false) {
@@ -385,9 +385,27 @@ export class PluginRuntime {
     let input = clonePluginValue(invocation.input);
     let requireApproval = false;
     let inputChanged = false;
+    const toolInputSchema = declaredToolInputSchema(invocation.tool);
+    let normalizedInvocation = invocation;
+
+    if (invocation.tool && typeof invocation.tool === 'object') {
+      const {
+        declaredInputSchema: _declaredInputSchema,
+        invocationMeta: _invocationMeta,
+        ...publicTool
+      } = invocation.tool;
+      normalizedInvocation = {
+        ...invocation,
+        tool: {
+          ...publicTool,
+          ...(toolInputSchema !== undefined ? { inputSchema: toolInputSchema } : {}),
+        },
+      };
+    }
+
     for (const entry of this.#orderedInterceptors()) {
       const result = await withTimeout(entry.beforeExecute(Object.freeze({
-        ...clonePluginValue(invocation), input: clonePluginValue(input),
+        ...clonePluginValue(normalizedInvocation), input: clonePluginValue(input),
       })), this.interceptorTimeoutMs, `Tool interceptor "${entry.id}"`);
       if (result == null || result.action === 'continue') continue;
       if (result.action === 'deny') throw new AviError('PERMISSION_DENIED', String(result.reason ?? 'Tool execution denied by an interceptor.'));
@@ -404,7 +422,7 @@ export class PluginRuntime {
       }
       throw new AviError('VALIDATION_FAILED', `Tool interceptor "${entry.id}" returned an unsupported action.`);
     }
-    validatePluginSchema(input, invocation.tool.inputSchema);
+    validatePluginSchema(input, toolInputSchema);
     return { input, requireApproval, inputChanged };
   }
 

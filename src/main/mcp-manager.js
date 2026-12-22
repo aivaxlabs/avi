@@ -19,6 +19,9 @@ import {
 } from './database.js';
 import { normalizeMcpServer } from './mcp-config.js';
 import {
+  resolveToolInvocationMeta,
+} from '../shared/invocation-meta.js';
+import {
   traceError,
   traceVerbose,
 } from './trace-log.js';
@@ -899,8 +902,9 @@ export class McpManager {
           if (record.config.lifecycle === 'passive') this.touchPassiveLease(record);
           try {
             const argumentsValue = { ...input };
-            delete argumentsValue.__requires_human_approval;
-            delete argumentsValue.__invocation_goal;
+            const metaNames = resolveToolInvocationMeta({ inputSchema: tool.inputSchema });
+            delete argumentsValue[metaNames.requiresHumanApproval];
+            delete argumentsValue[metaNames.invocationGoal];
             const result = await record.client.callTool(
               { name: tool.name, arguments: argumentsValue },
               undefined,

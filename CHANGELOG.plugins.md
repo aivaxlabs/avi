@@ -3,6 +3,7 @@
 ## [Canary]
 
 ### Added
+- **Attached secrets** — chat tool interceptors receive thread-scoped references in arguments and masked matches in result text. Tool implementations receive resolved arguments. Compatibility: Backward compatible; supports API v2.
 - **Background checks** — `notify_me` is a reserved core tool name. `RecurringJob.monitor` optionally exposes the originating thread, interval and observation counts. Compatibility: Backward compatible; supports API v2.
 - **Goal budgets** — `GoalSnapshot` includes nullable `tokenLimit` and `timeLimitMs`. `set_goal_budget` and `get_goal_status` are reserved core tool names. Compatibility: Backward compatible; supports API v2.
 - **Persistent reasoning** — `avi.providers.models.list()` advertises six shorter `persistent-…` deadlines for OpenAI Subscription GPT-6.3 Astra alongside `persistent` (24h). Custom Responses models can opt into `persistent` (24h) only. Compatibility: Backward compatible; supports API v2.
@@ -52,6 +53,7 @@
 - **Provider model instance identities** — `ModelConfig` snapshots now include Avi-managed `instanceId`; configured model `id` values may repeat and continue to be sent unchanged to inference, while catalog `ModelSnapshot.id` is qualified as `providerId:instanceId`. Compatibility: Backward compatible; supports API v2.
 
 ### Fixed
+- **Tool interceptor schemas** — `beforeExecute` interceptors and pre-execution schema validation now receive each tool's declared `inputSchema` (excluding Avi's internal `invocation_goal` and `requires_human_approval` metadata fields, or their collision alternates), preventing false `input.invocation_goal is required.` errors after metadata normalization while preserving validation of declared tool properties. Compatibility: Backward compatible; supports API v2.
 - **Provider errors** — Avi accepts `context_too_large` as an alias for `context_length_exceeded` in streaming errors. Compatibility: Backward compatible; supports API v2.
 - **AIVAX model snapshots** — `name` uses the catalog’s display name when available. Model IDs are unchanged. Compatibility: Backward compatible; supports API v2.
 - **AIVAX subscription model snapshots** — `context.input` excludes the effective output budget, and `context.output` is `null` for subscription routers. Compatibility: Backward compatible; supports API v2.

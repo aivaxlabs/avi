@@ -8,6 +8,8 @@ In OpenCode Mobile, enable notifications for the connected Avi server and allow 
 
 In-app notices use the live connection independently of push. Answer or cancel a request in either app to clear it. After reconnecting, clients can reload pending requests. The client controls whether a notice is shown while you are viewing that conversation.
 
+OpenCode follows the default Avi sidebar filter. Chats started by agents appear only when they are blocked, await your approval or reply, or need attention after a run stops. Enabling agent-created chats in the Desktop sidebar does not change the OpenCode list.
+
 Avi shares its conversation read state with compatible OpenCode V2 clients. Queued and steered prompts appear as pending until delivered; changes made in Avi are reflected in clients that support the V2 inbox.
 
 ## Enable the server

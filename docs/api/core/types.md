@@ -306,7 +306,7 @@ interface ModelSnapshot extends ModelConfig {
 }
 ```
 
-Model router entries use `@`-prefixed IDs and `interface: 'router'`. Fusion routers also expose `routerMode: 'fusion'`, an empty `reasoning` list (the lead and sidekick efforts are fixed in the router), and the lead model's capabilities and context limits.
+Model router entries use `@`-prefixed IDs and `interface: 'router'`. Fallback and round-robin routers treat `plan_allowance_exhausted` as a quota error even without HTTP 429. They skip that model for 10 minutes and immediately try the next available candidate. Fusion routers also expose `routerMode: 'fusion'`, an empty `reasoning` list (the lead and sidekick efforts are fixed in the router), and the lead model's capabilities and context limits.
 
 ### ProviderTypeDescriptor
 

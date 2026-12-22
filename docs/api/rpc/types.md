@@ -76,6 +76,7 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `hidden` | boolean | Whether the message is hidden from ordinary conversation history. |
 | `fromAgent` | boolean | Whether it originated from an agent rather than the user, including automatic sub-agent final/error reports. Flagged user-role messages receive a model-only `<agent_message>` notice during history/retry reconstruction; their persisted content and provider-compatible `user` role remain unchanged. |
 | `queuePriority` | boolean | Whether it was inserted ahead of ordinary queued messages. |
+| `deliverAt` | string, optional | ISO 8601 deadline while a queued prompt is delayed. Excluded from `QueueOrder` until released. |
 | `queuePosition` | integer or `null` | Persisted position inside its queue group. |
 | `stoppedByUser` | boolean | Whether an aborted message resulted from an explicit user Stop action. |
 | `status` | string | Lifecycle state, including `queued`, `steered`, `sent`, `waiting_mcp`, `streaming`, `completed`, `aborted`, or `error`. |
@@ -87,6 +88,8 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `usage` | object | Provider usage data. Common numeric fields include `inputTokens`, `cachedInputTokens`, `outputTokens`, `reasoningTokens`, and `durationMs`. Assistant messages may include `requests`, one `{ connectMs, firstTokenMs, streamMs, outputTokens, error }` entry per model request attempt. Errored tool-call segments may include `errorKind` (`invocation`, `execution`, or `interrupted`). |
 | `createdAt` | string or `null` | Creation time. |
 | `updatedAt` | string | Last update time. |
+
+For an assistant `error` segment, `message` is a string (possibly a serialized provider JSON response) and `code` identifies the failure when available. `retryAttempt` is the number of recorded automatic retries, excluding the first request; omitted means none recorded. A pending `retry` segment uses `attempt` instead. `maxAttempts` is the retry limit when known, not the count attempted. Clients rendering segments should not also display the matching streaming error in `content`. Repeated bot activations are separate turns, not automatic retries.
 
 ## `ToolCallDetails`
 
@@ -104,7 +107,9 @@ Returned by `conversations:tool-call-details`.
 
 ## `Attachment`
 
-All attachment variants share these fields:
+A Desktop `secret` attachment is metadata only: `kind`, opaque `id` and `name` (the label or `Secret`). It has no downloadable content. Do not request its value with `attachments:read`.
+
+File and context attachment variants share these fields:
 
 | Field | Type | Description |
 |---|---|---|
@@ -127,7 +132,7 @@ Variant fields:
 | `text_inline` | `text: string`. |
 | `file` | `dataUrl: string`, including PDF/file data. |
 | `file_reference` | No required extra field; content remains at `path`. |
-| `context_marker` | `text: string` supplies context to the model; `markerType?: string` and `markerKey?: string` identify the marker. No binary payload is required. |
+| `context_marker` | `text: string` supplies context to the model; `markerType?: string` and `markerKey?: string` identify the marker. Optional `inlineStart` is the zero-based UTF-16 offset of `name` in the draft or message. Render these references inline instead of as attachment cards. Update offsets on edit and remove markers whose text was deleted. The runtime groups matching references under `Attached context:` for the model only. No binary payload is required. |
 
 Avi can normalize or materialize attachments before persistence. Clients must use the returned attachment object as authoritative.
 
@@ -166,6 +171,7 @@ Historical message attachments returned by `conversations:messages`, `conversati
 | `workMode` | `WorkMode` | Draft Plan/Goal mode. |
 | `ultraMode` | boolean | Draft Ultra flag; forced to `false` when `workMode` is `plan`. |
 | `draftText` | string | Composer text. |
+| `delayMinutes` | integer or `null` | Delay selected for the draft, not a running timer. |
 | `attachments` | `Attachment[]` | Draft attachments. |
 | `updatedAt` | string | Last save time. |
 
@@ -192,15 +198,17 @@ Historical message attachments returned by `conversations:messages`, `conversati
 
 ### `SendResult`
 
+Only merge messages with an `id` into conversation history. A `null` assistant message does not create a placeholder or remove an existing reply.
+
 | Field | Type | Description |
 |---|---|---|
 | `conversation` | `Conversation` | Updated conversation. |
 | `message` | `Message` | Created user message. |
 | `assistantMessage` | `Message` \| null | Initial streaming assistant message when the send started a run immediately; `null` when queued or steered. |
 | `queued` | boolean | `true` when queued/steered instead of starting immediately. |
-| `queueOrder` | string[], optional | Present when `queued` is true. |
-| `steerMessageIds` | string[], optional | Present when `queued` is true. |
-| `queuedMessageIds` | string[], optional | Present when `queued` is true. |
+| `queueOrder` | string[], optional | Provided for active queue changes, not delayed sends. |
+| `steerMessageIds` | string[], optional | Provided for active queue changes, not delayed sends. |
+| `queuedMessageIds` | string[], optional | Provided for active queue changes, not delayed sends. |
 
 ## `MessagePage`
 
@@ -222,7 +230,8 @@ Returned by `conversations:context` for recovery.
 | `model` | string | Current model ID. |
 | `reasoningEffort` | string or `null` | Last reasoning effort. |
 | `queue.steer` | `Message[]` | Messages with status `steered`. |
-| `queue.queued` | `Message[]` | Messages with status `queued`. |
+| `queue.queued` | `Message[]` | Ordinary queued messages without a deadline. |
+| `queue.delayed` | `Message[]` | Scheduled messages with `deliverAt`. |
 | `run.active` | boolean | Whether a run is active. |
 | `run.startedAt` | number or `null` | Active run start as Unix milliseconds. |
 | `approvals` | `PendingApproval[]` | Pending tool approvals for this conversation. |
