@@ -107,7 +107,7 @@ Open **Settings → Routers** to expose multiple configured models as one catalo
 - **Round robin** rotates the starting model for each request, then uses the remaining models as fallbacks in order.
 - **Fusion** pairs a lead model with a sidekick model, each with its own reasoning effort. See [Fusion](Fusion.md); the fallback and catalog rules below do not apply to Fusion routers.
 
-A model that exhausts its connection retries, or that answers with HTTP 429 or a quota error such as `INFERENCE_CAP_ERROR`, is skipped immediately and that router does not retry it for 10 minutes. Missing or disabled models remain visible as unavailable in the editor so you can repair the configuration. Other errors, such as invalid requests or unsupported input, are returned immediately instead of trying another model.
+A model that exhausts its connection retries, or that answers with HTTP 429 or a quota error such as `INFERENCE_CAP_ERROR` or `plan_allowance_exhausted`, is skipped immediately and that router does not retry it for 10 minutes. Missing or disabled models remain visible as unavailable in the editor so you can repair the configuration. Other errors, such as invalid requests or unsupported input, are returned immediately instead of trying another model.
 
 Router IDs begin with `@`. Routers cannot contain other routers. Avi adapts a requested reasoning effort to the nearest effort supported by the selected model, preferring the lower effort when two options are equally close. The router catalog entry advertises only capabilities and reasoning efforts shared by every configured model.
 

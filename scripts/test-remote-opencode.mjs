@@ -119,6 +119,13 @@ function createHarness() {
         capabilities: { images: true, audio: true, pdfFiles: true, video: false },
         reasoning: ['low', 'medium', 'high'],
       },
+      {
+        id: 'local:gpt-5',
+        modelId: 'gpt-5',
+        name: 'GPT-5',
+        providerId: 'local',
+        providerName: 'Local',
+      },
     ],
   };
 
@@ -263,12 +270,12 @@ function createHarness() {
     resolveConversationProjectPath: (id) => conversations.get(id)?.projectPath ?? tempProject,
   });
 
-  return { server, emitChat, approvals, questions, activeRuns, messagesByConv, calls, viewedThread, seenConversationIds };
+  return { server, emitChat, approvals, questions, activeRuns, conversations, messagesByConv, calls, viewedThread, seenConversationIds };
 }
 
 let failure = null;
 try {
-  const { server, emitChat, approvals, questions, activeRuns, messagesByConv, calls, viewedThread, seenConversationIds } = createHarness();
+  const { server, emitChat, approvals, questions, activeRuns, conversations, messagesByConv, calls, viewedThread, seenConversationIds } = createHarness();
   await server.start(0);
   const baseUrl = `http://127.0.0.1:${server.port}/opencode`;
 
@@ -329,12 +336,20 @@ try {
     assert.equal(projects[0].canonical, tempProject);
 
     const models = await (await fetch(`${baseUrl}/api/model`, { headers: { Authorization: BASIC_HEADER } })).json();
-    assert.equal(models.data.length, 1);
-    assert.equal(models.data[0].providerID, 'AIVAX');
-    assert.equal(models.data[0].id, 'gpt-5');
-    assert.equal(models.data[0].modelID, 'gpt-5');
-    assert.deepEqual(models.data[0].capabilities.input, ['text', 'image', 'audio', 'pdf']);
-    assert.deepEqual(models.data[0].variants.map((v) => v.id), ['low', 'medium', 'high']);
+    const providers = await (await fetch(`${baseUrl}/api/provider`, { headers: { Authorization: BASIC_HEADER } })).json();
+    const myModels = providers.data.find((provider) => provider.name === 'My Models');
+    assert.deepEqual(models.data.map(({ providerID, id }) => [providerID, id]), [
+      [myModels.id, 'aivax:gpt-5'],
+      [myModels.id, 'local:gpt-5'],
+      ['AIVAX', 'gpt-5'],
+      ['Local', 'gpt-5'],
+    ]);
+    const [myAivax, myLocal, aivax] = models.data;
+    assert.equal(myLocal.name, 'GPT-5 (Local)');
+    assert.equal(aivax.modelID, 'gpt-5');
+    assert.deepEqual(aivax.capabilities.input, ['text', 'image', 'audio', 'pdf']);
+    assert.deepEqual(aivax.variants.map((v) => v.id), ['low', 'medium', 'high']);
+    assert.deepEqual(myAivax.variants, aivax.variants);
 
     const defaultModelRes = await fetch(`${baseUrl}/api/model/default`, { headers: { Authorization: BASIC_HEADER } });
     assert.equal(defaultModelRes.status, 200);
@@ -399,6 +414,37 @@ try {
     }
 
     console.log('4. Sessions CRUD, messages, gzipped prompt, permissions, forms, and filesystem');
+    const sidebarThreads = [
+      { id: 'hidden' },
+      { id: 'running', needsAttention: true },
+      { id: 'approval' },
+      { id: 'question' },
+      { id: 'blocked', workStatus: 'blocked' },
+      { id: 'attention', needsAttention: true },
+      { id: 'manual', createdBy: 'user' },
+    ];
+    for (const thread of sidebarThreads) {
+      conversations.set(thread.id, {
+        ...conversations.get('conv-1'),
+        title: 'Sidebar fixture',
+        createdBy: 'agent',
+        ...thread,
+      });
+      if (['running', 'approval', 'question', 'blocked'].includes(thread.id)) activeRuns.add(thread.id);
+    }
+    approvals.set('sidebar-approval', { conversationId: 'approval' });
+    questions.set('sidebar-question', { conversationId: 'question' });
+    const sidebarUrl = `${baseUrl}/api/session?parentID=null&archived=false&search=Sidebar&limit=5`;
+    const sidebar = await (await fetch(sidebarUrl, { headers: { Authorization: BASIC_HEADER } })).json();
+    assert.deepEqual(sidebar.data.map(({ id }) => id).sort(), ['approval', 'attention', 'blocked', 'manual', 'question']);
+    assert.equal(sidebar.cursor.next, null);
+    approvals.delete('sidebar-approval');
+    questions.delete('sidebar-question');
+    for (const { id } of sidebarThreads) {
+      activeRuns.delete(id);
+      conversations.delete(id);
+    }
+
     const created = await (await fetch(`${baseUrl}/api/session`, {
       method: 'POST',
       headers: { Authorization: BASIC_HEADER, 'Content-Type': 'application/json' },
@@ -406,7 +452,7 @@ try {
         title: 'From OpenCode',
         location: { directory: tempProject },
         agent: 'plan',
-        model: models.data[0],
+        model: aivax,
       }),
     })).json();
     assert.equal(calls.find((call) => call.channel === 'conversations:create').payload.model, 'aivax:gpt-5');
@@ -441,6 +487,14 @@ try {
     const lastSend = calls.findLast((c) => c.channel === 'chat:send');
     assert.equal(lastSend.payload.workMode, 'plan');
     assert.equal(lastSend.payload.steer, true);
+
+    const selectModel = await fetch(`${baseUrl}/api/session/${created.data.id}/model`, {
+      method: 'POST',
+      headers: { Authorization: BASIC_HEADER, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: { providerID: myLocal.providerID, id: myLocal.id } }),
+    });
+    assert.equal(selectModel.status, 204);
+    assert.equal(calls.findLast((call) => call.channel === 'composer-state:save').payload.model, 'local:gpt-5');
 
     // Permissions & Forms
     approvals.set('apr-1', {

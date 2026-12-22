@@ -96,13 +96,13 @@ For isolated startup diagnostics, launch Avi with these command-line flags:
 
 ## Tool approvals
 
-Under **Approve for me**, each tool call includes a model-supplied `__requires_human_approval` classification; approval is not determined solely by MCP annotations. Avi shows an inline approval card in the conversation only when the tool is not approval-exempt, approval is requested, the mode is not Full access, and no matching persistent approval exists.
+Under **Approve for me**, each tool call includes a model-supplied `requires_human_approval` classification; approval is not determined solely by MCP annotations. Avi shows an inline approval card in the conversation only when the tool is not approval-exempt, approval is requested, the mode is not Full access, and no matching persistent approval exists.
 
 **Always allow** stores a pattern based on the workspace and invocation summary and adds global permission guidance. A materially different summary can require approval again.
 
 Full access removes the approval card but does not override higher-level runtime restrictions. Plan remains read-only under every permission mode.
 
-**Read-only** is enforced by instruction plus the same classification. The model is told it may only read, search, query, and inspect, and must mark every state-changing call with `__requires_human_approval: true`. Calls marked that way, tools that always require approval, and calls flagged by a plugin interceptor fail immediately with an error instead of showing an approval card; calls marked `false` run without approval. A misclassified write is not detected by the runtime. Threads created or messaged from a Read-only conversation, including by a Read-only bot, also run in Read-only.
+**Read-only** is enforced by instruction plus the same classification. The model is told it may only read, search, query, and inspect, and must mark every state-changing call with `requires_human_approval: true`. Calls marked that way, tools that always require approval, and calls flagged by a plugin interceptor fail immediately with an error instead of showing an approval card; calls marked `false` run without approval. A misclassified write is not detected by the runtime. Threads created or messaged from a Read-only conversation, including by a Read-only bot, also run in Read-only.
 
 ## Persistence and validation
 

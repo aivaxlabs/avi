@@ -190,7 +190,8 @@ assert.deepEqual(
   [true, true],
 );
 
-for (const [routerId, message] of [
+for (const [routerId, message, code = 'BAD_REQUEST'] of [
+  ['@plan-allowance', 'Plan allowance exhausted.', 'plan_allowance_exhausted'],
   ['@insufficient-credits', '{"error":{"message":"You have insufficient credits to make this request.","code":"BAD_REQUEST"}}'],
   ['@insufficient-balance', 'Your account has an Insufficient Balance.'],
   ['@insufficient-quota', 'Insufficient quota remaining.'],
@@ -204,7 +205,7 @@ for (const [routerId, message] of [
   providers.get('one:model').stream = async () => {
     calls.push({ id: 'one:model', reasoningEffort: null });
     const error = new Error(message);
-    error.code = 'BAD_REQUEST';
+    error.code = code;
     error.status = 400;
     throw error;
   };

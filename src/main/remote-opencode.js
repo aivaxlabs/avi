@@ -18,6 +18,12 @@ import { attachmentContentSizeLimit } from '../shared/attachments.js';
 import { directivesToMarkdown } from '../shared/directive-markdown.js';
 
 const OPENCODE_COMPAT_VERSION = '2.4.3';
+const MY_MODELS_PROVIDER = {
+  id: 'avi-my-models',
+  name: 'My Models',
+  activation: 'enabled',
+  package: 'avi',
+};
 const OPENCODE_PAIRING_PATH = /^\/auth\/connect\/([A-Za-z0-9_-]+)$/;
 const OPENCODE_UPLOAD_ROOT = resolve(join(tmpdir(), 'avi-opencode-uploads'));
 const MAX_FS_WRITE_BYTES = 10 * 1024 * 1024;
@@ -815,6 +821,7 @@ export class OpenCodeTransport {
   listProviders() {
     const models = this.providerRegistry?.listModels?.() ?? [];
     const byId = new Map();
+    if (models.length) byId.set(MY_MODELS_PROVIDER.id, MY_MODELS_PROVIDER);
     for (const model of models) {
       const id = model.providerId || (model.id.startsWith('@') ? 'avi-router' : 'avi');
       if (byId.has(id)) continue;
@@ -1943,8 +1950,15 @@ export class OpenCodeTransport {
 
     if (subPath === '/api/model' && method === 'GET') {
       const dir = this.resolveLocationDirectory(request, url);
-      const models = (this.providerRegistry?.listModels?.() ?? []).map((item) => this.mapModelInfo(item));
-      return jsonResponse(request, { location: this.locationRef(dir), data: models });
+      const catalog = this.providerRegistry?.listModels?.() ?? [];
+      const models = catalog.map((item) => this.mapModelInfo(item));
+      const myModels = models.map((model, index) => ({
+        ...model,
+        providerID: MY_MODELS_PROVIDER.id,
+        id: catalog[index].id,
+        name: `${model.name} (${model.providerID})`,
+      }));
+      return jsonResponse(request, { location: this.locationRef(dir), data: [...myModels, ...models] });
     }
 
     if (subPath === '/api/model/default' && method === 'GET') {
@@ -2032,7 +2046,19 @@ export class OpenCodeTransport {
       for (const [id, conv] of this.createdSessions) {
         if (!byId.has(id)) byId.set(id, conv);
       }
-      let list = [...byId.values()].map((conv) => this.mapConversationToSession(conv, activeRuns));
+
+      const pendingInput = new Set([
+        ...(chatState.approvals ?? []).map((approval) => approval.conversationId),
+        ...(chatState.questions ?? []).map((question) => question.conversationId),
+      ]);
+      let list = [...byId.values()]
+        .filter((conversation) => (
+          conversation.createdBy !== 'agent'
+          || pendingInput.has(conversation.id)
+          || conversation.workStatus === 'blocked'
+          || (conversation.needsAttention && !activeRuns.has(conversation.id))
+        ))
+        .map((conversation) => this.mapConversationToSession(conversation, activeRuns));
 
       const directoryFilter = url.searchParams.get('directory');
       const projectFilter = url.searchParams.get('project');

@@ -24,6 +24,7 @@ const adaptReasoningEffort = (requested, supported) => {
 const FAILOVER_ERROR_CODES = new Set([
   'inference_cap_error',
   'insufficient_quota',
+  'plan_allowance_exhausted',
   'quota_exceeded',
   'rate_limit_error',
   'rate_limit_exceeded',

@@ -9,7 +9,7 @@ The Models page keeps one draft across four tabs: **Auxiliar models**, **Sub-age
 | Setting | Used for | Behavior when unset |
 |---|---|---|
 | Auxiliary model | Supporting tasks such as title and Goal preparation, the read-only Ultra scout map, `notify_me` checks and optional continuation replies | `notify_me` uses the calling model; Ultra runs without a map; other flows use their direct fallback behavior |
-| Supervision model | Reviewing Goal completion | The Goal or orchestrator model is used |
+| Supervision model | Generating exploratory questions for Pursuit and conducting Rubber Duck reviews | Pursuit uses built-in questions; Rubber Duck requires a configured model |
 | Compactation model | Context compactation checkpoints | The chat model performs the compactation |
 | Quick chat model | Required initial model for Quick Chat | Quick Chat cannot open |
 | Small, Medium, Large model | Sub-agent model levels | The orchestrator or last-used model may be used at runtime |
