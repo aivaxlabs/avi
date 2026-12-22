@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { ScriptSession } from './scriptSession.js';
 import { toKeys } from './xdotoolStringToKeys.js';
 import { debugLog, saveDebugMedia } from './utils/debugLog.js';
 const execFileAsync = promisify(execFile);
@@ -449,6 +450,9 @@ export class ComputerSessionManager {
     pauseUntil = 0;
     ignoreInputUntil = 0;
     agentInputDepth = 0;
+    injectingEscape = false;
+    pointer = mouse;
+    keys = keyboard;
     pauseTimer;
     endedSession;
     constructor(driver = new ElectronComputerDriver(), inputMonitor = new UserInputMonitor(), windowEnumerator = enumerateVisibleWindows, windowFocuser = focusWindow) {
@@ -508,6 +512,7 @@ export class ComputerSessionManager {
         return this.result(context);
     }
     async focusWindow(input) {
+        this.scripts?.invalidate();
         const focused = await this.windowFocuser(input);
         return this.result({
             ok: true,
@@ -522,6 +527,20 @@ export class ComputerSessionManager {
         return this.endSession(input.session_id, 'agent');
     }
     async use(input) {
+        if (input.code !== undefined) {
+            if (input.actions !== undefined || typeof input.code !== 'string' || !input.code.trim() || input.code.length > 16384) {
+                throw new Error('Provide only code (1–16384 characters) or actions.');
+            }
+            return this.queue.enqueue(async () => {
+                const validation = this.validateActiveSession(input.session_id);
+                if (!validation.ok) return this.result(validation);
+                this.scripts ??= new ScriptSession(this);
+                return this.scripts.run(input.code);
+            });
+        }
+        if (!Array.isArray(input.actions) || input.actions.length < 1 || input.actions.length > 50) {
+            throw new Error('Provide code or 1–50 actions.');
+        }
         debugLog('session-manager', 'use-enqueue', {
             session_id: input.session_id,
             action_count: input.actions.length,
@@ -540,7 +559,8 @@ export class ComputerSessionManager {
             }
             try {
                 await this.waitForUnpaused();
-                if (!this.session) {
+                this.scripts?.invalidate();
+                if (this.session?.session_id !== input.session_id) {
                     debugLog('session-manager', 'use-session-ended-during-wait', { session_id: input.session_id });
                     return this.result(this.endedResult(input.session_id));
                 }
@@ -571,6 +591,7 @@ export class ComputerSessionManager {
     }
     async dispose() {
         debugLog('session-manager', 'dispose');
+        this.scripts?.close();
         this.inputMonitor.stop();
         await this.driver.dispose();
     }
@@ -648,6 +669,10 @@ export class ComputerSessionManager {
         };
         this.endedSession = ended;
         this.session = undefined;
+        this.scripts?.close();
+        this.scripts = undefined;
+        clearTimeout(this.pauseTimer);
+        this.pauseUntil = 0;
         this.imageSizes.clear();
         this.inputMonitor.stop();
         await this.driver.hideOverlay();
@@ -665,6 +690,10 @@ export class ComputerSessionManager {
         }
         const sessionId = this.session.session_id;
         this.session = undefined;
+        this.scripts?.close();
+        this.scripts = undefined;
+        clearTimeout(this.pauseTimer);
+        this.pauseUntil = 0;
         this.imageSizes.clear();
         this.inputMonitor.stop();
         this.endedSession = {
@@ -713,7 +742,7 @@ export class ComputerSessionManager {
         for (const [index, actionInput] of input.actions.entries()) {
             // eslint-disable-next-line no-await-in-loop
             await this.waitForUnpaused();
-            if (!this.session) {
+            if (this.session?.session_id !== input.session_id) {
                 return this.result(this.endedResult(input.session_id));
             }
             const stepStartedAt = now();
@@ -796,7 +825,17 @@ export class ComputerSessionManager {
             structuredContent,
         };
     }
-    async executeAction(sessionId, input) {
+    async executeAction(sessionId, action, { signal, verifyFocus } = {}) {
+        const check = async () => {
+            signal?.throwIfAborted();
+            await this.waitForUnpaused(signal);
+            signal?.throwIfAborted();
+            if (this.session?.session_id !== sessionId) throw new Error('Computer session ended.');
+            if (verifyFocus) await verifyFocus();
+            signal?.throwIfAborted();
+            if (this.session?.session_id !== sessionId) throw new Error('Computer session ended.');
+        };
+        const input = { ...action, check, signal };
         switch (input.action) {
             case 'key':
                 return this.runKey(sessionId, input);
@@ -836,12 +875,18 @@ export class ComputerSessionManager {
         }
         try {
             await this.runAgentInput(async () => {
-                await keyboard.pressKey(...keys);
-                await keyboard.releaseKey(...keys);
+                await input.check();
+                this.injectingEscape = pressesEscape;
+                try {
+                    await this.keys.pressKey(...keys);
+                } finally {
+                    await this.keys.releaseKey(...keys);
+                }
             });
         }
         finally {
-            if (pressesEscape && this.session) {
+            this.injectingEscape = false;
+            if (pressesEscape && this.session?.session_id === sessionId) {
                 await this.driver.setEscapeShortcut(true);
             }
         }
@@ -857,11 +902,17 @@ export class ComputerSessionManager {
         }
         debugLog('action', 'type-start', { session_id: sessionId, text_length: input.text.length });
         await this.runAgentInput(async () => {
-            if (process.platform === 'linux' && hasXdotool()) {
-                xdotoolType(input.text);
-            }
-            else {
-                await keyboard.type(input.text);
+            // 2026-12-20: Limit the text in flight when focus changes or the user stops the session.
+            const characters = Array.from(input.text);
+            const chunkSize = input.signal ? 8 : 64;
+            for (let start = 0; start < characters.length; start += chunkSize) {
+                const chunk = characters.slice(start, start + chunkSize).join('');
+                await input.check();
+                if (this.keys === keyboard && process.platform === 'linux' && hasXdotool()) {
+                    await xdotoolType(chunk, input.signal);
+                } else {
+                    await this.keys.type(chunk);
+                }
             }
         });
         debugLog('action', 'type-complete', { session_id: sessionId, text_length: input.text.length });
@@ -874,8 +925,9 @@ export class ComputerSessionManager {
         const target = this.requireTarget(input);
         debugLog('action', 'mouse-move-target', { session_id: sessionId, target });
         await this.driver.flash(target.monitor.monitor_id, target.local_x, target.local_y);
+        await input.check();
         await this.runAgentInput(async () => {
-            await mouse.setPosition(new Point(target.x, target.y));
+            await this.pointer.setPosition(new Point(target.x, target.y));
         });
         return {
             data: { ok: true, action: input.action, target },
@@ -891,21 +943,23 @@ export class ComputerSessionManager {
             target_source: input.coordinate ? 'coordinate' : 'cursor',
         });
         await this.driver.flash(target.monitor.monitor_id, target.local_x, target.local_y);
+        await input.check();
         await this.runAgentInput(async () => {
             if (input.coordinate) {
-                await mouse.setPosition(new Point(target.x, target.y));
+                await this.pointer.setPosition(new Point(target.x, target.y));
+                await input.check();
             }
             if (kind === 'left') {
-                await mouse.leftClick();
+                await this.pointer.leftClick();
             }
             else if (kind === 'right') {
-                await mouse.rightClick();
+                await this.pointer.rightClick();
             }
             else if (kind === 'middle') {
-                await mouse.click(Button.MIDDLE);
+                await this.pointer.click(Button.MIDDLE);
             }
             else {
-                await mouse.doubleClick(Button.LEFT);
+                await this.pointer.doubleClick(Button.LEFT);
             }
         });
         return {
@@ -919,9 +973,14 @@ export class ComputerSessionManager {
         debugLog('action', 'drag-target', { session_id: sessionId, target, button });
         await this.driver.flash(target.monitor.monitor_id, target.local_x, target.local_y);
         await this.runAgentInput(async () => {
-            await mouse.pressButton(dragButton);
-            await mouse.setPosition(new Point(target.x, target.y));
-            await mouse.releaseButton(dragButton);
+            await input.check();
+            await this.pointer.pressButton(dragButton);
+            try {
+                await input.check();
+                await this.pointer.setPosition(new Point(target.x, target.y));
+            } finally {
+                await this.pointer.releaseButton(dragButton);
+            }
         });
         return {
             data: { ok: true, action: input.action, target },
@@ -945,20 +1004,22 @@ export class ComputerSessionManager {
             amount,
         });
         await this.driver.flash(target.monitor.monitor_id, target.local_x, target.local_y);
+        await input.check();
         await this.runAgentInput(async () => {
-            await mouse.setPosition(new Point(target.x, target.y));
+            await this.pointer.setPosition(new Point(target.x, target.y));
+            await input.check();
             switch (direction.toLowerCase()) {
                 case 'up':
-                    await mouse.scrollUp(amount);
+                    await this.pointer.scrollUp(amount);
                     break;
                 case 'down':
-                    await mouse.scrollDown(amount);
+                    await this.pointer.scrollDown(amount);
                     break;
                 case 'left':
-                    await mouse.scrollLeft(amount);
+                    await this.pointer.scrollLeft(amount);
                     break;
                 case 'right':
-                    await mouse.scrollRight(amount);
+                    await this.pointer.scrollRight(amount);
                     break;
                 default:
                     throw new Error(`Invalid scroll direction: ${direction}`);
@@ -977,7 +1038,8 @@ export class ComputerSessionManager {
             session_id: sessionId,
             monitor_id: monitor.monitor_id,
         });
-        await delay(1000);
+        await delay(1000, undefined, { signal: input.signal });
+        await input.check();
         const screenshot = await this.driver.screenshot(monitor.monitor_id);
         const apiScale = getSizeToApiScale(screenshot.width, screenshot.height);
         const imageWidth = Math.max(1, Math.floor(screenshot.width * apiScale));
@@ -1132,6 +1194,7 @@ export class ComputerSessionManager {
             });
             return;
         }
+        this.scripts?.invalidate();
         this.pauseUntil = now() + pauseMs;
         this.session.status = 'paused';
         debugLog('input', 'manual-input-pause', {
@@ -1154,7 +1217,7 @@ export class ComputerSessionManager {
         }, pauseMs + 50);
     }
     handleEscapeInput() {
-        if (this.isIgnoringInput()) {
+        if (this.injectingEscape) {
             debugLog('input', 'escape-ignored', {
                 has_session: Boolean(this.session),
                 agent_input_depth: this.agentInputDepth,
@@ -1167,7 +1230,7 @@ export class ComputerSessionManager {
     isIgnoringInput() {
         return this.agentInputDepth > 0 || now() < this.ignoreInputUntil;
     }
-    async waitForUnpaused() {
+    async waitForUnpaused(signal) {
         if (!this.session || now() >= this.pauseUntil) {
             return;
         }
@@ -1175,13 +1238,17 @@ export class ComputerSessionManager {
             session_id: this.session.session_id,
             remaining_ms: this.pauseUntil - now(),
         });
-        await delay(Math.min(250, Math.max(50, this.pauseUntil - now())));
-        await this.waitForUnpaused();
+        while (this.session && now() < this.pauseUntil) {
+            const remaining = this.pauseUntil - now();
+            await delay(Math.min(250, remaining), undefined, { signal });
+        }
     }
     async refreshDisplays() {
         if (!this.session) {
             return;
         }
+        this.scripts?.invalidate();
+        this.imageSizes.clear();
         this.session.monitors = await this.snapshotMonitors(await this.driver.showOverlay());
         debugLog('session-manager', 'refresh-displays', {
             session_id: this.session.session_id,
@@ -1311,8 +1378,8 @@ function hasXdotool() {
     }
     return xdotoolAvailable;
 }
-function xdotoolType(text) {
-    execFileSync('xdotool', [
+function xdotoolType(text, signal) {
+    return execFileAsync('xdotool', [
         'type',
         '--clearmodifiers',
         '--delay',
@@ -1320,6 +1387,7 @@ function xdotoolType(text) {
         '--',
         text,
     ], {
+        signal,
         env: { ...process.env, DISPLAY: process.env.DISPLAY || ':1' },
     });
 }

@@ -4,8 +4,11 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@nut-tree-fork/nut-js": "4.2.6",
     "get-windows": "9.3.0",
+    "node-gyp": "13.1.0",
+    "quickjs-emscripten-core": "0.32.0",
     "uiohook-napi": "1.5.5"
   },
   "overrides": {

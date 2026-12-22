@@ -17,20 +17,21 @@ ${source.replace(/^import .*;\r?\n/gm, '').replaceAll('import.meta.url', 'baseUr
 
 for (const platform of ['win32', 'darwin', 'linux']) {
   for (const arch of ['x64', 'arm64']) {
-    for (const failure of [null, 'dependencies', 'addon', 'binding']) {
+    for (const failure of [null, 'dependencies', 'addon', 'binding', 'build', 'output']) {
       const calls = [];
       const checked = [];
       const execution = run({
         spawn: (args, options) => {
           calls.push({ args, cwd: options.cwd });
-          const stage = args[1] === 'install' ? 'dependencies' : 'addon';
+          const stage = { install: 'dependencies', run: 'addon' }[args[1]] ?? 'build';
           return { exited: Promise.resolve(stage === failure ? 1 : 0) };
         },
       }, { platform, arch }, async (path) => {
         checked.push(path);
-        if (failure === 'binding' && path.endsWith('.node')) throw new Error('Missing binding');
+        if (failure === 'binding' && path.endsWith('node-get-windows.node')) throw new Error('Missing binding');
+        if (failure === 'output' && path.endsWith(`avi-computer-win32-${arch}.node`)) throw new Error('Missing addon');
       }, fileURLToPath, import.meta.url, { log: () => {} });
-      const shouldFail = failure && (platform === 'win32' || !['addon', 'binding'].includes(failure));
+      const shouldFail = failure && (platform === 'win32' || failure === 'dependencies');
       if (shouldFail) {
         await assert.rejects(execution);
         continue;
@@ -38,7 +39,10 @@ for (const platform of ['win32', 'darwin', 'linux']) {
       await execution;
       assert.equal(calls.filter(({ args }) => args[1] === 'install').length, 2);
       assert.equal(calls.filter(({ args }) => args[1] === 'run').length, platform === 'win32' ? 1 : 0);
-      assert.equal(calls.length, platform === 'win32' ? 3 : 2, 'no private Electron download');
+      const buildScript = fileURLToPath(new URL('./build-computer-use-native.mjs', import.meta.url));
+      assert.equal(calls.some(({ args }) => args[1] === buildScript), platform === 'win32');
+      assert.equal(calls.length, platform === 'win32' ? 4 : 2, 'no private Electron download');
+      assert.equal(checked.some((path) => path.endsWith(`/native/avi-computer-win32-${arch}.node`)), platform === 'win32');
       assert.equal(checked.some((path) => path.endsWith(`napi-9-win32-unknown-${arch}/node-get-windows.node`)), platform === 'win32');
       assert.equal(checked.some((path) => path.includes('/electron/')), false);
     }

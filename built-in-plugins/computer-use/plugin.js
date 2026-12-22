@@ -3,6 +3,7 @@ import { ComputerSessionManager } from './runtime/computerRuntime.js';
 
 export default async ({ definePlugin }) => {
   let owner;
+  let starting = false;
   let manager;
   return definePlugin({
     apiVersion: 2,
@@ -28,24 +29,36 @@ export default async ({ definePlugin }) => {
         { name: 'computer_toggle_session', description: 'Start or end a desktop control session with a visible overlay. Start returns session_id and monitor inventory. End requires that session_id. The user can press Escape to stop at any time.',
           schema: { type: 'object', properties: { action: { type: 'string', enum: ['start', 'end'] }, session_id: { type: 'string', minLength: 1 } }, required: ['action'], additionalProperties: false },
           execute: (input) => manager.toggleSession(input) },
-        { name: 'computer_use', description: 'Execute ordered desktop actions in an active session. Read the computer-use skill. Coordinates are local to the selected monitor screenshot, not the combined desktop. Manual input pauses actions for 5 seconds. Escape ends the session. Always end the session when finished.',
+        { name: 'computer_use', description: 'Supply exactly one of actions or code in an active session. Read the computer-use skill. Use code with await computer.capabilities(), computer.windows(), UI Automation and explicit screenshots. Coordinates are local to the selected monitor screenshot, not the combined desktop. Manual input pauses actions for 5 seconds. Escape ends the session. Always end the session when finished.',
           schema: { type: 'object', properties: {
             session_id: { type: 'string', minLength: 1 },
+            code: { type: 'string', minLength: 1, maxLength: 16384, description: 'Isolated async JavaScript body. Await each computer operation and return JSON.' },
             actions: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', properties: {
               action: { type: 'string', enum: ['key', 'type', 'mouse_move', 'left_click', 'left_click_drag', 'right_click_drag', 'right_click', 'middle_click', 'double_click', 'scroll', 'get_screenshot', 'sleep'] },
               monitor_id: { type: 'string' }, coordinate: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
               text: { type: 'string' }, duration_ms: { type: 'integer', minimum: 0, maximum: 60000 },
             }, required: ['action'], additionalProperties: false } },
-          }, required: ['session_id', 'actions'], additionalProperties: false }, execute: (input) => manager.use(input) },
+          }, required: ['session_id'], additionalProperties: false }, execute: (input) => manager.use(input) },
       ];
       for (const tool of tools) avi.tools.register({
         name: tool.name, description: tool.description, inputSchema: tool.schema,
         annotations: { readOnly: tool.readOnly === true, destructive: tool.readOnly !== true },
         async execute(input, context) {
           context.signal.throwIfAborted();
+          if (!tool.readOnly && starting) throw new Error('A desktop session is starting.');
           if (!tool.readOnly && manager.session && owner !== context.threadId) throw new Error('Another conversation owns the active desktop session.');
-          const abort = () => { if (manager.session && owner === context.threadId) void manager.endSession(manager.session.session_id, 'interrupted'); };
-          if (!tool.readOnly) { owner = context.threadId; context.signal.addEventListener('abort', abort, { once: true }); }
+          const start = tool.name === 'computer_toggle_session' && input.action === 'start';
+          const active = manager.session;
+          if (start) {
+            starting = true;
+            owner = context.threadId;
+          }
+          const abort = () => {
+            if (!tool.readOnly && manager.session && owner === context.threadId && (start || manager.session === active)) {
+              void manager.endSession(manager.session.session_id, 'interrupted');
+            }
+          };
+          if (!tool.readOnly) context.signal.addEventListener('abort', abort, { once: true });
           try {
             const result = await tool.execute(input);
             if (context.signal.aborted) { abort(); context.signal.throwIfAborted(); }
@@ -54,7 +67,10 @@ export default async ({ definePlugin }) => {
               output: JSON.stringify(result.structuredContent ?? result.content?.filter((item) => item.type === 'text') ?? result),
               mediaContent: (result.content ?? []).filter((item) => item.type === 'image').map((item) => ({ type: 'image_url', image_url: { url: `data:${item.mimeType};base64,${item.data}` } })),
             };
-          } finally { context.signal.removeEventListener('abort', abort); }
+          } finally {
+            if (start) starting = false;
+            context.signal.removeEventListener('abort', abort);
+          }
         },
       });
     },

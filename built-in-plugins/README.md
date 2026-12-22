@@ -4,6 +4,12 @@ These are ordinary trusted Plugin API v2 packages, distributed outside ASAR thro
 
 Prepare with `bun run built-ins:prepare`. Each plugin owns its dependencies and lockfile. Package on the target OS/architecture; native desktop dependencies are not cross-platform build artifacts. No dependencies are downloaded at plugin runtime. Computer Use keeps `get-windows` on every OS, but preparation runs its native installer only on Windows; macOS uses its bundled executable and Linux uses system window utilities. Windows ARM64 still requires the upstream source-build fallback when no prebuilt addon is available.
 
+### Computer Use native build (Windows)
+
+Use native x64 or ARM64 Bun and Node.js (24 LTS), Python 3 and Visual Studio with Desktop development with C++, the target MSVC toolset and a Windows SDK with C++/WinRT (tested with 10.0.26100.0). `bun run built-ins:prepare` installs the plugin dependencies and builds the Node-API 9 addon. To rebuild just the addon afterwards, run `bun scripts/build-computer-use-native.mjs` from the repository root.
+
+The plugin's `node-gyp` compiles `native/windows/automation.cpp` and `capture.cpp` in Release mode with C++20 and `/EHsc`. The first build may download Node headers and the import library. Only the generated `computer-use/native/avi-computer-win32-<arch>.node` is copied back from the temporary build directory. Packaging runs preparation and includes the module outside ASAR via `extraResources`. No separate Node installation is needed at runtime. Linux and macOS skip this build.
+
 Validate platform selection and installer failures locally with `bun scripts/test-prepare-built-in-plugins.mjs`. This simulates Windows/macOS/Linux on x64/ARM64 without downloading dependencies; it does not replace native-platform packaging or desktop-permission validation.
 
 Merry Christmas is an optional, disabled-by-default built-in that contributes a static stylesheet for the main Desktop window. It works independently of the selected theme and uses the normal plugin window reload flow.
