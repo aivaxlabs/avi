@@ -717,8 +717,8 @@ try {
               key: 'first-boundary-call',
               name: 'first_boundary_tool',
               argumentsText: JSON.stringify({
-                __invocation_goal: 'Complete the first controlled tool.',
-                __requires_human_approval: false,
+                invocation_goal: 'Complete the first controlled tool.',
+                requires_human_approval: false,
               }),
             },
             {
@@ -726,8 +726,8 @@ try {
               key: 'second-boundary-call',
               name: 'second_boundary_tool',
               argumentsText: JSON.stringify({
-                __invocation_goal: 'Complete the second controlled tool.',
-                __requires_human_approval: false,
+                invocation_goal: 'Complete the second controlled tool.',
+                requires_human_approval: false,
               }),
             },
           ],
@@ -827,8 +827,8 @@ try {
             key: 'stuck-call',
             name: 'stuck_tool',
             argumentsText: JSON.stringify({
-              __invocation_goal: 'Run a tool that ignores Stop.',
-              __requires_human_approval: false,
+              invocation_goal: 'Run a tool that ignores Stop.',
+              requires_human_approval: false,
             }),
           },
         ],
@@ -1237,12 +1237,12 @@ try {
   assert.ok(terminalId);
   stopTerminals(stopTerminalOwner);
   const terminalDeadline = Date.now() + 5_000;
-  let stoppedTerminal = backgroundTerminal;
-  while (/Status: running/.test(stoppedTerminal) && Date.now() < terminalDeadline) {
+  let stoppedTerminal = await readTerminalOutput.execute({ id: terminalId });
+  while (/ \| running$/m.test(stoppedTerminal) && Date.now() < terminalDeadline) {
     await new Promise((resolveWait) => setTimeout(resolveWait, 25));
     stoppedTerminal = await readTerminalOutput.execute({ id: terminalId });
   }
-  assert.match(stoppedTerminal, /Status: stopped/);
+  assert.match(stoppedTerminal, / \| stopped$/m);
   }
 
   closeDatabase();

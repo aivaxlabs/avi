@@ -171,8 +171,8 @@ provider.stream = async ({ toolHistory, onEvent }) => {
       callId: 'formatted-json-call',
       name: 'formatted_json',
       argumentsText: JSON.stringify({
-        __invocation_goal: 'Verify JSON tool output minification.',
-        __requires_human_approval: false,
+        invocation_goal: 'Verify JSON tool output minification.',
+        requires_human_approval: false,
       }),
     };
     onEvent({ type: 'tool-call', ...toolCall });
@@ -214,8 +214,8 @@ provider.stream = async ({ toolHistory, onEvent }) => {
       callId: 'long-output-call',
       name: 'long_output',
       argumentsText: JSON.stringify({
-        __invocation_goal: 'Verify Quick Chat output truncation.',
-        __requires_human_approval: false,
+        invocation_goal: 'Verify Quick Chat output truncation.',
+        requires_human_approval: false,
       }),
     };
     onEvent({ type: 'tool-call', ...toolCall });
@@ -275,8 +275,8 @@ provider.stream = async ({ onEvent }) => {
       callId: 'image-call',
       name: 'openai_subscription_generate_or_edit_image',
       argumentsText: JSON.stringify({
-        __invocation_goal: 'Generate a kitten image.',
-        __requires_human_approval: false,
+        invocation_goal: 'Generate a kitten image.',
+        requires_human_approval: false,
         prompt: 'A cute kitten.',
         referenced_image_paths: [generatedAttachment.path],
       }),
