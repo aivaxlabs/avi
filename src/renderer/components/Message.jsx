@@ -1,3 +1,5 @@
+import { isInlineContext } from '../../shared/attachments.js';
+import { DISPLAY_META_PARAMETERS } from '../../shared/invocation-meta.js';
 import {
   ArrowRightLeft,
   Bot,
@@ -18,6 +20,7 @@ import {
   Globe,
   BotMessageSquare,
   Info,
+  KeyRound,
   ListChecks,
   LoaderCircle,
   MessageSquarePlus,
@@ -68,6 +71,8 @@ import remarkGfm from 'remark-gfm';
 import { formatBytes } from '../lib/files.js';
 import { consolidateFileEdits, createUndoPrompt } from '../lib/file-edits.js';
 import { isHumanUserMessage, parseStructuredUserMessage } from '../lib/message-groups.js';
+import { timelineMarkers } from '../lib/chat-error.js';
+import { ChatErrorAlert } from './ChatErrorAlert.jsx';
 import { quoteMatches } from '../../shared/bot-chat.js';
 import { remarkAviDirectives } from '../lib/markdown-directives.js';
 import { directivesToMarkdown, extractMessageAsides } from '../../shared/directive-markdown.js';
@@ -442,7 +447,9 @@ function UserMessage({ message, editing, onEdit, editor, reaction = null }) {
   const [openImageContextMenu, imageContextMenu] = useImageContextMenu();
   const { onSelect: onSelectMessage } = useContext(MessageMentionContext);
   const replies = message.attachments.filter((attachment) => attachment.markerType === 'reply');
-  const visibleAttachments = message.attachments.filter((attachment) => attachment.markerType !== 'reply');
+  const visibleAttachments = message.attachments.filter((attachment) => (
+    attachment.markerType !== 'reply' && !isInlineContext(attachment)
+  ));
   const content = (message.content ?? '').trim();
   const report = parseSubagentReport(message);
 
@@ -530,6 +537,7 @@ function UserMessage({ message, editing, onEdit, editor, reaction = null }) {
                       className={`attachment-pill${attachment.kind === 'context_marker' ? ' context-marker' : ''}`}
                       {...attachmentOpenProps(attachment, setLightboxAttachment)}
                     >
+                      {attachment.kind === 'secret' && <KeyRound size={13} />}
                       {attachment.kind === 'context_marker' && (
                         attachment.markerType === 'workflow'
                           ? <Workflow size={13} />
@@ -544,7 +552,7 @@ function UserMessage({ message, editing, onEdit, editor, reaction = null }) {
                                 : <Sparkles size={13} />
                       )}
                       <span className="attachment-name" title={attachment.name}>{attachment.name}</span>
-                      {attachment.kind !== 'context_marker' && <small>{formatBytes(attachment.size)}</small>}
+                      {!['context_marker', 'secret'].includes(attachment.kind) && <small>{formatBytes(attachment.size)}</small>}
                     </span>
                   )
             ))}
@@ -1033,6 +1041,9 @@ function TimelineItem({
   onOpenFileReference,
   onFileReferenceAction,
 }) {
+  if (item.type === 'error' || item.type === 'retry') {
+    return <ChatErrorAlert segment={item} />;
+  }
   if (item.type === 'context-compression') {
     return <ContextCompressionIndicator compression={item} status={item.status} />;
   }
@@ -1518,17 +1529,14 @@ function WorkedMessage({ message, onOpenFileReference, onFileReferenceAction }) 
 }
 
 function buildMessageTimeline(message) {
-  const compressionSegments = (message.segments ?? [])
-    .filter((segment) => segment.type === 'context-compression')
-    .sort((left, right) => left.contentOffset - right.contentOffset);
   const parsedTimeline = [];
   let contentOffset = 0;
-  for (const compression of compressionSegments) {
+  for (const marker of timelineMarkers(message)) {
     parsedTimeline.push(...buildTimelineFromContent(
-      (message.content || '').slice(contentOffset, compression.contentOffset),
+      (message.content || '').slice(contentOffset, marker.contentOffset),
     ));
-    parsedTimeline.push(compression);
-    contentOffset = compression.contentOffset;
+    parsedTimeline.push({ ...marker });
+    contentOffset = marker.contentOffset + (marker.contentLength ?? 0);
   }
   parsedTimeline.push(...buildTimelineFromContent((message.content || '').slice(contentOffset)));
   const asides = new Map();
@@ -1874,9 +1882,6 @@ function MutedSegment({ segment }) {
     );
   }
 
-  if (segment.type === 'error') {
-    return <div className="error-line">{segment.message}</div>;
-  }
 
   return null;
 }
@@ -1919,7 +1924,7 @@ function workedBlockKey({ workedItems, finalItems }, messages) {
   ].join(':');
 }
 
-const AVI_META_PARAMETERS = new Set(['__invocation_goal', '__requires_human_approval']);
+const AVI_META_PARAMETERS = new Set(DISPLAY_META_PARAMETERS);
 
 function formatToolPayload(text, { omitMetaParameters = false } = {}) {
   let value;

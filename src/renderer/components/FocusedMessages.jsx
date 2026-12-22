@@ -5,6 +5,7 @@ import { AttachmentImage, AttachmentPdf, AttachmentVideo } from './AttachmentVid
 import { AttachmentLightbox, MarkdownSegment, Message, MessageAnchorContext, attachmentOpenProps } from './Message.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
 import { SecretMessageScope } from './ChatSecret.jsx';
+import { ChatErrorAlert } from './ChatErrorAlert.jsx';
 
 const QUICK_REACTIONS = 6;
 const calendar = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -121,7 +122,7 @@ export function FocusedMessages({
           )}
           {item.message ? <Message message={item.message} reaction={item.reaction} /> : item.error ? (
             <div className="error-line">
-              <p>{item.error}</p>
+              <ChatErrorAlert segment={item.error} occurrences={item.occurrences} />
               {item.retryable && (
                 <button
                   className="try-again-action"

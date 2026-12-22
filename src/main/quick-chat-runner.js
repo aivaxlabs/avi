@@ -3,6 +3,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { effectiveMediaSizeLimit } from '../shared/attachments.js';
+import { resolveToolInvocationMeta } from '../shared/invocation-meta.js';
 import { SIDE_CHAT_QUICK_COMPRESSION_MARGIN } from './chat/constants.js';
 import { compactOldToolResults, countMessageContext } from './context-usage.js';
 import { formatCheckpoint } from './chat/compaction-snapshots.js';
@@ -646,9 +647,10 @@ export class QuickChatRunner {
             const args = JSON.parse(toolCall.argumentsText || '{}');
             const { invocationGoal, requiresHumanApproval, approvalAlias, input } = parseToolInvocation(args, tool);
             if (!tool) throw new Error(`Unknown tool: ${toolCall.name}.`);
-            if (!invocationGoal) throw new Error('Tool arguments must include __invocation_goal.');
+            const metaNames = resolveToolInvocationMeta(tool);
+            if (!invocationGoal) throw new Error(`Tool arguments must include ${metaNames.invocationGoal}.`);
             if (typeof requiresHumanApproval !== 'boolean') {
-              throw new Error('Tool arguments must include __requires_human_approval as a boolean.');
+              throw new Error(`Tool arguments must include ${metaNames.requiresHumanApproval} as a boolean.`);
             }
             if (approvalAlias) {
               traceVerbose('tool.approval-normalized', {

@@ -118,14 +118,43 @@ try {
   assert.match(emptiedDiff, /@@ -1,1 \+0,0 @@/);
   assert.match(emptiedDiff, /-content/);
 
-  const separatedDiff = createFileEditDiff({
+  const separatedEdit = {
     filePath: join(testRoot, 'separated.txt'),
     before: Array.from({ length: 20 }, (_, index) => `line ${index + 1}`).join('\n'),
     after: Array.from({ length: 20 }, (_, index) => (
       index === 1 || index === 18 ? `changed ${index + 1}` : `line ${index + 1}`
     )).join('\n'),
-  });
-  assert.equal(separatedDiff.match(/^@@ /gm)?.length, 2);
+  };
+  const [separated] = consolidateFileEdits([{ edits: [separatedEdit] }]);
+  assert.equal(separated.additions, 2);
+  assert.equal(separated.deletions, 2);
+  assert.equal(createFileEditDiff(separated).match(/^@@ /gm)?.length, 2);
+
+  const middle = Array.from({ length: 9992 }, (_, index) => `line ${index}`).join('\n');
+  const before = `start\n${middle}\nend\n`;
+  const after = `start\na\nb\nc\nd\n${middle}\ne\nf\ng\nh\nend\n`;
+  const [insertions, removals] = consolidateFileEdits([{
+    edits: [
+      { filePath: existingPath, before, after },
+      { filePath: createdPath, before: after, after: before },
+    ],
+  }]);
+  assert.equal(insertions.additions, 8);
+  assert.equal(insertions.deletions, 0);
+  assert.equal(removals.additions, 0);
+  assert.equal(removals.deletions, 8);
+  assert.match(createUndoPrompt([insertions]), /original lines 2-9993; current lines 2-10001/);
+
+  const [mixedEndings, newFile] = consolidateFileEdits([{
+    edits: [
+      { filePath: existingPath, before: 'one\r\ntwo\r\n', after: 'one\nadded\ntwo\n' },
+      { filePath: createdPath, before: null, after: 'first\n\nlast\n' },
+    ],
+  }]);
+  assert.equal(mixedEndings.additions, 1);
+  assert.equal(mixedEndings.deletions, 0);
+  assert.doesNotMatch(createFileEditDiff(mixedEndings), /^-(one|two)/m);
+  assert.equal(newFile.additions, 3);
 
   assert.deepEqual(consolidateFileEdits([{
     edits: [

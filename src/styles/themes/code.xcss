@@ -339,7 +339,8 @@
       row-gap: 6px;
     }
 
-    .composer textarea {
+    .composer textarea,
+    .composer .composer-highlights {
       min-height: 42px;
       padding: 3px 5px 2px;
     }

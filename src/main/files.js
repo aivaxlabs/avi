@@ -126,6 +126,7 @@ export function filePathToAttachment(filePath, {
 
 export async function normalizeAttachmentsForModel(attachments, capabilities = {}, mediaSizeLimit = null) {
   return Promise.all(attachments.map(async (originalAttachment) => {
+    if (originalAttachment.kind === 'secret') return originalAttachment;
     let attachment = originalAttachment;
     if (
       attachment.source === 'clipboard'

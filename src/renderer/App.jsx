@@ -11,9 +11,11 @@ import { Menu, PanelRightOpen, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar.jsx';
 import { ActivityBar } from './components/ActivityBar.jsx';
 import { ActionPage } from './components/ActionPage.jsx';
+import { isInlineContext } from '../shared/attachments.js';
 import { MentionContext } from './components/Message.jsx';
 import { ChatView } from './components/ChatView.jsx';
 import { animateConfirmedSend } from './lib/chat-motion.js';
+import { upsertMessage } from './lib/message-history.js';
 import { SearchDialog } from './components/SearchDialog.jsx';
 import { SettingsPage } from './components/SettingsPage.jsx';
 import { WelcomeDialog } from './components/WelcomeDialog.jsx';
@@ -39,6 +41,7 @@ import {
   updateAuxiliaryMessageStates,
 } from './lib/auxiliary-thread-status.js';
 import { botAvatarState } from './lib/blob-avatar.js';
+import { chatErrorMessage } from './lib/chat-error.js';
 import { Overlay, Presence, usePresence } from './components/Overlay.jsx';
 
 const api = window.chatApp;
@@ -238,6 +241,7 @@ export default function App() {
   const [pendingSideChatAttachment, setPendingSideChatAttachment] = useState(null);
   const [quickQuestion, setQuickQuestion] = useState(null);
   const [fileNavigation, setFileNavigation] = useState(null);
+  const fileNavigationRequest = useRef(0);
   const [mcpState, setMcpState] = useState(null);
   const [mcpWaiting, setMcpWaiting] = useState({});
   const [capacityWaiting, setCapacityWaiting] = useState({});
@@ -813,6 +817,7 @@ export default function App() {
   useEffect(() => (
     api.onChatEvent((event) => {
       if (event.type === 'message') {
+        if (!event.message?.id) return;
         setMessagesByConversation((state) => (
           Object.hasOwn(state, event.conversationId)
             ? {
@@ -1022,7 +1027,7 @@ export default function App() {
       } else if (event.type === 'error') {
         setConversationErrors((state) => ({
           ...state,
-          [event.conversationId]: event.message,
+          [event.conversationId]: chatErrorMessage(event.message),
         }));
         if (event.conversationId !== selectedConversationIdRef.current) {
           setConversations((state) => state.map((conversation) => (
@@ -1351,16 +1356,26 @@ export default function App() {
     setActiveAuxiliaryTab((current) => (current === 'bot-queue' ? null : current));
   }
 
-  function openFileReference(reference) {
-    const outsideWorkspace = /^(?:file:\/\/|[a-z]:[\\/]|[\\/])/i.test(reference.path)
-      || reference.path.replaceAll('\\', '/').split('/').includes('..');
+  async function resolveFileReference(project, path) {
+    if (!project?.path) return null;
+    if (!/^(?:file:\/\/|[a-z]:[\\/]|[\\/])/i.test(path)) {
+      return path.split(/[\\/]/).includes('..') ? null : path;
+    }
+    return api.files.relativePath({ folderPath: project.path, filePath: path }).catch(() => null);
+  }
+
+  async function openFileReference(reference) {
+    const request = ++fileNavigationRequest.current;
+    const relativePath = await resolveFileReference(currentProject, reference.path);
+    if (request !== fileNavigationRequest.current || selectedConversationIdRef.current !== selectedId) return;
     if (
-      outsideWorkspace
+      !relativePath
       && !window.confirm(`"${reference.path}" is outside the current repository. Continue to open it?`)
     ) return;
     setFileNavigation({
       ...reference,
-      allowExternalReference: outsideWorkspace,
+      path: relativePath ?? reference.path,
+      allowExternalReference: !relativePath,
       id: crypto.randomUUID(),
     });
     setFilesTabOpen(true);
@@ -1371,17 +1386,16 @@ export default function App() {
 
   async function handleFileReferenceAction(action, reference, project = currentProject) {
     if (!project?.path) return;
-    const outsideWorkspace = /^(?:file:\/\/|[a-z]:[\\/]|[\\/])/i.test(reference.path)
-      || reference.path.replaceAll('\\', '/').split('/').includes('..');
+    const relativePath = await resolveFileReference(project, reference.path);
     if (
-      outsideWorkspace
+      !relativePath
       && !window.confirm(`"${reference.path}" is outside the current repository. Continue?`)
     ) return;
     try {
       await api.files[action === 'reveal' ? 'reveal' : 'copyPath']({
         folderPath: project.path,
-        filePath: reference.path,
-        allowExternalReference: outsideWorkspace,
+        filePath: relativePath ?? reference.path,
+        allowExternalReference: !relativePath,
       });
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : String(nextError));
@@ -1393,6 +1407,7 @@ export default function App() {
     text,
     attachments,
     steer = false,
+    delayMinutes = null,
     reasoningEffort = null,
     conversationId = selectedId,
     model = currentModel,
@@ -1409,7 +1424,7 @@ export default function App() {
     ),
     ultraMode: messageUltraMode = ultraMode,
   }) {
-    text = text.trim();
+    if (!attachments.some(isInlineContext)) text = text.trim();
     if (!text && attachments.length === 0) return;
     const command = attachments.length === 0 ? text.toLowerCase() : '';
     if (command === '/mcp' || command === '/reset-context') {
@@ -1459,6 +1474,10 @@ export default function App() {
       messageWorkMode === 'goal'
       && (!targetConversation?.goal || targetConversation.goal.status === 'discarded')
     ) {
+      if (delayMinutes) {
+        setError('Remove the delay or turn off Goal mode before starting a new goal.');
+        return false;
+      }
       await startGoal({
         conversationId,
         model,
@@ -1481,6 +1500,7 @@ export default function App() {
         text,
         attachments,
         steer,
+        delayMinutes,
         reasoningEffort,
         permissionMode,
         workMode: messageWorkMode,
@@ -3282,21 +3302,6 @@ function upsertById(items, item) {
   const index = items.findIndex((current) => current.id === item.id);
   if (index === -1) return [item, ...items];
   return items.map((current) => (current.id === item.id ? item : current));
-}
-
-function upsertMessage(items, item) {
-  const index = items.findIndex((current) => current.id === item.id);
-  if (index !== -1 && items[index].createdAt === item.createdAt) {
-    return items.with(index, item);
-  }
-  const next = index === -1
-    ? [...items, item]
-    : items.map((current) => (current.id === item.id ? item : current));
-  return next.sort(sortByCreatedAt);
-}
-
-function sortByCreatedAt(a, b) {
-  return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
 }
 
 function sortByUpdatedAt(a, b) {

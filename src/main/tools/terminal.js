@@ -74,6 +74,10 @@ function terminalSnapshot(terminal, { includeId = true } = {}) {
   } else if (status === 'failed') {
     parts.push(`Exit code: ${terminal.exitCode}${terminal.signal ? ` (signal: ${terminal.signal})` : ''}`);
   }
+  return appendSnapshotOutput(terminal, parts);
+}
+
+function appendSnapshotOutput(terminal, parts) {
   const output = terminalOutput(terminal);
   if (output) parts.push(output);
   if (terminal.truncated) parts.push('[output truncated]');
@@ -205,6 +209,7 @@ export const terminalTools = [
         process.platform,
         tuning?.terminalShell,
       );
+      const startedAt = performance.now();
       const child = spawn(shell.executable, [...shell.commandArguments, normalizedCommand], {
         cwd: workspacePath ? resolve(workspacePath) : process.cwd(),
         env: process.env,
@@ -223,6 +228,7 @@ export const terminalTools = [
         splitEscape: '',
         outputLength: 0,
         truncated: false,
+        startedAt,
         lastActivityAt: Date.now(),
         running: true,
         exitCode: null,
@@ -236,6 +242,7 @@ export const terminalTools = [
       child.stderr.on('data', (chunk) => appendTerminalOutput(terminal, chunk));
       child.once('error', (error) => appendTerminalOutput(terminal, `${error.message}${EOL}`));
       child.once('close', (exitCode, exitSignal) => {
+        terminal.finishedAt = performance.now();
         terminal.running = false;
         terminal.exitCode = exitCode;
         terminal.signal = exitSignal;
@@ -309,7 +316,7 @@ export const terminalTools = [
   },
   {
     name: 'read_terminal_output',
-    description: 'Read the current output and status of a terminal execution.',
+    description: 'Read without waiting for exit. The first line is Avi metadata. Accumulated stdout and stderr begin after the second line (--- terminal output ---).',
     canEditFile: false,
     canPerformDestructiveActions: false,
     inputSchema: {
@@ -326,7 +333,18 @@ export const terminalTools = [
     execute: async ({ id }) => {
       const terminal = terminals.get(String(id));
       if (!terminal) throw new Error('The terminal execution was not found.');
-      return terminalSnapshot(terminal);
+
+      const milliseconds = Math.round((terminal.finishedAt ?? performance.now()) - terminal.startedAt);
+      const elapsed = milliseconds < 1000
+        ? `${milliseconds}ms`
+        : `${(milliseconds / 1000).toFixed(1).replace('.', ',')}s`;
+      let status = terminalStatus(terminal);
+      if (status === 'completed' || status === 'failed') {
+        status = terminal.signal ? `signal=${terminal.signal}` : `exitcode=${terminal.exitCode}`;
+      }
+
+      const header = `terminal ${terminal.id} | elapsed: ${elapsed} | ${status}`;
+      return appendSnapshotOutput(terminal, [header, '--- terminal output ---']);
     },
   },
 ];

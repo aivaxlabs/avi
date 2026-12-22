@@ -2,6 +2,7 @@
   --file-tree-indent: 14px;
   display: grid;
   grid-template-columns: clamp(min(180px, 40%), var(--file-list-width, 33%), 60%) 1px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
 

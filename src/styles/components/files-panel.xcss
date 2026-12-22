@@ -375,6 +375,10 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
+
+    > .git-diff-viewer {
+      height: 100%;
+    }
   }
 
   .files-code {
@@ -407,41 +411,6 @@
       background: var(--background-3);
       box-shadow: inset 2px 0 var(--text-3);
     }
-  }
-
-  .files-diff {
-    display: block;
-
-    > code {
-      min-width: max-content;
-      display: block;
-      padding: 0 16px;
-      color: inherit;
-      font: inherit;
-      white-space: pre;
-
-      .token.deleted:not(.prefix) {
-        background-color: var(--diff-removed-bg);
-      }
-
-      .token.inserted:not(.prefix) {
-        background-color: var(--diff-added-bg);
-      }
-
-      .token.deleted-sign .token.prefix,
-      .token.inserted-sign .token.prefix {
-        background-color: var(--diff-relative-margin-bg);
-      }
-    }
-  }
-
-  .files-edit-empty {
-    display: block;
-    padding: 20px;
-    color: var(--text-2);
-    font-family: inherit;
-    font-style: italic;
-    text-align: center;
   }
 
   .files-image-preview {
@@ -590,7 +559,8 @@
 }
 
 @container (max-width: 520px) {
-  .files-panel {
+  /* Override .file-browser-split > .file-list-resizer regardless of Cascadium file order (2026-12-19). */
+  .files-panel.file-browser-split {
     > .file-list-resizer {
       display: none;
     }

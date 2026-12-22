@@ -237,6 +237,59 @@
   box-shadow: 0 28px 90px rgb(0 0 0 / 30%);
 }
 
+.attach-secret-dialog {
+  > form {
+    > .attach-secret-fields {
+      display: grid;
+      gap: 14px;
+      overflow-y: auto;
+      padding: 0 20px 6px;
+
+      > p {
+        margin: 0;
+        color: --text-2;
+        font-size: --font-sm;
+      }
+
+      > .button {
+        justify-self: start;
+      }
+
+      > .attach-secret-row {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+        gap: 10px;
+        align-items: start;
+
+        > label {
+          display: grid;
+          min-width: 0;
+          gap: 6px;
+          font-size: --font-sm;
+
+          > .input {
+            min-width: 0;
+            width: 100%;
+          }
+
+          > textarea {
+            -webkit-text-security: disc;
+          }
+        }
+
+        > .icon-button {
+          margin-top: 24px;
+        }
+      }
+    }
+
+    > .dialog-footer {
+      padding: 14px 20px 18px;
+    }
+  }
+}
+
+.attach-secret-dialog,
 .workspace-dialog {
   width: min(480px, calc(100vw - 32px));
   margin: auto;
@@ -1123,6 +1176,10 @@
   .dialog-backdrop > :is(section, form, div),
   .dialog-backdrop[data-closing],
   .dialog-backdrop[data-closing] > :is(section, form, div),
+  .attach-secret-dialog,
+  .attach-secret-dialog::backdrop,
+  .attach-secret-dialog[data-closing],
+  .attach-secret-dialog[data-closing]::backdrop,
   .workspace-dialog,
   .workspace-dialog::backdrop,
   .workspace-dialog[data-closing],

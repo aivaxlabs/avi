@@ -17,7 +17,7 @@ async function run() {
   assert.equal(resolve(homedir()), resolve(root));
 
   const database = await import('../src/main/database.js');
-  const { secretVaultTools, resolveSecretPlaceholders, redactSecrets } = await import('../src/main/tools/secret-vault.js');
+  const { secretVaultTools, resolveSecretPlaceholders, redactSecrets, withAttachedSecrets } = await import('../src/main/tools/secret-vault.js');
   const tool = (name) => secretVaultTools.find((item) => item.name === name);
   const put = (input) => tool('secret_vault_put').execute(input, {});
   const get = (name, conversationId = 'thread-a') => tool('secret_vault_get').execute({ name }, { conversationId });
@@ -80,6 +80,88 @@ async function run() {
     assert.throws(() => get('acme.token'), /not found/);
     assert.equal(tool('secret_vault_list').execute({}), 'The Secret Vault is empty.');
 
+    const conversation = database.createConversation({ projectPath: root });
+    const otherConversation = database.createConversation({ projectPath: root });
+    const secrets = [
+      { label: 'Four character value', value: 'test' },
+      { label: 'Multiline value', value: 'first\nsecond' },
+      { label: 'Leading whitespace', value: ' leading-secret' },
+      { label: 'Trailing whitespace', value: 'trailing-secret ' },
+      { label: 'Internal whitespace', value: 'internal secret' },
+    ];
+    const message = database.insertMessage({
+      conversationId: conversation.id,
+      role: 'user',
+      content: 'Use the attached credentials.',
+      attachments: secrets.map((secret) => ({ kind: 'secret', ...secret })),
+    });
+    assert.equal(message.attachments.length, secrets.length);
+    for (const attachment of message.attachments) {
+      assert.deepEqual(Object.keys(attachment).sort(), ['id', 'kind', 'name']);
+      assert.equal(attachment.kind, 'secret');
+      assert.ok(attachment.id);
+      assert.ok(attachment.name);
+    }
+    assert.deepEqual(database.getMessages(conversation.id)[0].attachments, message.attachments);
+    for (const { value } of secrets) {
+      assert.ok(!JSON.stringify(message).includes(value), 'persisted message excludes the secret value');
+    }
+    const storedWithAttachments = await readFile(join(root, '.aivax', 'secure-storage.json'), 'utf8');
+    for (const { value } of secrets) {
+      assert.ok(!storedWithAttachments.includes(value), 'secure storage does not contain plaintext secrets');
+    }
+
+    const enriched = withAttachedSecrets([message], conversation.id);
+    const enrichedText = JSON.stringify(enriched);
+    assert.match(enrichedText, /User attached secrets:/);
+    assert.match(enrichedText, /preview: \*\*\*\*est/i);
+    assert.match(enrichedText, /4 chars/i);
+    for (const description of ['newline', 'leading space', 'trailing space', 'internal space']) {
+      assert.ok(enrichedText.toLowerCase().includes(description), `metadata includes ${description}`);
+    }
+    for (const { value } of secrets) {
+      assert.ok(!enrichedText.includes(value), 'model-facing messages exclude secret values');
+    }
+    const attachedTokens = [...enrichedText.matchAll(/\{\{secret:[0-9a-f]{16}\}\}/g)].map((match) => match[0]);
+    assert.equal(attachedTokens.length, secrets.length);
+    assert.equal(new Set(attachedTokens).size, secrets.length);
+    const resolvedAttachments = resolveSecretPlaceholders('run_in_terminal', { values: attachedTokens }, conversation.id);
+    assert.deepEqual(resolvedAttachments.values, secrets.map(({ value }) => value), 'resolution preserves every character');
+    assert.throws(() => resolveSecretPlaceholders('run_in_terminal', { value: attachedTokens[0] }, otherConversation.id), /not valid/i);
+    assert.equal(resolveSecretPlaceholders('memory_write', { contents: attachedTokens[0] }, conversation.id).contents, attachedTokens[0]);
+    for (const { value } of secrets) {
+      assert.ok(!redactSecrets(`output=${value}`, conversation.id).includes(value), 'resolved attached values are redacted');
+    }
+
+    const originalNow = Date.now;
+    Date.now = () => originalNow() + 61_000;
+    try {
+      assert.equal(resolveSecretPlaceholders('run_in_terminal', { value: attachedTokens[0] }, conversation.id).value, 'test', 'attached tokens remain valid beyond the vault export TTL');
+    } finally {
+      Date.now = originalNow;
+    }
+
+    for (const status of ['queued', 'steered']) {
+      const pending = database.insertMessage({
+        conversationId: conversation.id,
+        role: 'user',
+        status,
+        attachments: [{ kind: 'secret', value: `pending-${status}-secret` }],
+      });
+      const token = `{{secret:${pending.attachments[0].id}}}`;
+      assert.ok(!withAttachedSecrets([], conversation.id)[0].content.includes(token));
+      assert.throws(() => resolveSecretPlaceholders('run_in_terminal', { token }, conversation.id), /not valid/);
+      database.updateMessage(pending.id, { status: 'sent' });
+      assert.ok(withAttachedSecrets([], conversation.id)[0].content.includes(token));
+    }
+
+    const before = database.listAttachedSecretHints(conversation.id);
+    assert.throws(() => database.insertMessage({
+      conversationId: conversation.id,
+      role: 'user',
+      attachments: [{ kind: 'secret', value: 'rollback' }, { kind: 'secret', value: '' }],
+    }), /cannot be empty/);
+    assert.deepEqual(database.listAttachedSecretHints(conversation.id), before);
     console.log('Secret Vault tests passed.');
   } finally {
     database.closeDatabase();

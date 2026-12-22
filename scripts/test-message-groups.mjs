@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { upsertMessage } from '../src/renderer/lib/message-history.js';
+import { StreamAccumulator } from '../src/main/streaming.js';
+import { projectMessageForClient } from '../src/main/client-message-projection.js';
+import { describeChatError, timelineMarkers } from '../src/renderer/lib/chat-error.js';
 import {
   buildFocusedChatItems,
   groupAssistantTurns,
@@ -390,7 +394,45 @@ assert.deepEqual(
 assert.equal(focusedItems[1].bubbles[2].attachment.name, 'foo.pdf');
 assert.equal(focusedItems[1].bubbles[2].attachment.mime, 'application/pdf');
 assert.equal(focusedItems[1].bubbles[3].attachment.name, 'screen.PNG');
-assert.equal(focusedItems[2].error, 'Provider failed.');
+assert.equal(describeChatError(focusedItems[2].error).message, 'Provider failed.');
+
+const providerPayload = {
+  error: { type: 'plan_allowance_exhausted', message: 'Check your "Pass".', code: 'quota' },
+  request_id: 'example',
+};
+const providerFailure = { type: 'error', code: 'provider_error', message: JSON.stringify(providerPayload) };
+const failedStream = new StreamAccumulator();
+failedStream.apply({ type: 'content', text: 'Partial answer' });
+failedStream.apply({ ...providerFailure, type: 'retry', attempt: 2, maxAttempts: 5 });
+assert.equal(timelineMarkers(failedStream)[0].attempt, 2);
+failedStream.apply(providerFailure);
+const failedMessage = projectMessageForClient({
+  role: 'assistant',
+  content: failedStream.content,
+  segments: failedStream.segments,
+});
+const [failure] = timelineMarkers(failedMessage);
+assert.equal(failure.retryAttempt, 2);
+assert.equal(failedMessage.content.slice(0, failure.contentOffset).trim(), 'Partial answer');
+assert.equal(failedMessage.content.slice(failure.contentOffset + failure.contentLength), '');
+assert.deepEqual(describeChatError(failure), {
+  type: providerPayload.error.type,
+  message: providerPayload.error.message,
+  details: providerPayload,
+});
+assert.equal(describeChatError({ message: '{"message":"Offline","code":"network"}' }).type, 'network');
+assert.equal(describeChatError({ message: '{broken' }).details.message, '{broken');
+const directFailure = new StreamAccumulator();
+directFailure.apply({ ...providerFailure, retryAttempt: 3, maxAttempts: 5 });
+assert.equal(directFailure.segments[0].retryAttempt, 3);
+const repeatedFailures = buildFocusedChatItems([
+  ...['first', 'second', 'third', 'latest'].map((id) => ({ ...failedMessage, id })),
+  { ...failedMessage, id: 'different', segments: directFailure.segments },
+]);
+assert.equal(repeatedFailures.length, 2);
+assert.equal(repeatedFailures[0].occurrences, 4);
+assert.equal(repeatedFailures[0].messageId, 'latest');
+assert.equal(repeatedFailures[0].error.retryAttempt, 2);
 const legacyFocusedItems = buildFocusedChatItems([{
   id: 'old-message',
   role: 'assistant',
@@ -601,4 +643,11 @@ assert.deepEqual(groupAssistantTurns([
     workedStartedAt: toolOnly.createdAt,
   },
 ], 'usage metrics neither end a tool-only response nor let late replies replace a final answer');
+{
+  const first = { id: 'first', createdAt: '2026-12-21T16:36:00Z' };
+  const reply = { id: 'reply', createdAt: '2026-12-21T16:36:02Z' };
+  const completed = { ...reply, status: 'completed' };
+  const history = [null, reply, null, {}, first, completed].reduce(upsertMessage, []);
+  assert.deepEqual(history, [first, completed], 'Invalid updates must not interrupt history loading or streaming');
+}
 console.log('Tool-call final answer grouping tests passed.');

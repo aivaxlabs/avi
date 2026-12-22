@@ -34,11 +34,11 @@ import { GitReviewPanel } from ${JSON.stringify(slash(join(root, 'src/renderer/c
 const directory = (name, path) => ({ name, path, type: 'directory' });
 const file = (name, path) => ({ name, path, type: 'file' });
 const directories = {
-  '': [directory('src', 'src'), file('preview.txt', 'preview.txt')],
+  '': [directory('src', 'src'), { ...file('preview.txt', 'preview.txt'), status: 'modified' }],
   src: [directory('nested', 'src/nested')],
   'src/nested': [file('edit.txt', 'src/nested/edit.txt')],
 };
-window.__events = { chat: [], consumed: [], reads: [], directories: [] };
+window.__events = { chat: [], consumed: [], reads: [], directories: [], diffs: [] };
 window.chatApp = {
   files: {
     workspace: async () => ({ name: 'project', children: directories[''] }),
@@ -46,6 +46,10 @@ window.chatApp = {
     read: async (payload) => {
       window.__events.reads.push(payload);
       return { kind: 'text', name: payload.filePath.split(/[\\\\/]/).at(-1), content: 'alpha <tag> & beta\\nsecond line\\n' };
+    },
+    diff: async (payload) => {
+      window.__events.diffs.push(payload);
+      return { kind: 'diff', path: payload.filePath, name: 'preview.txt', content: '--- a/preview.txt\\n+++ b/preview.txt\\n@@ -1,2 +1,2 @@\\n-old\\n+alpha <tag> & beta\\n second line\\n' };
     },
     open: async () => ({}), reveal: async () => ({}), copyPath: async () => ({}),
   },
@@ -108,7 +112,11 @@ const driver = `
     throw new Error('Timed out: ' + label);
   };
   const navigate = async (id, path, kind = 'edit') => {
-    window.__navigate({ id, path, kind, edit: { filePath: path, before: 'old value\\n', after: 'new <value> & text\\n' }, allowExternalReference: true });
+    window.__navigate({ id, path, kind, edit: {
+      filePath: path,
+      before: 'first snapshot line\\ntwo\\nthree\\nfour\\nold value\\nsix\\nseven\\neight\\nlast snapshot line\\n',
+      after: 'first snapshot line\\ntwo\\nthree\\nfour\\nnew <value> & text\\nsix\\nseven\\neight\\nlast snapshot line\\n',
+    }, allowExternalReference: true });
     await wait(() => window.__events.consumed.includes(id), 'navigation ' + id);
   };
   const treeItem = (path) => qa('.files-panel [role="treeitem"]').find((item) => item.title === path);
@@ -128,20 +136,20 @@ const driver = `
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      code.closest('pre').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      code.closest('.git-diff-lines, pre').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
       return;
     }
     throw new Error('Selection text not found: ' + text);
   };
-  const annotate = async (code, text, expectedPath) => {
+  const annotate = async (code, text, expectedPath, isDiff = false) => {
     const previousCount = window.__events.chat.length;
     selectText(code, text);
-    const toolbar = await wait(() => q('.selection-action-group'), 'selection toolbar');
+    const toolbar = await wait(() => q('.selection-action-group:not([inert])'), 'selection toolbar for ' + expectedPath);
     const annotateButton = qa('button', toolbar).find((button) => button.textContent.includes('Annotate'));
     check('Selection offers Annotate for ' + expectedPath, annotateButton);
     if (!annotateButton) throw new Error('Annotate action missing');
     annotateButton.click();
-    const textarea = await wait(() => q('textarea[aria-label="Review comment"]'), 'comment editor');
+    const textarea = await wait(() => q('.git-review-annotation:not([inert]) textarea'), 'comment editor for ' + expectedPath);
     setInput(textarea, 'review <this> & verify');
     const form = textarea.closest('form');
     const submit = await wait(() => {
@@ -154,9 +162,10 @@ const driver = `
     check('Annotation carries a contextual file citation for ' + expectedPath,
       attachment.kind === 'context_marker' && attachment.markerType === 'file_citation'
       && attachment.filepath === expectedPath && attachment.text.includes('<comment>review &lt;this&gt; &amp; verify</comment>')
+      && (!isDiff || attachment.text.includes('source="diff"'))
       && attachment.text.includes(text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')),
       JSON.stringify(attachment));
-    await wait(() => !q('.selection-action-group'), 'toolbar closes after annotation');
+    await wait(() => !q('.git-review-annotation'), 'editor closes after annotation');
   };
 
   await wait(() => treeItem('src') && q('.git-review-panel'), 'panels loaded');
@@ -166,9 +175,22 @@ const driver = `
     inside.getAttribute('aria-selected') === 'true'
     && treeItem('src').getAttribute('aria-expanded') === 'true'
     && treeItem('src/nested').getAttribute('aria-expanded') === 'true');
+  const diff = await wait(() => q('.files-panel .git-diff-viewer .git-diff-line.added code'), 'snapshot diff');
   check('Chat edit opens a diff without reading the working copy',
-    Boolean(q('.files-diff')) && q('.files-diff').textContent.includes('new <value> & text')
+    diff.textContent.includes('new <value> & text')
     && !window.__events.reads.some((call) => call.filePath.includes('edit.txt')));
+  const deleted = q('.files-panel .git-diff-line.deleted code');
+  check('Snapshot diff shows old and new line numbers',
+    deleted?.dataset.oldLine === '5' && !deleted.dataset.newLine
+    && diff.dataset.newLine === '5' && !diff.dataset.oldLine
+    && qa('.git-diff-number', diff.closest('.git-diff-line')).map((number) => number.textContent).join(',') === ',5');
+  const diffViewer = q('.files-panel .git-diff-viewer');
+  check('Diff hides raw patch headers', !qa('code', diffViewer).some((code) => /^(--- |\\+\\+\\+ |@@ )/.test(code.textContent)));
+  const gap = await wait(() => q('.git-diff-gap button[aria-label="Expand hidden lines from top"]', diffViewer), 'hidden snapshot context');
+  const readsBeforeExpansion = window.__events.reads.length;
+  gap.click();
+  await wait(() => qa('.git-diff-line code', diffViewer).some((code) => code.textContent === 'first snapshot line'), 'expanded snapshot context');
+  check('Expanding snapshot context does not read the working copy', window.__events.reads.length === readsBeforeExpansion);
   for (const row of [treeItem('src'), inside]) {
     const chevron = q('.file-browser-chevron', row)?.getBoundingClientRect();
     const icon = q('.files-node-icon', row)?.getBoundingClientRect();
@@ -186,7 +208,7 @@ const driver = `
   const filesIconOffset = q('.files-node-icon', treeItem('src')).getBoundingClientRect().left - treeItem('src').getBoundingClientRect().left;
   const gitIconOffset = q(':scope > svg', gitRoot).getBoundingClientRect().left - gitRoot.getBoundingClientRect().left;
   check('Files and Git align icons at the same tree depth', Math.abs(filesIconOffset - gitIconOffset) <= 1.5, filesIconOffset + ' vs ' + gitIconOffset);
-  await annotate(q('.files-diff code'), 'new', '/workspace/project/src/nested/edit.txt');
+  await annotate(q('.files-panel .git-diff-line.added code'), 'new', '/workspace/project/src/nested/edit.txt', true);
 
   for (const [id, path] of [['outside', '/elsewhere/external.txt'], ['missing', '/workspace/project/src/nested/missing.txt']]) {
     await navigate(id, path);
@@ -194,13 +216,21 @@ const driver = `
     check('Unlisted ' + id + ' edit appears selected in a separate section',
       Boolean(selected.closest('.files-current-diff'))
       && selected.closest('.files-current-diff').textContent.includes('Current diff')
-      && !selected.closest('.files-root') && Boolean(q('.files-diff')),
+      && !selected.closest('.files-root') && Boolean(q('.files-panel .git-diff-viewer')),
       selected.outerHTML);
   }
 
   await navigate('preview', '/workspace/project/preview.txt', 'file');
-  const preview = await wait(() => q('.files-code:not(.files-diff) code'), 'text preview');
+  const preview = await wait(() => q('.files-code-line code'), 'text preview');
   await annotate(preview, 'alpha <tag> & beta', '/workspace/project/preview.txt');
+
+  treeItem('preview.txt').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 100, clientY: 100 }));
+  const viewDiff = await wait(() => qa('[role="menuitem"]').find((item) => item.textContent.includes('View diff')), 'View diff menu item');
+  viewDiff.click();
+  const treeDiff = await wait(() => q('.files-panel .git-diff-line.added code'), 'tree file diff');
+  check('View diff requests and renders the file patch',
+    window.__events.diffs.some((call) => call.filePath === 'preview.txt')
+    && treeDiff.textContent === 'alpha <tag> & beta' && treeDiff.dataset.newLine === '1');
 
   for (const selector of ['.files-panel', '.git-review-panel']) {
     const panel = q(selector);
@@ -216,6 +246,35 @@ const driver = `
     await wait(() => Number(separator.getAttribute('aria-valuenow')) < after, selector + ' separator reverse resize');
     check(selector + ' ArrowLeft reduces list width', Number(separator.getAttribute('aria-valuenow')) < after);
   }
+
+  const filesPanel = q('.files-panel');
+  const filesHost = filesPanel.parentElement;
+  const previousHostWidth = filesHost.style.width;
+  filesHost.style.width = '440px';
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const narrowPanelRect = filesPanel.getBoundingClientRect();
+  const narrowResizer = q('.file-list-resizer', filesPanel);
+  const narrowPreview = q('.files-preview', filesPanel);
+  const narrowPreviewRect = narrowPreview.getBoundingClientRect();
+  check('Narrow Files panel hides resizer and keeps diff preview aligned to top and full bounds',
+    getComputedStyle(narrowResizer).display === 'none'
+    && Math.abs(narrowPreviewRect.top - narrowPanelRect.top) <= 1
+    && Math.abs(narrowPreviewRect.width - narrowPanelRect.width) <= 1
+    && Math.abs(narrowPreviewRect.height - narrowPanelRect.height) <= 1,
+    'resizer=' + getComputedStyle(narrowResizer).display
+    + ' preview=' + JSON.stringify(narrowPreviewRect)
+    + ' panel=' + JSON.stringify(narrowPanelRect));
+  q('.files-preview-back', filesPanel).click();
+  await wait(() => !filesPanel.classList.contains('has-preview'), 'narrow back to explorer');
+  const narrowExplorerRect = q('.files-explorer', filesPanel).getBoundingClientRect();
+  check('Narrow Files explorer fills panel bounds without resizer gap',
+    getComputedStyle(narrowResizer).display === 'none'
+    && Math.abs(narrowExplorerRect.top - narrowPanelRect.top) <= 1
+    && Math.abs(narrowExplorerRect.width - narrowPanelRect.width) <= 1
+    && Math.abs(narrowExplorerRect.height - narrowPanelRect.height) <= 1,
+    'explorer=' + JSON.stringify(narrowExplorerRect) + ' panel=' + JSON.stringify(narrowPanelRect));
+  filesHost.style.width = previousHostWidth;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   return results;
 })()
 `;
@@ -227,7 +286,7 @@ const timeout = setTimeout(() => {
 }, 90_000);
 
 app.whenReady().then(async () => {
-  const win = new BrowserWindow({ width: 1600, height: 900, show: false, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
+  const win = new BrowserWindow({ width: 1600, height: 900, show: false, autoHideMenuBar: true, webPreferences: { backgroundThrottling: false, contextIsolation: true, nodeIntegration: false } });
   try {
     await win.loadFile(join(buildDir, 'index.html'));
     const results = await win.webContents.executeJavaScript(driver, true);

@@ -2,6 +2,14 @@
 
 The Secret Vault stores logins, passwords, API keys, tokens, and other credentials on your device. Open **Secret Vault** from the Activity Bar, below Scheduled jobs.
 
+## Attach a secret to one conversation
+
+Choose **+ → Attach Secret**. Enter one value per row, optionally label it, then choose **Attach** and send your message. Use **Add another** for multiple values or the trash icon to remove a row. New unsent secrets are not saved in drafts.
+
+Sent values are encrypted locally with Electron `safeStorage` in the conversation database, separate from the Vault. They become available when the message leaves the queue. References survive compaction and reopening the conversation, but do not transfer to forks. Deleting the conversation deletes its attached secrets.
+
+Use non-sensitive labels. The model receives the label, character count, whitespace hints and the last three characters for values longer than three characters. This can reveal most of a short PIN. Eligible tools receive the real value, so approve only trusted tools and destinations. Output masking cannot protect transformed values or external logs.
+
 ## Storage
 
 Each entry has a name, a value, an optional description, and creation and update dates. Entries are kept in `~/.aivax/secure-storage.json` under `secret-vault`, encrypted with Electron `safeStorage`, which uses the operating system's secure storage (DPAPI on Windows, Keychain on macOS, the Secret Service or kwallet on Linux). The vault is not synced or sent to AIVAX.

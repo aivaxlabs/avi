@@ -30,7 +30,6 @@ import Prism from 'prismjs';
 import 'prismjs/components/prism-bash';
 import 'prismjs/components/prism-csharp';
 import 'prismjs/components/prism-css';
-import 'prismjs/components/prism-diff';
 import 'prismjs/components/prism-json';
 import 'prismjs/components/prism-jsx';
 import 'prismjs/components/prism-markdown';
@@ -40,13 +39,12 @@ import 'prismjs/components/prism-sql';
 import 'prismjs/components/prism-tsx';
 import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-yaml';
-import 'prismjs/plugins/diff-highlight/prism-diff-highlight';
-import 'prismjs/plugins/diff-highlight/prism-diff-highlight.css';
 import iconTheme from '../../../assets/fileicons/studio-icons.json';
 import { createFileEditDiff } from '../lib/file-edits.js';
 import { formatBytes } from '../lib/files.js';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { FileListResizer } from './FileListResizer.jsx';
+import { DiffViewer } from './GitReviewDiff.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
 import { SelectionAnnotation } from './SelectionAnnotation.jsx';
 
@@ -206,31 +204,15 @@ export function FilesPanel({
   // The dangerouslySetInnerHTML wrapper objects must stay referentially stable:
   // inline literals make React rewrite every line's innerHTML on unrelated
   // re-renders (e.g. the selection toolbar), which destroys the DOM selection.
-  const { highlightedLines, highlightedDiff, previewLanguage } = useMemo(() => {
-    if (!['diff', 'text'].includes(preview?.kind)) {
-      return { highlightedLines: [], highlightedDiff: null, previewLanguage: 'text' };
-    }
+  const highlightedLines = useMemo(() => {
+    if (preview?.kind !== 'text') return [];
     const lowerName = preview.name.toLowerCase();
     const extension = lowerName.includes('.') ? lowerName.split('.').at(-1) : lowerName;
     const language = previewLanguages[lowerName] ?? previewLanguages[extension] ?? 'text';
-    if (preview.kind === 'diff') {
-      const diffLanguage = language === 'text' ? 'diff' : `diff-${language}`;
-      return {
-        highlightedLines: [],
-        highlightedDiff: {
-          __html: Prism.highlight(preview.content, Prism.languages.diff, diffLanguage),
-        },
-        previewLanguage: diffLanguage,
-      };
-    }
     const grammar = Prism.languages[language];
-    return {
-      highlightedLines: preview.content.split('\n').map((line) => (
-        grammar && line ? { __html: Prism.highlight(line, grammar, language) } : null
-      )),
-      highlightedDiff: null,
-      previewLanguage: language,
-    };
+    return preview.content.split('\n').map((line) => (
+      grammar && line ? { __html: Prism.highlight(line, grammar, language) } : null
+    ));
   }, [preview]);
 
   useEffect(() => {
@@ -340,7 +322,10 @@ export function FilesPanel({
     const editPreview = edit ? {
       kind: 'diff',
       name: navigation.path.split(/[\\/]/).at(-1),
-      content: createFileEditDiff(edit),
+      request,
+      path: relativePath,
+      diff: createFileEditDiff(edit),
+      content: edit.after,
       allowExternalReference: outsideWorkspace,
     } : null;
     setSelectedPath(relativePath);
@@ -530,8 +515,21 @@ export function FilesPanel({
       void revealFile(node.path, () => request === previewRequest.current);
     }
     try {
-      const result = await window.chatApp.files.diff({ folderPath: project.path, filePath: node.path });
-      if (request === previewRequest.current) setPreview(result);
+      const target = { folderPath: project.path, filePath: node.path };
+      const result = await window.chatApp.files.diff(target);
+      if (request !== previewRequest.current) return;
+      const diff = result.content;
+      const binary = /^Binary files .* differ$/m.test(diff);
+      const destination = /^@@ /m.test(diff) ? await window.chatApp.files.read(target).catch(() => null) : null;
+      if (request !== previewRequest.current) return;
+      setPreview({
+        ...result,
+        request,
+        diff,
+        binary,
+        content: destination?.kind === 'text' ? destination.content : '',
+        message: /^@@@ /m.test(diff) ? diff : '',
+      });
     } catch (nextError) {
       if (request === previewRequest.current) setError(nextError instanceof Error ? nextError.message : String(nextError));
     } finally {
@@ -563,25 +561,12 @@ export function FilesPanel({
     const endCode = endElement?.closest?.('code');
     const startLineElement = startCode?.closest('.files-code-line');
     const endLineElement = endCode?.closest('.files-code-line');
-    const diffCode = preview.kind === 'diff'
-      && startCode === endCode
-      && startCode?.closest('.files-diff');
     let content;
     let lineFrom;
     let lineTo;
     let charFrom;
     let charTo;
-    if (diffCode && panelRef.current?.contains(diffCode)) {
-      const startOffset = selectionOffset(startCode, range.startContainer, range.startOffset);
-      const endOffset = selectionOffset(endCode, range.endContainer, range.endOffset);
-      const beforeSelection = preview.content.slice(0, startOffset);
-      const throughSelection = preview.content.slice(0, endOffset);
-      content = preview.content.slice(startOffset, endOffset);
-      lineFrom = beforeSelection.split('\n').length;
-      lineTo = throughSelection.split('\n').length;
-      charFrom = startOffset - beforeSelection.lastIndexOf('\n');
-      charTo = endOffset - throughSelection.lastIndexOf('\n') - 1;
-    } else if (
+    if (
       startLineElement
       && endLineElement
       && panelRef.current?.contains(startLineElement)
@@ -643,7 +628,7 @@ export function FilesPanel({
   }, directories['']);
   const selectionAttachment = (selection, comment = '') => {
     const { content, lineFrom, lineTo, charFrom, charTo } = selection;
-    const lineRange = lineFrom === lineTo ? `L${lineFrom}` : `L${lineFrom}-${lineTo}`;
+    const lineRange = selection.range ?? (lineFrom === lineTo ? `L${lineFrom}` : `L${lineFrom}-${lineTo}`);
     const citationPath = `${selectedPath.replaceAll('\\', '/')}:${lineRange}`;
     return {
       id: crypto.randomUUID(),
@@ -1093,21 +1078,16 @@ export function FilesPanel({
                   ))}
                 </pre>
               ) : preview?.kind === 'diff' ? (
-                <pre
-                  className={`files-code file-browser-code files-diff diff-highlight language-${previewLanguage}`}
-                  tabIndex={0}
-                  aria-label={`Diff for ${preview.name}`}
-                  onMouseUp={updateSelectionAction}
-                  onKeyUp={updateSelectionAction}
-                  onScroll={() => setSelectionAction((current) => current?.annotating ? current : null)}
-                >
-                  {preview.content ? (
-                    <code
-                      className={`diff-highlight language-${previewLanguage}`}
-                      dangerouslySetInnerHTML={highlightedDiff}
-                    />
-                  ) : <span className="files-edit-empty">No diff available</span>}
-                </pre>
+                <DiffViewer
+                  key={preview.request}
+                  file={preview}
+                  source="files"
+                  workspacePath={project.path}
+                  createAttachment={selectionAttachment}
+                  onAddToChat={onAddToChat}
+                  onAskInSideChat={onAskInSideChat}
+                  onQuickQuestion={onQuickQuestion}
+                />
               ) : preview?.kind === 'image' ? (
                 <div className="files-image-preview">
                   <img src={preview.dataUrl} alt={preview.name} />

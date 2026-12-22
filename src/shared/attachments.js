@@ -1,3 +1,16 @@
+export function isInlineContext(item) {
+  return item.kind === 'context_marker' && Number.isSafeInteger(item.inlineStart) && item.inlineStart >= 0;
+}
+
+export function withInlineContext(content, attachments) {
+  const lines = attachments
+    .filter(isInlineContext)
+    .filter((item) => content.startsWith(item.name, item.inlineStart))
+    .sort((left, right) => left.inlineStart - right.inlineStart)
+    .map((item) => `- ${item.text}`);
+  return lines.length ? `${content}\n\nAttached context:\n${[...new Set(lines)].join('\n')}` : content;
+}
+
 export const attachmentContentSizeLimit = 20 * 1024 * 1024;
 
 export const defaultMediaSizeLimit = 20 * 1024 * 1024;

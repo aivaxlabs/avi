@@ -2,6 +2,8 @@ import { GitFork } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ChatView } from './components/ChatView.jsx';
 import { animateConfirmedSend } from './lib/chat-motion.js';
+import { upsertMessage } from './lib/message-history.js';
+import { chatErrorMessage } from './lib/chat-error.js';
 import { ComposerFloatButton, ComposerFloatButtonStrip } from './components/ComposerFloatButtons.jsx';
 import { applyTheme, onSystemSchemeChange, readAppearance } from './lib/apply-theme.js';
 import { setPluginThemes } from './lib/themes.js';
@@ -49,7 +51,7 @@ export default function QuickChatApp() {
       applyTheme(readAppearance());
       setAppState(state);
       setConversation(context.conversation);
-      setMessages(context.messages ?? []);
+      setMessages((context.messages ?? []).filter((message) => message?.id));
       setRunning(Boolean(context.run?.active));
       setQuestionRequest(context.questions?.[0] ?? null);
       setApprovalRequests(context.approvals ?? []);
@@ -110,7 +112,7 @@ export default function QuickChatApp() {
       } else if (event.type === 'semaphore-state') {
         setSemaphoreWait((event.waits ?? []).find((item) => item.conversationId === conversationId) ?? null);
       } else if (event.type === 'error') {
-        setError(event.message);
+        setError(chatErrorMessage(event.message));
       }
     });
   }, []);
@@ -404,12 +406,4 @@ function applyPendingOrder(messages, order) {
       ? { ...message, queuePosition: positions.get(message.id) }
       : message
   ));
-}
-
-function upsertMessage(items, item) {
-  const index = items.findIndex((current) => current.id === item.id);
-  const next = index === -1
-    ? [...items, item]
-    : items.map((current) => (current.id === item.id ? item : current));
-  return next.sort((left, right) => new Date(left.createdAt) - new Date(right.createdAt));
 }

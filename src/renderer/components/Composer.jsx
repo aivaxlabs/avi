@@ -18,6 +18,7 @@ import {
   GitBranch,
   GripVertical,
   HardDrive,
+  KeyRound,
   Image as ImageIcon,
   ListChecks,
   LoaderCircle,
@@ -56,10 +57,11 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { composerCommands } from '../../shared/composer-commands.js';
+import { composerCommands, delayOptions, snoozeMinutes } from '../../shared/composer-commands.js';
 import { persistentDeadlineFor, persistentDeadlines } from '../../shared/model-reasoning.js';
 import { createMp3Attachment } from '../lib/audio.js';
-import { findComposerInvocation } from '../lib/composer-invocation.js';
+import { isInlineContext } from '../../shared/attachments.js';
+import { findComposerInvocation, rebaseInlineContext } from '../lib/composer-invocation.js';
 import { fileToAttachment, formatBytes, textToAttachment } from '../lib/files.js';
 import {
   intelligenceLevelLimits,
@@ -73,6 +75,7 @@ import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { ModelPicker } from './ModelPicker.jsx';
 import { WorkspaceDialog } from './WorkspaceDialog.jsx';
 import { ProviderUsages } from './ProviderUsages.jsx';
+import { AttachSecretDialog } from './AttachSecretDialog.jsx';
 import { Overlay, Presence, usePresence } from './Overlay.jsx';
 import { formatGoalDuration, goalLimitDraft, parseGoalLimit, timeUnits, tokenUnits } from '../lib/goal-limits.js';
 
@@ -168,7 +171,11 @@ function shouldSteerMessage(messageDeliveryMode, isRunning, modifierPressed) {
 }
 
 const queuedAttachmentIconLimit = 3;
+// 2026-12-19: Keep values off serializable draft chips until explicit submission.
+const pendingSecrets = new WeakMap();
+
 const queuedAttachmentIcons = {
+  secret: KeyRound,
   image_url: ImageIcon,
   video_url: Video,
   input_audio: Mic,
@@ -206,7 +213,76 @@ function QueuedSettingChanges({ previous, message, modelsById }) {
   );
 }
 
-function QueuedMessageCopy({ content, attachments = [] }) {
+function SnoozeMenu({ disabled, onSelect }) {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  return (
+    <div className="snooze-menu-holder">
+      <DropdownMenuItem
+        role="menuitem"
+        icon={<Clock3 size={14} />}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowRight') return;
+          event.preventDefault();
+          setOpen(true);
+          queueMicrotask(() => menuRef.current?.querySelector('button')?.focus());
+        }}
+      >
+        Snooze <ChevronRight size={13} aria-hidden="true" />
+      </DropdownMenuItem>
+      <Presence when={open}>{() => (
+        <DropdownMenu
+          ref={menuRef}
+          submenu
+          role="menu"
+          aria-label="Snooze"
+          onKeyDown={(event) => {
+            if (!['ArrowLeft', 'Escape'].includes(event.key)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            setOpen(false);
+            event.currentTarget.previousElementSibling?.focus();
+          }}
+        >
+          {snoozeMinutes.map((minutes) => (
+            <DropdownMenuItem
+              key={minutes}
+              role="menuitem"
+              disabled={disabled}
+              onClick={() => onSelect(minutes)}
+            >
+              {minutes}min
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenu>
+      )}</Presence>
+    </div>
+  );
+}
+
+function DeliveryCountdown({ deliverAt }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const remaining = Math.ceil((Date.parse(deliverAt) - now) / 1000);
+  const parts = [Math.floor(remaining / 60) % 60, remaining % 60];
+  if (remaining >= 3600) parts.unshift(Math.floor(remaining / 3600));
+  return (
+    <time dateTime={deliverAt} title={new Date(deliverAt).toLocaleString()}>
+      {remaining > 0 ? parts.map((part) => String(part).padStart(2, '0')).join(':') : 'Waiting'}
+    </time>
+  );
+}
+
+function QueuedMessageCopy({ content, attachments: items = [] }) {
+  const attachments = items.filter((item) => !isInlineContext(item));
   const names = attachments.map((attachment) => attachment.name).join(', ');
   const text = content || names || 'Message with attachments';
 
@@ -326,7 +402,7 @@ export function Composer({
   editStats = null,
   queueBaseline,
   steeredMessages = [],
-  queuedMessages = [],
+  queuedMessages: pendingQueue = [],
   onCancelQueued,
   onReorderQueued,
   onSteerQueued,
@@ -373,6 +449,7 @@ export function Composer({
   const [workMode, setWorkMode] = useState(initialState?.workMode ?? initialWorkMode);
   const [ultraMode, setUltraMode] = useState(initialState?.ultraMode ?? initialUltraMode);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [secretDialog, setSecretDialog] = useState(null);
   const [promptExpanding, setPromptExpanding] = useState(false);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [permissionMenuOpen, setPermissionMenuOpen] = useState(false);
@@ -384,6 +461,8 @@ export function Composer({
   const [advancedEffortSubmenuOpen, setAdvancedEffortSubmenuOpen] = useState(false);
   const [intelligencePreviewIndex, setIntelligencePreviewIndex] = useState(null);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [delayMinutes, setDelayMinutes] = useState(null);
+  const delay = delayOptions.find((option) => option.value === delayMinutes);
   const [commandStage, setCommandStage] = useState(null);
   const [commandDraft, setCommandDraft] = useState(null);
   const [commandIndex, setCommandIndex] = useState(0);
@@ -450,14 +529,19 @@ export function Composer({
       reasoningEffort,
       workMode,
       ultraMode,
-      draftText: text,
+      draftText: commandDraft?.text ?? text,
+      delayMinutes,
       attachments,
     });
   }
 
+  const highlightsRef = useRef(null);
+  const inlineMarkers = commandStage ? [] : attachments
+    .filter((item) => isInlineContext(item) && text.startsWith(item.name, item.inlineStart))
+    .sort((left, right) => left.inlineStart - right.inlineStart);
   const commandInvocation = commandStage
     ? null
-    : findComposerInvocation(text, cursorPosition);
+    : findComposerInvocation(text, cursorPosition, inlineMarkers);
   const commandStart = commandInvocation?.start ?? -1;
   const commandMode = commandStage
     ?? (commandInvocation ? commandInvocation.prefix === '@' ? 'mentions' : 'commands' : null);
@@ -540,6 +624,7 @@ export function Composer({
       const builtInCommands = commandPrefix === '/'
         ? composerCommands.flatMap((command) => (
           (!botMode || command.availableInBot !== false)
+          && (command.id !== 'delay' || !inline)
           && (command.id !== 'compress' || projectLocked)
           && (command.id !== 'side' || onCreateSideChat)
           && (command.id !== 'usage' || providerUsageProviders.length > 0)
@@ -624,6 +709,9 @@ export function Composer({
         }));
     }
 
+    if (commandMode === 'delay') {
+      return delayOptions.filter((option) => option.label.includes(normalized));
+    }
     if (commandMode === 'efforts') {
       return (currentModelConfig?.reasoning ?? [])
         .filter((effort) => effort.includes(normalized))
@@ -645,6 +733,7 @@ export function Composer({
     botMode,
     commandMode,
     commandPrefix,
+    inline,
     contextCommands,
     debouncedCommandQuery,
     currentModel,
@@ -670,8 +759,12 @@ export function Composer({
       ? Boolean(text.trim())
       : Boolean(text.trim() || attachments.length > 0)
   );
-  const pendingMessages = [...steeredMessages, ...queuedMessages];
-  const canResumeQueue = !isRunning && pendingMessages.length > 0;
+  const queuedMessages = pendingQueue.filter((message) => !message.deliverAt);
+  const delayedMessages = pendingQueue.filter((message) => message.deliverAt)
+    .sort((a, b) => Date.parse(a.deliverAt) - Date.parse(b.deliverAt));
+  const pendingMessages = [...steeredMessages, ...pendingQueue];
+  const delayedMenu = delayedMessages.some(({ id }) => id === queuedMenu?.messageId);
+  const canResumeQueue = !isRunning && (steeredMessages.length > 0 || queuedMessages.length > 0);
   const workingSubagents = subagents.filter((subagent) => subagent.status === 'working').length;
   const finishedSubagents = subagents.filter((subagent) => subagent.status === 'finished').length;
   const failedSubagents = subagents.filter((subagent) => subagent.status === 'failed').length;
@@ -726,6 +819,9 @@ export function Composer({
     movedDraftRef.current = null;
     if (!persistState) return () => { active = false; };
     setText(movedDraft?.draftText ?? '');
+    setDelayMinutes(movedDraft?.delayMinutes ?? null);
+    setCommandStage(null);
+    setCommandDraft(null);
     setAttachments(movedDraft?.attachments ?? []);
     setPermissionMode(defaultPermissionMode);
     setCurrentModel(initialModel);
@@ -741,10 +837,13 @@ export function Composer({
       .then((state) => {
         if (!active) return;
         const savedModel = models.some((model) => model.id === state?.model) ? state.model : null;
-        setText([state?.draftText, movedDraft?.draftText].filter(Boolean).join('\n\n'));
+        const movedText = movedDraft?.draftText ?? '';
+        const mergedText = [state?.draftText, movedText].filter(Boolean).join('\n\n');
+        setText(mergedText);
+        setDelayMinutes(movedDraft?.delayMinutes ?? state?.delayMinutes ?? null);
         setAttachments((items) => [
           ...(state?.attachments ?? []),
-          ...items.filter((item) => !(state?.attachments ?? []).some(
+          ...rebaseInlineContext(items, movedText, mergedText, 0).filter((item) => !(state?.attachments ?? []).some(
             (attachment) => attachment.id === item.id,
           )),
         ]);
@@ -771,7 +870,7 @@ export function Composer({
       const state = composerStatesRef.current.get(persistenceScope);
       if (hydratedScopeRef.current !== persistenceScope || !state) return;
       if (moving) movedDraftRef.current = state;
-      saveComposerSnapshot(moving ? { ...state, draftText: '', attachments: [] } : state);
+      saveComposerSnapshot(moving ? { ...state, draftText: '', delayMinutes: null, attachments: [] } : state);
     };
   }, [persistenceScope]);
 
@@ -804,6 +903,7 @@ export function Composer({
   }, [
     attachments,
     currentModel,
+    delayMinutes,
     permissionMode,
     persistenceScope,
     reasoningEffort,
@@ -1064,12 +1164,30 @@ export function Composer({
     return changeUltraMode(enabled, enabled && !activeGoal ? 'goal' : null);
   }
 
+  async function updateDelivery(messageId, minutes = null) {
+    setQueueMutationPending(true);
+    setQueuedMenu(null);
+    try {
+      if (minutes === null) {
+        await window.chatApp.chat.sendQueuedImmediately({ conversationId, messageId });
+      } else {
+        await window.chatApp.chat.snoozeDelayed({ conversationId, messageId, minutes });
+      }
+      textAreaRef.current?.focus();
+    } catch (error) {
+      window.alert(error.message);
+    } finally {
+      setQueueMutationPending(false);
+    }
+  }
+
   async function submit({ steer = false } = {}) {
     if (!canSend) return;
     const payload = {
       text,
-      attachments,
-      steer: inline ? false : steer,
+      attachments: attachments.map((item) => pendingSecrets.get(item) ?? item),
+      steer: inline || delay ? false : steer,
+      ...(delay && { delayMinutes }),
       model: currentModel,
       reasoningEffort: activeReasoningEffort,
       permissionMode,
@@ -1086,15 +1204,17 @@ export function Composer({
     setText('');
     setCursorPosition(0);
     setAttachments([]);
+    setDelayMinutes(null);
     const state = composerStatesRef.current.get(persistenceScope);
     if (state) {
-      const cleared = { ...state, draftText: '', attachments: [] };
+      const cleared = { ...state, draftText: '', delayMinutes: null, attachments: [] };
       composerStatesRef.current.set(persistenceScope, cleared);
       saveComposerSnapshot(cleared);
     }
     if (await onSend({ ...payload, sendOrigin }) === false) {
       setText(payload.text);
-      setAttachments(payload.attachments);
+      setDelayMinutes(delayMinutes);
+      setAttachments(attachments);
     }
   }
 
@@ -1186,8 +1306,7 @@ export function Composer({
     setCommandStage(null);
     setCommandDraft(null);
     setCommandIndex(0);
-    setText(nextText);
-    setCursorPosition(nextCursorPosition);
+    editDraft(nextText, nextCursorPosition);
     queueMicrotask(() => {
       textAreaRef.current?.focus();
       textAreaRef.current?.setSelectionRange(nextCursorPosition, nextCursorPosition);
@@ -1202,7 +1321,7 @@ export function Composer({
       setCommandStage(null);
       setCommandDraft(null);
       setCommandIndex(0);
-      setText(sourcePrompt);
+      editDraft(sourcePrompt, commandStart);
       textRef.current = sourcePrompt;
       setCursorPosition(sourcePrompt.length);
       queueMicrotask(() => {
@@ -1227,6 +1346,9 @@ export function Composer({
         || textRef.current !== sourcePrompt
         || conversationIdRef.current !== sourceConversationId
       ) return;
+      setAttachments((items) => items.filter((item) => (
+        !isInlineContext(item) || expandedPrompt.startsWith(item.name, item.inlineStart)
+      )));
       setText(expandedPrompt);
       setCursorPosition(expandedPrompt.length);
       queueMicrotask(() => {
@@ -1239,6 +1361,33 @@ export function Composer({
     }
   }
 
+  function editDraft(nextText, cursor) {
+    setText(nextText);
+    setCursorPosition(cursor);
+    if (!commandStage) setAttachments((items) => rebaseInlineContext(items, text, nextText, cursor));
+  }
+
+  function insertContext(option, marker) {
+    const suffix = text.slice(cursorPosition);
+    const separator = /^\s/.test(suffix) ? '' : ' ';
+    const prefix = text.slice(0, commandStart) + option.label + separator;
+    const attachment = {
+      id: crypto.randomUUID(),
+      kind: 'context_marker',
+      inlineStart: commandStart,
+      name: option.label,
+      size: 0,
+      ...marker,
+    };
+    editDraft(prefix + suffix, prefix.length);
+    setAttachments((items) => [...items, attachment]);
+    setCommandIndex(0);
+    queueMicrotask(() => {
+      textAreaRef.current?.focus();
+      textAreaRef.current?.setSelectionRange(prefix.length, prefix.length);
+    });
+  }
+
   function activateCommandOption(option) {
     if (!option) return;
 
@@ -1248,27 +1397,14 @@ export function Composer({
         return;
       }
       if (option.kind === 'context_marker') {
-        const prefix = option.type === 'skill' ? '$' : '/';
-        setAttachments((items) => (
-          items.some((item) => (
-            item.kind === 'context_marker'
-            && item.markerType === option.type
-            && item.commandName === option.name
-          ))
-            ? items
-            : [...items, {
-                id: crypto.randomUUID(),
-                kind: 'context_marker',
-                markerType: option.type,
-                commandName: option.name,
-                name: `${prefix}${option.name}`,
-                size: 0,
-                text: option.type === 'agent'
-                  ? `Delegate this request to the ${option.name} specialized agent with invoke_specialized_agent.`
-                  : option.workflowText ?? `Use the ${option.name} ${option.type}.`,
-              }]
-        ));
-        exitCommandMode();
+        const type = option.type === 'skill' ? 'Skill' : 'Workflow';
+        insertContext(option, {
+          markerType: option.type,
+          commandName: option.name,
+          text: option.type === 'agent'
+            ? `Delegate this request to the ${option.name} specialized agent with invoke_specialized_agent.`
+            : `${type} ${option.label}: ${option.path}`,
+        });
         return;
       }
       if (option.id === 'compress') {
@@ -1337,11 +1473,14 @@ export function Composer({
         });
         return;
       }
+      const draftText = text.slice(0, commandStart) + text.slice(cursorPosition);
+      setAttachments((items) => rebaseInlineContext(items, text, draftText, commandStart));
       setCommandDraft({
-        text: `${text.slice(0, commandStart)}${text.slice(cursorPosition)}`,
+        text: draftText,
         cursorPosition: commandStart,
       });
       setCommandStage(option.id);
+      if (option.id === 'delay') setDebouncedCommand({ mode: 'delay', query: '' });
       setCommandIndex(0);
       setText('');
       setCursorPosition(0);
@@ -1350,7 +1489,6 @@ export function Composer({
     }
 
     if (commandMode === 'mentions') {
-      const nextText = `${text.slice(0, commandStart)}${text.slice(cursorPosition)}`;
       const markerType = option.kind === 'optional_context'
         ? option.contextType
         : option.kind === 'mcp_server'
@@ -1365,35 +1503,15 @@ export function Composer({
           : 'The user explicitly mentioned @memory. Search persistent memory for context relevant to this request before answering.'
         : option.kind === 'mcp_server'
           ? `The user explicitly mentioned the ${option.server.name} MCP server (${option.server.scope} scope, key: ${option.server.key}). Prefer this server when its tools are relevant to the request.`
-          : option.kind === 'directory'
-            ? `The user mentioned workspace directory "${option.path}". Inspect relevant files under this directory before acting.`
-            : `The user mentioned workspace file "${option.path}". Read it before acting when its contents are relevant.`;
-      setAttachments((items) => (
-        items.some((item) => item.kind === 'context_marker' && item.markerKey === markerKey)
-          ? items
-          : [...items, {
-              id: crypto.randomUUID(),
-              kind: 'context_marker',
-              markerType,
-              markerKey,
-              name: option.label,
-              path: option.path,
-              size: 0,
-              text: markerText,
-            }]
-      ));
-      setText(nextText);
-      setCursorPosition(commandStart);
-      setCommandIndex(0);
-      queueMicrotask(() => {
-        textAreaRef.current?.focus();
-        textAreaRef.current?.setSelectionRange(commandStart, commandStart);
-      });
+          : `${option.kind === 'directory' ? 'Directory' : 'File'} ${option.label}: ${project.path.replaceAll('\\', '/').replace(/\/$/, '')}/${option.path}`;
+      insertContext(option, { markerType, markerKey, path: option.path, text: markerText });
       return;
     }
 
     if (commandMode === 'models') {
       chooseModel(option.value);
+    } else if (commandMode === 'delay') {
+      setDelayMinutes(option.value);
     } else if (commandMode === 'efforts') {
       setReasoningEffort(option.value);
       if (persistState) writePersistedReasoningEffort(currentModel, option.value);
@@ -1424,7 +1542,7 @@ export function Composer({
   }
 
   function openAttachmentMenu(event, attachment) {
-    if (attachment.kind === 'context_marker') return;
+    if (attachment.kind === 'context_marker' || attachment.kind === 'secret') return;
     event.preventDefault();
     event.stopPropagation();
     setAttachmentMenu({
@@ -1455,6 +1573,24 @@ export function Composer({
   }
 
   function handleKeyDown(event) {
+    if (event.nativeEvent.isComposing) return;
+    const { selectionStart, selectionEnd } = event.currentTarget;
+    if (event.key === 'Backspace' && selectionStart === selectionEnd) {
+      const marker = inlineMarkers.find(({ inlineStart, name }) => {
+        const end = inlineStart + name.length;
+        return selectionStart > inlineStart && (
+          selectionStart <= end || (selectionStart === end + 1 && text[end] === ' ')
+        );
+      });
+      if (marker) {
+        event.preventDefault();
+        const start = marker.inlineStart;
+        const end = Math.max(selectionStart, start + marker.name.length);
+        editDraft(text.slice(0, start) + text.slice(end), start);
+        queueMicrotask(() => textAreaRef.current?.setSelectionRange(start, start));
+        return;
+      }
+    }
     if (commandMode) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault();
@@ -1540,6 +1676,10 @@ export function Composer({
     }
 
     setRecording(null);
+    if (delay) {
+      setAttachments((items) => [...items, attachment]);
+      return;
+    }
     await onSend({
       text: '',
       attachments: [attachment],
@@ -1559,7 +1699,7 @@ export function Composer({
     setRecording(null);
   }
 
-  const visibleAttachments = attachments;
+  const visibleAttachments = attachments.filter((item) => !isInlineContext(item));
 
   return (
     <section
@@ -1571,6 +1711,22 @@ export function Composer({
         <AttachmentLightbox attachment={attachment} onClose={() => setPreviewAttachment(null)} />
       )}</Presence>
       <Presence when={workspaceCreating}>{() => <WorkspaceDialog onClose={() => setWorkspaceCreating(false)} onSave={(workspace) => switchProjectWithDraft(() => onChooseProject(workspace))} />}</Presence>
+      {delay && (
+        <ComposerChip
+          as="button"
+          icon={Clock3}
+          type="button"
+          className="delay-chip"
+          title="Remove delay"
+          onClick={() => {
+            setDelayMinutes(null);
+            textAreaRef.current?.focus();
+          }}
+        >
+          <span>Send in {delay.label}</span>
+          <X size={13} aria-label="Remove delay" />
+        </ComposerChip>
+      )}
       {botMode && onShowBotInPanel && (
         <ComposerChip
           as="button"
@@ -1647,6 +1803,7 @@ export function Composer({
                 )}
                 {commandMode === 'mentions' && 'Mentions'}
                 {commandMode === 'models' && 'Choose model'}
+                {commandMode === 'delay' && 'Send after'}
                 {commandMode === 'efforts' && `Reasoning · ${currentModelConfig?.name ?? 'No model'}`}
               </span>
               <small><kbd>↑↓</kbd> Navigate <kbd>Tab</kbd> Select</small>
@@ -1685,6 +1842,7 @@ export function Composer({
                               ? <GitBranch size={16} />
                               : <Brain size={16} />
                     )}
+                    {commandMode === 'delay' && <Clock3 size={16} />}
                     {commandMode === 'models' && <Bot size={16} />}
                     {commandMode === 'efforts' && <Brain size={16} />}
                   </span>
@@ -1895,6 +2053,13 @@ export function Composer({
               baseline: steeredMessages.at(-1) ?? queueBaseline,
               messages: queuedMessages,
             },
+            {
+              queueType: 'delayed',
+              label: 'Delayed',
+              description: 'Sent when the timer ends',
+              baseline: queueBaseline,
+              messages: delayedMessages,
+            },
           ].map((section) => section.messages.length > 0 && (
             <ComposerStrip
               key={section.queueType}
@@ -1950,7 +2115,7 @@ export function Composer({
                         .finally(() => setQueueMutationPending(false));
                     }}
                   >
-                    <button
+                    {message.deliverAt ? <DeliveryCountdown deliverAt={message.deliverAt} /> : <button
                       className="queued-message-grip"
                       type="button"
                       draggable={!queueMutationPending}
@@ -1982,8 +2147,8 @@ export function Composer({
                       onDragEnd={() => setDraggedPendingMessage(null)}
                     >
                       <GripVertical size={14} />
-                    </button>
-                    <span className="queued-message-position" aria-hidden="true">{index + 1}</span>
+                    </button>}
+                    {!message.deliverAt && <span className="queued-message-position" aria-hidden="true">{index + 1}</span>}
                     <div className="queued-message-body">
                       <QueuedMessageCopy content={message.content} attachments={message.attachments} />
                       <QueuedSettingChanges
@@ -2040,7 +2205,7 @@ export function Composer({
                               ? null
                               : {
                                   messageId: message.id,
-                                  top: Math.min(rect.bottom + 6, window.innerHeight - 88),
+                                  top: Math.min(rect.bottom + 6, window.innerHeight - (message.deliverAt ? 120 : 88)),
                                   left: Math.max(8, rect.right - 180),
                                 }
                           ));
@@ -2063,6 +2228,15 @@ export function Composer({
               aria-label="Queued message actions"
               style={{ top: queuedMenu.top, left: queuedMenu.left }}
               onKeyDown={(event) => {
+                if (['ArrowUp', 'ArrowDown'].includes(event.key)) {
+                  event.preventDefault();
+                  const menu = event.target.closest('[role="menu"]');
+                  const items = [...menu.querySelectorAll('button:not(:disabled)')]
+                    .filter((item) => item.closest('[role="menu"]') === menu);
+                  const direction = event.key === 'ArrowDown' ? 1 : -1;
+                  items[(items.indexOf(event.target) + direction + items.length) % items.length]?.focus();
+                  return;
+                }
                 if (event.key !== 'Escape') return;
                 event.preventDefault();
                 const messageId = queuedMenu.messageId;
@@ -2077,21 +2251,17 @@ export function Composer({
                 role="menuitem"
                 title="Interrupt the current turn and send only this message"
                 disabled={queueMutationPending || Boolean(editingQueuedMessageId)}
-                onClick={async () => {
-                  setQueueMutationPending(true);
-                  setQueuedMenu(null);
-                  try {
-                    await window.chatApp.chat.sendQueuedImmediately({ conversationId, messageId: queuedMenu.messageId });
-                    textAreaRef.current?.focus();
-                  } catch (error) {
-                    window.alert(error.message);
-                  } finally {
-                    setQueueMutationPending(false);
-                  }
-                }}
+                onClick={() => updateDelivery(queuedMenu.messageId)}
               >
-                Send immediately
+                {delayedMenu ? 'Send now' : 'Send immediately'}
               </DropdownMenuItem>
+              {delayedMenu && (
+                <SnoozeMenu
+                  key={queuedMenu.messageId}
+                  disabled={queueMutationPending || Boolean(editingQueuedMessageId)}
+                  onSelect={(minutes) => updateDelivery(queuedMenu.messageId, minutes)}
+                />
+              )}
               <DropdownMenuItem
                 icon={<Pencil size={14} />}
                 role="menuitem"
@@ -2104,6 +2274,7 @@ export function Composer({
                     if (!await onCancelQueued(message.id)) return;
                     const messageText = message.content ?? '';
                     setText(messageText);
+                    setDelayMinutes(null);
                     setCursorPosition(messageText.length);
                     setAttachments(message.attachments ?? []);
                     setCommandStage(null);
@@ -2236,9 +2407,9 @@ export function Composer({
                               : attachment.markerType?.startsWith('file_')
                                 ? <FileText size={13} />
                                 : <Sparkles size={13} />
-                        : <Paperclip size={13} />}
+                        : attachment.kind === 'secret' ? <KeyRound size={13} /> : <Paperclip size={13} />}
                       <span className="attachment-name" title={attachment.name}>{attachment.name}</span>
-                      {attachment.kind !== 'context_marker' && <small>{formatBytes(attachment.size)}</small>}
+                      {!['context_marker', 'secret'].includes(attachment.kind) && <small>{formatBytes(attachment.size)}</small>}
                       <button
                         type="button"
                         aria-label={`Remove ${attachment.name}`}
@@ -2259,13 +2430,31 @@ export function Composer({
               </div>
             )}
             <div className="composer-main">
+              {inlineMarkers.length > 0 && (
+                <div className="composer-highlights" aria-hidden="true" ref={highlightsRef}>
+                  {inlineMarkers.map(({ id, name, inlineStart }, index) => {
+                    const previous = inlineMarkers[index - 1];
+                    const from = previous ? previous.inlineStart + previous.name.length : 0;
+                    return (
+                      <span key={id}>
+                        {text.slice(from, inlineStart)}
+                        <span className="composer-context-highlight">{name}</span>
+                      </span>
+                    );
+                  })}
+                  {text.slice(inlineMarkers.at(-1).inlineStart + inlineMarkers.at(-1).name.length)}
+                  {text.endsWith('\n') && '\u200b'}
+                </div>
+              )}
               <textarea
                 ref={textAreaRef}
+                onScroll={(event) => {
+                  if (highlightsRef.current) highlightsRef.current.scrollTop = event.currentTarget.scrollTop;
+                }}
                 value={text}
                 autoFocus={autoFocus}
                 onChange={(event) => {
-                  setText(event.target.value);
-                  setCursorPosition(event.target.selectionStart ?? event.target.value.length);
+                  editDraft(event.target.value, event.target.selectionStart);
                 }}
                 onSelect={(event) => {
                   setCursorPosition(event.currentTarget.selectionStart ?? event.currentTarget.value.length);
@@ -2374,6 +2563,12 @@ export function Composer({
                       onClick={() => rewritePrompt(text)}
                     >
                       {promptExpanding === 'optimize' ? 'Optimizing prompt...' : 'Expand prompt'}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem icon={<KeyRound size={14} />} onClick={() => {
+                      setPlusOpen(false);
+                      setSecretDialog({ scope: persistenceScope, opener: plusHolderRef.current.querySelector('button') });
+                    }}>
+                      Attach Secret
                     </DropdownMenuItem>
                     <DropdownMenuItem icon={<HardDrive size={14} />} onClick={attachFromComputer}>
                       Attach from computer
@@ -3025,6 +3220,20 @@ export function Composer({
         onOpenChange={setContextUsageOpen}
         onCompress={onCompress}
       />
+      <Presence when={secretDialog && secretDialog.scope === persistenceScope && secretDialog}>{(dialog) => (
+        <AttachSecretDialog
+          opener={dialog.opener}
+          onClose={() => setSecretDialog(null)}
+          onAttach={(rows) => {
+            const chips = rows.map(({ label, value }) => {
+              const chip = { kind: 'secret', id: crypto.randomUUID(), name: label || 'Secret' };
+              pendingSecrets.set(chip, { kind: 'secret', label, value });
+              return chip;
+            });
+            setAttachments((items) => [...items, ...chips]);
+          }}
+        />
+      )}</Presence>
       <Presence when={goalBudgetOpen && goalBudgetIdentity?.conversationId === conversationId && goalBudgetIdentity?.goalId === activeGoal?.id}>{() => createPortal(
         <Overlay
           className="dialog-backdrop goal-dialog-backdrop"
@@ -3258,6 +3467,7 @@ function ComposerStrip({
 }
 
 function saveComposerSnapshot(state) {
+  state = { ...state, attachments: state.attachments.filter((item) => !pendingSecrets.has(item)) };
   (state.conversationId
     ? window.chatApp.composerState.save(state)
     : window.chatApp.composerDraft.save(state)).catch(() => {});

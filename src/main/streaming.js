@@ -1,3 +1,5 @@
+import { streamErrorText } from '../shared/stream-error.js';
+
 export class StreamAccumulator {
   constructor({ segments = [], usage = null } = {}) {
     this.segments = segments.map((segment) => ({ ...segment }));
@@ -22,22 +24,7 @@ export class StreamAccumulator {
             '</tool>',
           ].join('');
         }
-        if (segment.type === 'error') {
-          const code = segment.code ? ` (${segment.code})` : '';
-          const retry = segment.retryAttempt
-            ? `\n\nRetry attempt ${segment.retryAttempt}${segment.maxAttempts
-              ? `/${segment.maxAttempts}`
-              : ''}`
-            : '';
-          return `\n\n**Streaming error${code}:** ${segment.message}${retry}`;
-        }
-        if (segment.type === 'retry') {
-          const code = segment.code ? ` (${segment.code})` : '';
-          const attempt = `${segment.attempt}${segment.maxAttempts
-            ? `/${segment.maxAttempts}`
-            : ''}`;
-          return `\n\n**Streaming error${code}:** ${segment.message}\n\nRetry attempt ${attempt}`;
-        }
+        if (segment.type === 'error' || segment.type === 'retry') return streamErrorText(segment);
         return '';
       })
       .reduce((content, part, index) => (
@@ -207,6 +194,7 @@ export class StreamAccumulator {
         type: 'error',
         code: event.code,
         message: event.message,
+        ...(event.retryAttempt != null ? { retryAttempt: event.retryAttempt, maxAttempts: event.maxAttempts } : {}),
         status: 'completed',
       });
       this.nextSequence += 1;

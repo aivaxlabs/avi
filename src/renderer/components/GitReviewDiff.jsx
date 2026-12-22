@@ -43,7 +43,27 @@ const DiffRows = memo(function DiffRows({ rows, language, onExpand, onSelection 
   </div>;
 });
 
-export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onAddToChat, onAskInSideChat, onQuickQuestion }) {
+export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, ...actions }) {
+  return <DiffViewer
+    {...actions}
+    file={file}
+    source="git-review"
+    workspacePath={repository.directory}
+    createAttachment={(selection, comment) => (
+      gitReviewAttachment(repository, file.path, selection.content, comment, selection.range)
+    )}
+  />;
+});
+
+export const DiffViewer = memo(function DiffViewer({
+  file,
+  source,
+  workspacePath,
+  createAttachment,
+  onAddToChat,
+  onAskInSideChat,
+  onQuickQuestion,
+}) {
   const model = useMemo(() => buildGitDiff(file), [file]);
   const [expanded, setExpanded] = useState({});
   const [selection, setSelection] = useState(null);
@@ -84,7 +104,21 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
     const label = (code) => code.dataset.newLine ? `L${code.dataset.newLine}` : `old:L${code.dataset.oldLine}`;
     const rect = range.getBoundingClientRect();
     selectionRange.current = range.cloneRange();
-    setSelection({ content, range: `${label(first)}-${label(last)}`, left: Math.max(8, Math.min(window.innerWidth - 325, rect.left)), top: Math.max(8, Math.min(window.innerHeight - 170, rect.bottom + 7)), annotating: false });
+    const prefix = document.createRange();
+    prefix.selectNodeContents(first);
+    if (first.contains(range.startContainer)) prefix.setEnd(range.startContainer, range.startOffset);
+    const startOffset = first.contains(range.startContainer) ? prefix.toString().length : 0;
+    setSelection({
+      content,
+      range: `${label(first)}-${label(last)}`,
+      lineFrom: Number(first.dataset.newLine || first.dataset.oldLine),
+      lineTo: Number(last.dataset.newLine || last.dataset.oldLine),
+      charFrom: startOffset + 1,
+      charTo: first === last ? startOffset + content.length : content.length - content.lastIndexOf('\n') - 1,
+      left: Math.max(8, Math.min(window.innerWidth - 325, rect.left)),
+      top: Math.max(8, Math.min(window.innerHeight - 170, rect.bottom + 7)),
+      annotating: false,
+    });
   }, []);
 
   useEffect(() => {
@@ -123,7 +157,7 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
 
   return <div className="git-diff-viewer">
     <div className="git-diff-scroll file-browser-code" ref={scroller} tabIndex={0} role="region" aria-label={`Changes in ${file.path}`}>
-      {file.binary || !file.diff ? <div className="git-review-empty">{file.message || (file.binary ? 'Binary file changed' : 'No textual changes in this view.')}</div>
+      {file.binary || !markers.length ? <div className="git-review-empty">{file.message || (file.binary ? 'Binary file changed' : 'No textual changes in this view.')}</div>
         : <DiffRows rows={rows} language={Prism.languages[language] ? language : null} onExpand={onExpand} onSelection={onSelection} />}
     </div>
     <div className="git-diff-map" aria-label="Change map" onPointerDown={(event) => {
@@ -152,16 +186,16 @@ export const GitReviewDiff = memo(function GitReviewDiff({ repository, file, onA
           setSelection(null);
         }}
         onSubmit={(comment) => {
-          onAddToChat?.(gitReviewAttachment(repository, file.path, selection.content, comment, selection.range));
+          onAddToChat?.(createAttachment(selection, comment));
           setSelection(null);
         }}
       />
     ) : <Overlay className="selection-action-group" role="toolbar" aria-label="Selected diff actions" style={{ left: selection.left, top: selection.top }} onPointerDown={(event) => event.preventDefault()}>
       <button type="button" disabled={!onAddToChat} onClick={() => setSelection((current) => ({ ...current, annotating: true }))}><PencilLine size={13} />Annotate</button>
-      <button type="button" disabled={!onAddToChat} onClick={() => { onAddToChat(gitReviewAttachment(repository, file.path, selection.content, '', selection.range)); setSelection(null); }}><MessageSquarePlus size={13} />Add to chat</button>
-      {onAskInSideChat && <button type="button" onClick={() => { onAskInSideChat(gitReviewAttachment(repository, file.path, selection.content, '', selection.range)); setSelection(null); }}><MessagesSquare size={13} />Side chat</button>}
+      <button type="button" disabled={!onAddToChat} onClick={() => { onAddToChat(createAttachment(selection)); setSelection(null); }}><MessageSquarePlus size={13} />Add to chat</button>
+      {onAskInSideChat && <button type="button" onClick={() => { onAskInSideChat(createAttachment(selection)); setSelection(null); }}><MessagesSquare size={13} />Side chat</button>}
       {onQuickQuestion && <button type="button" onClick={() => {
-        onQuickQuestion({ label: `${file.path}:${selection.range}`, left: selection.left, top: selection.top, context: { source: 'git-review', workspacePath: repository.directory, attachments: [gitReviewAttachment(repository, file.path, selection.content, '', selection.range)] } });
+        onQuickQuestion({ label: `${file.path}:${selection.range}`, left: selection.left, top: selection.top, context: { source, workspacePath, attachments: [createAttachment(selection)] } });
         setSelection(null);
       }}><MessageCircleQuestionMark size={13} />Quick question</button>}
     </Overlay>, document.body)}</Presence>

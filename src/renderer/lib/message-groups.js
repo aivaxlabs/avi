@@ -76,7 +76,7 @@ export function buildFocusedChatItems(messages) {
     return (message.segments ?? []).flatMap((segment, segmentIndex) => {
       const id = `${message.id}:${segmentIndex}`;
       const sentAt = segment.sentAt ?? message.createdAt;
-      if (segment.type === 'error') return [{ id, sentAt, messageId: message.id, error: segment.message }];
+      if (segment.type === 'error') return [{ id, sentAt, messageId: message.id, error: segment }];
       if (
         segment.type === 'tool-call'
         && segment.name === 'send_user_reaction'
@@ -159,9 +159,25 @@ export function buildFocusedChatItems(messages) {
       return bubbles.length > 0 ? [{ id, sentAt, bubbles }] : [];
     });
   });
-  return items.map((item) => (item.bubbles
-    ? { ...item, bubbles: item.bubbles.map((bubble) => ({ ...bubble, reaction: userReactions.get(bubble.id) ?? null })) }
-    : item));
+  const visible = [];
+  for (const item of items) {
+    const previous = visible.at(-1);
+    if (item.error && previous?.error
+      && item.error.message === previous.error.message
+      && item.error.code === previous.error.code
+      && item.error.retryAttempt === previous.error.retryAttempt) {
+      // 2026-12-20: Repeated activations are not retries. Keep the latest target for Try again.
+      visible[visible.length - 1] = { ...item, occurrences: (previous.occurrences ?? 1) + 1 };
+    } else if (item.bubbles) {
+      visible.push({
+        ...item,
+        bubbles: item.bubbles.map((bubble) => ({ ...bubble, reaction: userReactions.get(bubble.id) ?? null })),
+      });
+    } else {
+      visible.push(item);
+    }
+  }
+  return visible;
 }
 
 export function isHumanUserMessage(message) {

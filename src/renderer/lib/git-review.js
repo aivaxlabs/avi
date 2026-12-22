@@ -26,10 +26,10 @@ export function flattenGitTree(node, collapsed, depth = 0, rows = []) {
 }
 
 export function buildGitDiff(file) {
-  const content = file.content.split('\n');
+  const content = (file.content ?? '').split(/\r?\n/);
   if (content.at(-1) === '') content.pop();
   const rows = [];
-  const lines = file.diff.split('\n');
+  const lines = file.diff.split(/\r?\n/);
   let oldLine = 1;
   let newLine = 1;
   let inHunk = false;
@@ -39,7 +39,7 @@ export function buildGitDiff(file) {
     const hunk = line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
     if (hunk) {
       const start = Math.max(1, Number(hunk[3]));
-      if (start > newLine) rows.push({ type: 'gap', oldLine, newLine, count: start - newLine, key: `gap-${newLine}` });
+      if (start > newLine && start - 1 <= content.length) rows.push({ type: 'gap', oldLine, newLine, count: start - newLine, key: `gap-${newLine}` });
       oldLine = Math.max(1, Number(hunk[1]));
       newLine = start;
       remainingOld = hunk[2] === undefined ? 1 : Number(hunk[2]);
