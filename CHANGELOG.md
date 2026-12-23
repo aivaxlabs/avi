@@ -786,3 +786,4 @@
 - Improved chat editing and streaming experience.
 - Archived conversation pagination.
 - Git review and provider integration workflows.
+- **File edits** — `replace_file` replaces one unique match, and `write_file` can append text with `mode: "append"`. `multi_replace_file` remains the default for focused edits.

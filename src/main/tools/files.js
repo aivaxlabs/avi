@@ -70,8 +70,32 @@ export const fileTools = [
     },
   },
   {
+    name: 'replace_file',
+    description: 'Alternative to multi_replace_file for one exact, unique replacement in an existing UTF-8 file. Prefer multi_replace_file by default.',
+    canEditFile: true,
+    tracksFileChanges: true,
+    canPerformDestructiveActions: false,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        filePath: { type: 'string', minLength: 1, description: 'Absolute path of the existing file.' },
+        oldString: { type: 'string', minLength: 1, description: 'Copy the unique original text exactly, including whitespace.' },
+        newString: { type: 'string', description: 'Replacement text, or an empty string to delete the match.' },
+      },
+      required: ['filePath', 'oldString', 'newString'],
+      additionalProperties: false,
+    },
+    execute: async ({ filePath, oldString, newString }) => {
+      const result = await applyMultiReplaceFile({ replacements: [{ filePath, oldString, newString }] });
+      return {
+        output: `Replaced one occurrence in ${filePath}.`,
+        fileChanges: result.fileChanges,
+      };
+    },
+  },
+  {
     name: 'write_file',
-    description: 'Write complete UTF-8 text content to an absolute local file. Missing parent directories are created automatically and reported in the result. Use this for new files or intentional full-file replacement; prefer multi_replace_file for focused edits to existing files.',
+    description: 'Write UTF-8 text to an absolute local file. Overwrite by default or use mode "append" to add text at the end. Missing parent directories are created automatically and reported in the result. Use this for new files, appends or intentional full-file replacement; prefer multi_replace_file for focused edits to existing files.',
     canEditFile: true,
     tracksFileChanges: true,
     canPerformDestructiveActions: false,
@@ -80,17 +104,23 @@ export const fileTools = [
       properties: {
         filePath: {
           type: 'string',
-          description: 'The absolute path of the file to create or replace.',
+          description: 'The absolute path of the file to create, overwrite or append to.',
         },
         content: {
           type: 'string',
-          description: 'The complete UTF-8 text content to write.',
+          description: 'The complete file content or just the text to append, including any desired newlines.',
+        },
+        mode: {
+          type: 'string',
+          enum: ['overwrite', 'append'],
+          description: 'Defaults to overwrite. Append adds content without inserting a separator.',
         },
       },
       required: ['filePath', 'content'],
       additionalProperties: false,
     },
-    execute: async ({ filePath, content }) => {
+    execute: async ({ filePath, content, mode = 'overwrite' }) => {
+      if (mode !== 'overwrite' && mode !== 'append') throw new Error('mode must be overwrite or append.');
       if (!isAbsolute(String(filePath ?? ''))) throw new Error('filePath must be absolute.');
       if (typeof content !== 'string') throw new Error('content must be a string.');
 
@@ -103,17 +133,19 @@ export const fileTools = [
 
       // Recursive mkdir resolves to the first directory it created, or undefined when the whole path already existed.
       const createdDirectory = await mkdir(dirname(filePath), { recursive: true });
-      await writeFile(filePath, content, 'utf8');
-      const fileChanges = beforeContent === content ? [] : [{
+      const append = mode === 'append';
+      await writeFile(filePath, content, { encoding: 'utf8', flag: append ? 'a' : 'w' });
+      const afterContent = append ? (beforeContent ?? '') + content : content;
+      const fileChanges = beforeContent === afterContent ? [] : [{
         filePath,
         before: beforeContent,
-        after: content,
+        after: afterContent,
       }];
       return {
         output: [
           fileChanges.length === 0
             ? `File unchanged: ${filePath}.`
-            : `Wrote ${Buffer.byteLength(content, 'utf8')} bytes to ${filePath}.`,
+            : `${append ? 'Appended' : 'Wrote'} ${Buffer.byteLength(content, 'utf8')} bytes to ${filePath}.`,
           // On Windows the returned path carries a \\?\ verbatim prefix; strip it so the report matches the caller's path format.
           ...(createdDirectory
             ? [`Created missing parent directories starting at ${createdDirectory.replace(/^\\\\\?\\/, '')}.`]

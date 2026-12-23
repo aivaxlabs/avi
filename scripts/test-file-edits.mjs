@@ -11,9 +11,17 @@ import {
 
 const testRoot = await mkdtemp(join(tmpdir(), 'avi-file-edits-'));
 const writeFileTool = CLIENT_TOOLS.find((tool) => tool.name === 'write_file');
+const replaceFileTool = CLIENT_TOOLS.find((tool) => tool.name === 'replace_file');
 
 try {
   assert.ok(writeFileTool);
+  assert.ok(replaceFileTool);
+  for (const tool of [writeFileTool, replaceFileTool]) {
+    assert.equal(tool.canEditFile, true);
+    assert.equal(tool.tracksFileChanges, true);
+    assert.equal(tool.canPerformDestructiveActions, false);
+  }
+
   const existingPath = join(testRoot, 'existing.txt');
   await writeFile(existingPath, 'one\ntwo\nthree', 'utf8');
 
@@ -46,6 +54,74 @@ try {
   });
   assert.equal(created.output, `Wrote 8 bytes to ${createdPath}.`);
   assert.equal(created.fileChanges[0].before, null);
+
+  const appendCreatedPath = join(testRoot, 'append-created.txt');
+  const appendCreatedText = 'Olá, mundo 👋';
+  const appendCreated = await writeFileTool.execute({
+    filePath: appendCreatedPath,
+    content: appendCreatedText,
+    mode: 'append',
+  });
+  assert.equal(
+    appendCreated.output,
+    `Appended ${Buffer.byteLength(appendCreatedText, 'utf8')} bytes to ${appendCreatedPath}.`,
+  );
+  assert.deepEqual(appendCreated.fileChanges, [{
+    filePath: appendCreatedPath,
+    before: null,
+    after: appendCreatedText,
+  }]);
+  assert.equal(await readFile(appendCreatedPath, 'utf8'), appendCreatedText);
+
+  const appendPath = join(testRoot, 'append.txt');
+  await writeFile(appendPath, 'before ', 'utf8');
+  const appendedText = 'ação ✅';
+  const appended = await writeFileTool.execute({
+    filePath: appendPath,
+    content: appendedText,
+    mode: 'append',
+  });
+  assert.equal(
+    appended.output,
+    `Appended ${Buffer.byteLength(appendedText, 'utf8')} bytes to ${appendPath}.`,
+  );
+  assert.deepEqual(appended.fileChanges, [{
+    filePath: appendPath,
+    before: 'before ',
+    after: `before ${appendedText}`,
+  }]);
+  assert.equal(await readFile(appendPath, 'utf8'), `before ${appendedText}`);
+
+  await assert.rejects(() => writeFileTool.execute({
+    filePath: appendPath,
+    content: 'must not be written',
+    mode: 'invalid',
+  }), /mode must be overwrite or append/);
+  assert.equal(await readFile(appendPath, 'utf8'), `before ${appendedText}`);
+
+  const uniqueReplacePath = join(testRoot, 'unique-replace.txt');
+  await writeFile(uniqueReplacePath, 'start unique target end', 'utf8');
+  const uniqueReplacement = await replaceFileTool.execute({
+    filePath: uniqueReplacePath,
+    oldString: 'unique target',
+    newString: 'único ✅',
+  });
+  assert.equal(uniqueReplacement.output, `Replaced one occurrence in ${uniqueReplacePath}.`);
+  assert.deepEqual(uniqueReplacement.fileChanges, [{
+    filePath: uniqueReplacePath,
+    before: 'start unique target end',
+    after: 'start único ✅ end',
+  }]);
+  assert.equal(await readFile(uniqueReplacePath, 'utf8'), 'start único ✅ end');
+
+  const ambiguousReplacePath = join(testRoot, 'ambiguous-replace.txt');
+  await writeFile(ambiguousReplacePath, 'repeat here, then repeat there', 'utf8');
+  await assert.rejects(() => replaceFileTool.execute({
+    filePath: ambiguousReplacePath,
+    oldString: 'repeat',
+    newString: 'changed',
+  }), /oldString occurs 2 times.*No files were modified/s);
+  assert.equal(await readFile(ambiguousReplacePath, 'utf8'), 'repeat here, then repeat there');
 
   const nestedDirectory = join(testRoot, 'missing', 'nested');
   const nestedPath = join(nestedDirectory, 'deep.txt');
