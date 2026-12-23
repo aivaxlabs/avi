@@ -3,6 +3,7 @@
 ## [Canary]
 
 ### Added
+- **File edits** — `replace_file` replaces one unique match, and `write_file` can append text with `mode: "append"`. `multi_replace_file` remains the default for focused edits.
 - **Computer Use scripts** — group desktop actions in one isolated JavaScript call. On Windows, target accessible controls by role or capture a single window. Existing monitor actions remain available on Windows, macOS and Linux.
 - **Delayed prompts** — choose `/delay` in the composer to schedule a prompt from 3 minutes to 12 hours ahead. Under **Delayed**, follow the countdown, send now, snooze for another 3, 5 or 10 minutes, edit or cancel.
 - **Attach Secret** — add multiple credentials from the composer’s **+** menu. Tools can use them throughout one conversation, including after compaction. The model gets optional labels, masked previews and whitespace hints.
@@ -29,7 +30,7 @@
 - **Terminal** — `read_terminal_output` shows the terminal ID, elapsed time and status or exit code on one line. `--- terminal output ---` separates this header from the output received so far.
 - **Composer** — selected mentions, workflows and skills stay highlighted in your text instead of appearing as attachments. Backspace removes a whole reference. The model receives the resolved context separately.
 - **Files** — diffs opened from chat or the file tree now use the Git Review viewer with old and new line numbers, expandable context and a change map.
-- **Pursuit** — agents now look for overlooked ways to improve the requested result, compare promising alternatives in use and invite independent critique before settling on an approach. Final reflection focuses on the result itself, not extra deliverables.
+- **Pursuit** — the Goal sets the minimum commitment. In parallel, a Creative Scout uses one extra tool-free Auxiliary model call to propose an English brief. Ultra uses it to plan the work, and each reflection revisits the vision against the latest result without turning ideas into requirements.
 - **OpenCode** — the model list now shows provider names instead of internal IDs.
 - **File writes** — `write_file` now creates missing parent directories instead of failing, and tells the agent which directories it created.
 - **Ultra** — for open-ended tasks, two independent proposals and a comparison inform the scout map before execution, with or without a Goal. Reviews consider both correctness and the quality of the outcome, without making optional improvements mandatory.
@@ -38,6 +39,7 @@
 - **Proactive Activations** — reviews can wake a sleeping bot once without changing its schedule or clearing its pause. Global restrictions still apply. Reviews now look for new initiatives even when a routine covers the same topic, check each bot’s last five delivered suggestions to avoid repeats, and log why suggestions are rejected. Local diagnostics distinguish suggestions, queued work and chat delivery, and record why a review selected no bots when the model provides a recognized reason.
 
 ### Fixed
+- **Chat retries** — Avi now retries streamed provider overloads, gateway request timeouts, and stream read timeouts automatically when Avi manages retries.
 - **Chat history** — missing messages no longer crash the renderer during conversation updates.
 - **Tool validation** — chat tool execution now validates normalized arguments and exposes `invocation.tool.inputSchema` to interceptors using each tool's declared schema rather than the metadata-decorated model schema, fixing false `input.invocation_goal is required.` failures when models supply valid invocation metadata.
 - **OpenCode sidebar** — agent-created chats now follow the default Desktop visibility rules, keeping blocked chats, pending requests and idle chats that need attention visible.
@@ -46,6 +48,7 @@
 - **Bot settings** — reopening Work shows saved instructions and routines even for disabled bots. Saving instructions no longer rewrites the agenda, and the editor rejects stale drafts instead of overwriting newer edits.
 - **Background checks** — `notify_me` now requests a local `[silence]` reply when a condition is unconfirmed, so an intentionally quiet check is not mistaken for a truncated response.
 - **Streaming** — Avi now retries requests automatically when a provider reports `smart_route_stream_commit_failure` during streaming.
+- **Truncated generations** — Avi retries a clean stream that ends after reasoning without an answer or tool call instead of treating the incomplete generation as a final error.
 - **Context recovery** — Avi also compacts the conversation and retries once when a provider reports `context_too_large` without an HTTP status during streaming.
 - **Ultra Goals** — replacing the initial request refreshes the map and automatically prepared specification. Avi retries an incomplete or echoed specification once and preserves manual edits.
 - **Tool calls** — Avi recognizes unambiguous invocation goals and approval flags without changing tool parameters or permissions. Missing, conflicting or invalid metadata is rejected.
@@ -786,5 +789,3 @@
 - Improved chat editing and streaming experience.
 - Archived conversation pagination.
 - Git review and provider integration workflows.
-- **File edits** — `replace_file` replaces one unique match, and `write_file` can append text with `mode: "append"`. `multi_replace_file` remains the default for focused edits.
-- **File edits** — `replace_file` replaces one unique match, and `write_file` can append text with `mode: "append"`. `multi_replace_file` remains the default for focused edits.
