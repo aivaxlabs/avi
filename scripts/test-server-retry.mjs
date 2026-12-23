@@ -1090,25 +1090,27 @@ try {
   assert.equal(upstreamReadEvents.filter((event) => event.type === 'retry').length, 1);
   assert.equal(upstreamReadEvents.filter((event) => event.type === 'error').length, 0);
 
-  let smartRouteAttempts = 0;
-  const smartRouteEvents = [];
-  await stream(
-    createProvider(
-      async () => {
-        smartRouteAttempts += 1;
-        return new Response(smartRouteAttempts === 1
-          ? 'data: {"type":"error","code":"smart_route_stream_commit_failure","message":"Stream commit failed."}\n\n'
-          : 'data: [DONE]\n\n');
-      },
-      (payload) => [payload],
-    ),
-    null,
-    new AbortController().signal,
-    (event) => smartRouteEvents.push(event),
-  );
-  assert.equal(smartRouteAttempts, 2);
-  assert.equal(smartRouteEvents.filter((event) => event.type === 'retry').length, 1);
-  assert.equal(smartRouteEvents.filter((event) => event.type === 'error').length, 0);
+  for (const code of ['smart_route_stream_commit_failure', 'overloaded', 'gateway_request_timeout', 'stream_read_timeout']) {
+    let attempts = 0;
+    const events = [];
+    await stream(
+      createProvider(
+        async () => {
+          attempts += 1;
+          return new Response(attempts === 1
+            ? `data: ${JSON.stringify({ type: 'error', code, message: 'Stream failed.' })}\n\n`
+            : 'data: [DONE]\n\n');
+        },
+        (payload) => [payload],
+      ),
+      null,
+      new AbortController().signal,
+      (event) => events.push(event),
+    );
+    assert.equal(attempts, 2, code);
+    assert.deepEqual(events.filter((event) => event.type === 'retry').map((event) => event.code), [code]);
+    assert.equal(events.filter((event) => event.type === 'error').length, 0, code);
+  }
 
   let unavailableAttempts = 0;
   const unavailableEvents = [];

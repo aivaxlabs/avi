@@ -54,14 +54,37 @@ try {
     onEvent,
   });
 
-  // A stream that ends while reasoning is still open is a truncated generation.
+  // A reasoning-only stream is replayed with a fresh generation, not accepted as an answer.
+  const truncatedEvents = [];
   await assert.rejects(
     stream(createProvider([
       { choices: [{ delta: { reasoning_content: 'thinking through the problem' } }] },
-    ])),
-    (error) => error.code === 'generation_truncated'
+    ]), (event) => truncatedEvents.push(event)),
+    (error) => error.code === 'provider_retry_exhausted'
       && /middle of reasoning/.test(error.message),
   );
+  assert.equal(truncatedEvents.filter((event) => event.type === 'retry').length, 5);
+  assert.ok(truncatedEvents.filter((event) => event.type === 'retry')
+    .every((event) => event.code === 'generation_truncated'));
+
+  let recoveredAttempt = 0;
+  const recovered = await stream(new ModelProvider(
+    { id: 'test', enabled: true, models: [] },
+    {
+      createBody: async () => ({}),
+      request: async () => {
+        recoveredAttempt += 1;
+        const payload = recoveredAttempt === 1
+          ? { choices: [{ delta: { reasoning_content: 'thinking' } }] }
+          : { choices: [{ delta: { content: 'Recovered answer' } }] };
+        return new Response(`data: ${JSON.stringify(payload)}\n\ndata: [DONE]\n\n`, { status: 200 });
+      },
+      eventsFrom: chatCompletionsApi.eventsFrom,
+    },
+    {},
+  ));
+  assert.equal(recoveredAttempt, 2);
+  assert.equal(recovered.assistantContent, 'Recovered answer');
 
   // Reasoning followed by a real answer is a normal completion.
   const answered = await stream(createProvider([

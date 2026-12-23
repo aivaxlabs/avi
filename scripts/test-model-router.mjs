@@ -253,6 +253,38 @@ assert.deepEqual(
 );
 assert.equal(typeof service.list().find((router) => router.id === '@quota').models[0].unavailableUntil, 'number');
 
+for (const code of ['model_cooldown', 'RESOURCE_EXHAUSTED']) {
+  service.save({
+    id: '@cooldown-' + code,
+    name: 'Cooldown',
+    mode: 'fallback',
+    models: [{ modelId: 'one:model' }, { modelId: 'two:model' }],
+  });
+  providers.get('one:model').stream = async () => {
+    calls.push({ id: 'one:model', reasoningEffort: null });
+    const error = new Error(code === 'model_cooldown'
+      ? '{"error":{"code":"model_cooldown","reset_seconds":16033}}'
+      : '{"error":{"status":"RESOURCE_EXHAUSTED","code":429}}');
+    error.code = code;
+    error.status = 429;
+    throw error;
+  };
+  calls.length = 0;
+  const cooldownResult = await service.resolve('@cooldown-' + code).provider.stream({
+    model: catalog,
+    messages: [],
+    reasoningEffort: null,
+    signal: new AbortController().signal,
+    onEvent: () => {},
+  });
+  assert.equal(cooldownResult.assistantContent, 'two:model');
+  assert.deepEqual(calls.map(({ id }) => id), ['one:model', 'two:model']);
+  assert.deepEqual(
+    service.list().find((router) => router.id === '@cooldown-' + code).models.map(({ available }) => available),
+    [false, true],
+  );
+}
+
 service.save({
   id: '@rate',
   name: 'Rate',

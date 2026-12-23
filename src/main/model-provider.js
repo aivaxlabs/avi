@@ -418,9 +418,11 @@ export class ModelProvider {
                     event.code === 'server_error'
                     || event.code === 'provider_error'
                     || event.code === 'server_is_overloaded'
+                    || event.code === 'overloaded'
+                    || event.code === 'gateway_request_timeout'
+                    || event.code === 'stream_read_timeout'
                     || event.code === 'upstream_stream_read_error'
                     || event.code === 'smart_route_stream_commit_failure'
-                    // AIVAX reports an upstream outage inside a 200 stream, before any output.
                     || event.code === 'service_unavailable'
                     || (
                       event.code === 'internal_server_error'
@@ -591,35 +593,36 @@ export class ModelProvider {
               'The generation ended in the middle of reasoning without producing an answer.',
             );
             error.code = 'generation_truncated';
-            throw error;
-          }
-          const incompleteToolCall = [...toolCalls.values()].find((toolCall) => {
-            if (!toolCall.name || toolCall.argumentsText.trim() === '') return true;
-            try {
-              JSON.parse(toolCall.argumentsText);
-            } catch {
-              return true;
-            }
-            return false;
-          });
-          if (incompleteToolCall) {
-            // A model that never finished emitting its tool call produced no usable
-            // turn, so replaying the request is the only way to recover.
-            retryError = {
-              code: 'incomplete_tool_call',
-              message: `The generation ended with an incomplete tool call${
-                incompleteToolCall.name ? ` (${incompleteToolCall.name})` : ''
-              }. The stream stopped before the call was finished.`,
-            };
+            retryError = { code: error.code, message: error.message };
           } else {
-            if (retryVisible) onEvent({ type: 'retry-clear' });
-            return {
-              assistantContent,
-              continuation: completedContinuation ?? [...continuationItems.entries()]
-                .sort(([left], [right]) => left - right)
-                .map(([, item]) => item),
-              toolCalls: [...toolCalls.values()],
-            };
+            const incompleteToolCall = [...toolCalls.values()].find((toolCall) => {
+              if (!toolCall.name || toolCall.argumentsText.trim() === '') return true;
+              try {
+                JSON.parse(toolCall.argumentsText);
+              } catch {
+                return true;
+              }
+              return false;
+            });
+            if (incompleteToolCall) {
+              // A model that never finished emitting its tool call produced no usable
+              // turn, so replaying the request is the only way to recover.
+              retryError = {
+                code: 'incomplete_tool_call',
+                message: `The generation ended with an incomplete tool call${
+                  incompleteToolCall.name ? ` (${incompleteToolCall.name})` : ''
+                }. The stream stopped before the call was finished.`,
+              };
+            } else {
+              if (retryVisible) onEvent({ type: 'retry-clear' });
+              return {
+                assistantContent,
+                continuation: completedContinuation ?? [...continuationItems.entries()]
+                  .sort(([left], [right]) => left - right)
+                  .map(([, item]) => item),
+                toolCalls: [...toolCalls.values()],
+              };
+            }
           }
         }
       }
