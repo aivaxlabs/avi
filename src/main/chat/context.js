@@ -7,6 +7,7 @@ import {
   getLatestMessage,
   getMessage,
   getMessages,
+  getPursuitScout,
   getRecentTurnMessages,
   getSideChatHistoryStart,
   insertMessage,
@@ -50,11 +51,12 @@ import {
 
 export const contextMethods = {
   resolveUltraTeamContext(conversation) {
-    if (!conversation?.isSubagent) return { ultraContext: conversation?.ultraContext ?? null };
-    const parent = getConversation(conversation.parentConversationId);
+    const owner = conversation?.isSubagent ? getConversation(conversation.parentConversationId) : conversation;
+    const pursuit = owner?.orchestrationMode === 'ultra' && owner.goal?.status === 'active';
     return {
-      ultraContext: parent?.ultraContext ?? null,
-      pursuitTeam: parent?.orchestrationMode === 'ultra' && parent.goal?.status === 'active',
+      ultraContext: owner?.ultraContext ?? null,
+      pursuitTeam: Boolean(conversation?.isSubagent && pursuit),
+      creativeBrief: pursuit ? getPursuitScout(owner.goal)?.brief : undefined,
     };
   },
 

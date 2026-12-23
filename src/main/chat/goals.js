@@ -7,8 +7,10 @@ import {
   getGoal,
   getGoalForConversation,
   getGoalReflections,
+  getGoalRequest,
   getGoalUsage,
   getMessages,
+  getPursuitScout,
   getUltraState,
   insertGoal,
   updateUltraState,
@@ -89,9 +91,10 @@ export const goalMethods = {
 
     return [
       'Can you surpass this result even if it already seems excellent?',
+      'Revisit the Creative Scout brief when available. Starting from your best result and earlier trials, pursue the largest remaining gain the user could experience. Adapt or surpass the vision rather than checking off suggestions.',
       `Possible lines of inquiry, not instructions or new permissions: ${JSON.stringify(questions)}`,
       'Do not answer with praise, a defense or a list of ideas. Study the most promising direction and try a concrete alternative on the primary result within scope, permissions and budget.',
-      'Preserve the current candidate, compare them in use and keep the stronger one. If a meaningful comparison is not possible, say what remains uncertain. Do not claim to have perceived what you could not access.',
+      'Preserve the current candidate, verify the alternatives actually differ in the aspect under test, compare them in use and keep the stronger one. If a meaningful comparison is not possible, say what remains uncertain. Do not claim to have perceived what you could not access.',
     ].join(' ');
   },
 
@@ -179,7 +182,7 @@ export const goalMethods = {
       throw new Error('This conversation already has an active Goal.');
     }
     const waitForScout = sendInitialPrompt && ultraMode && conversation.conversationType === 'thread'
-      && !conversation.ultraScoutedAt && this.quickChatRunner && this.getPreferences().defaultModels?.auxiliary?.modelId;
+      && this.getPreferences().defaultModels?.auxiliary?.modelId;
     const preparedSpecification = sendInitialPrompt && !waitForScout
       ? await this.prepareInitialPrompt(conversation, normalizedSpecification, { improveGoal: true, ultraMode })
       : normalizedSpecification;
@@ -204,7 +207,15 @@ export const goalMethods = {
       updatedAt: now,
       endedAt: null,
     });
-    if (waitForScout) updateUltraState(conversation.id, { pendingGoalId: goal.id });
+    if (waitForScout) {
+      updateUltraState(conversation.id, {
+        pendingGoalId: goal.id,
+        creativeScout: null,
+        map: '',
+        scoutedAt: null,
+        context: null,
+      });
+    }
     this.emitConversation(conversation.id);
 
     if (!sendInitialPrompt) {
@@ -236,22 +247,32 @@ export const goalMethods = {
     return { ...result, goal: getGoal(goal.id) };
   },
 
-  async prepareScoutedGoal(conversationId, goalId, signal) {
-    if (getUltraState(conversationId).pendingGoalId !== goalId) return;
-    const initial = getGoal(goalId);
-    if (initial?.status !== 'active' || initial.revision !== 1) return;
-    const specification = await this.prepareInitialPrompt(getConversation(conversationId), initial.specification, {
-      improveGoal: true,
-      ultraMode: true,
-      initialGoalId: goalId,
-      signal,
-    });
+  async preparePursuit(conversation, model, signal) {
+    const { id: conversationId, goal } = conversation;
+    const saved = getPursuitScout(goal);
+    if (saved) return { minimumCommitment: goal.specification, creativeBrief: saved.brief };
+
+    const pending = goal.revision === 1 && getUltraState(conversationId).pendingGoalId === goal.id;
+    const request = pending || goal.revision > 1 ? goal.specification : getGoalRequest(goal)?.content || goal.specification;
+    const [specification, brief] = await Promise.all([
+      pending ? this.prepareInitialPrompt(conversation, request, {
+        improveGoal: true,
+        ultraMode: true,
+        initialGoalId: goal.id,
+        signal,
+      }) : goal.specification,
+      this.generateCreativeBrief(conversation, request, model, signal),
+    ]);
     signal.throwIfAborted();
     const current = getGoalForConversation(conversationId);
-    if (current?.id !== goalId || current.status !== 'active' || current.revision !== 1) return;
-    updateUltraState(conversationId, { pendingGoalId: null });
-    updateGoalRecord({ ...current, specification, updatedAt: new Date().toISOString() });
+    if (current?.id !== goal.id || current.status !== 'active' || current.revision !== goal.revision) return null;
+    if (pending) updateGoalRecord({ ...current, specification, updatedAt: new Date().toISOString() });
+    updateUltraState(conversationId, {
+      pendingGoalId: null,
+      creativeScout: { goalId: goal.id, revision: goal.revision, brief },
+    });
     this.emitConversation(conversationId);
+    return { minimumCommitment: specification, creativeBrief: brief };
   },
 
   async changeGoal({

@@ -664,6 +664,7 @@ export const messagingMethods = {
           scoutedAt: null,
           context: null,
           pendingGoalId: refresh ? existingGoal.id : null,
+          creativeScout: null,
         });
       }
       const goalId = workMode === 'goal' && (!existingGoal || existingGoal.status === 'discarded')

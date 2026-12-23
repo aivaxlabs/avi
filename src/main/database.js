@@ -2466,6 +2466,12 @@ export function getUltraState(conversationId) {
   return parse(statements.getUltraState.get(conversationId)?.ultra_state, {});
 }
 
+export function getPursuitScout(goal) {
+  if (goal?.status !== 'active') return null;
+  const scout = getUltraState(goal.conversationId).creativeScout;
+  return scout?.goalId === goal.id && scout.revision === goal.revision ? scout : null;
+}
+
 export function updateUltraState(conversationId, changes) {
   const current = getUltraState(conversationId);
   statements.replaceUltraState.run(stringify({ ...current, ...changes }), timestamp(), conversationId);

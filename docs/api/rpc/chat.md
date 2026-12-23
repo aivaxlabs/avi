@@ -439,7 +439,7 @@ Creates an active Goal and sends its initial prompt. Except for the initial Ultr
 | `tokenLimit` | positive safe integer \| `null` | No | Cumulative assistant input and output token ceiling. Omitted or `null` means unlimited. |
 | `timeLimitMs` | positive safe integer \| `null` | No | Cumulative active-time ceiling in milliseconds. Omitted or `null` means unlimited. |
 
-The initial prompt is always sent; clients cannot disable it. When an initial Ultra scout is pending, the returned Goal starts with the original specification. Avi prepares it after scouting, before the first orchestration round, and emits the updated conversation. Manual specification edits take precedence. The active-time budget includes this preparation.
+The initial prompt is always sent; clients cannot disable it. While Pursuit preparation is pending, the returned Goal starts with the original specification. With an Auxiliary model, Avi prepares the minimum commitment and independently requests an English Creative Scout brief in parallel, then emits the updated conversation before Ultra planning. The brief is internal guidance, not part of `specification` or a new RPC field. Manual specification edits take precedence. The active-time budget includes this preparation.
 
 ### Result
 

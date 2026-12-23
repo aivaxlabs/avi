@@ -45,6 +45,9 @@ try {
   const preferences = database.getPreferences();
   preferences.tuning.asyncMemoryHintsEnabled = false;
   const stages = [];
+  const vision = 'Compare a silent opening with a narrated opening.';
+  const creativeStarted = Promise.withResolvers();
+  let planningPrompt;
   const auxiliaryCalls = [];
   function assertDirectReflection(prompt) {
     assert.match(prompt, /\?/);
@@ -78,6 +81,11 @@ try {
             if (request.invocationContext.auxiliary) {
               auxiliaryCalls.push(request);
               const brief = request.messages[0].content;
+              if (brief.includes('Creative Scout for Pursuit')) {
+                stages.push('creative');
+                creativeStarted.resolve();
+                return { assistantContent: vision, toolCalls: [] };
+              }
               if (brief.startsWith('Propose') || brief.startsWith('Challenge the obvious')) {
                 stages.push('proposal');
                 return { assistantContent: brief.startsWith('Propose') ? 'Option A' : 'Option B', toolCalls: [] };
@@ -88,6 +96,7 @@ try {
               }
               if (brief.includes('goalSpecification')) {
                 stages.push('specification');
+                await creativeStarted.promise;
                 const result = stages.filter((stage) => stage === 'specification').length === 1
                   ? { goalSpecification: request.messages.at(-1).content }
                   : { goalSpecification: 'Enriched objective.', validation: 'Check evidence.', ambition: 'Compare framing.' };
@@ -165,7 +174,8 @@ try {
   });
 
   runner.quickChatRunner = {
-    invoke: async ({ ultraScout }) => {
+    invoke: async ({ ultraScout, text }) => {
+      planningPrompt = text;
       stages.push('scout');
       assert.equal(database.getMessage(ultraScout.messageId).content, 'Complete the objective with an Ultra team.');
       return { status: 'completed', content: 'EXPLORE\nOpportunity from Scout.' };
@@ -190,17 +200,26 @@ try {
     getGoalForConversation(conversation.id).resultSummary,
     'Ultra Goal verified and improved after reflection.',
   );
-  assert.deepEqual(stages, ['scout', 'proposal', 'proposal', 'comparison', 'specification', 'specification', 'execution']);
-  assert.match(calls[0].invocationContext.goal.specification, /^Enriched objective\.\n\nCheck evidence\.\n\nQuality hypothesis .*not an acceptance criterion.*Compare framing\.$/);
-  assert.equal(auxiliaryCalls.length, 5);
-  const [first, second, comparison, , preparation] = auxiliaryCalls;
+  assert.deepEqual(stages, ['specification', 'creative', 'specification', 'scout', 'proposal', 'proposal', 'comparison', 'execution']);
+  const minimum = 'Enriched objective.\n\nCheck evidence.';
+  assert.equal(calls[0].invocationContext.goal.specification, minimum);
+  assert.equal(auxiliaryCalls.length, 6);
+  const [, creative, preparation, first, second, comparison] = auxiliaryCalls;
+  assert.deepEqual(creative.tools, []);
+  assert.equal(creative.messages.length, 2);
+  assert.match(creative.messages[0].content, /in English/);
+  assert.equal(creative.messages[1].content, 'Complete the objective with an Ultra team.');
+  assert.ok(planningPrompt.includes(vision));
+  assert.ok(planningPrompt.includes(JSON.stringify(minimum)));
+  assert.equal(JSON.parse(first.messages[1].content).creativeBrief, vision);
+  assert.equal(JSON.parse(comparison.messages[1].content).creativeBrief, vision);
   assert.deepEqual(first.messages[1], second.messages[1]);
   assert.deepEqual(JSON.parse(comparison.messages[1].content).options, ['Option A', 'Option B']);
-  assert.match(preparation.messages[1].content, /Choose B and check early/);
+  assert.equal(preparation.messages.length, 2);
   assert.match(second.messages[0].content, /overlooked use situation/);
   assert.match(comparison.messages[0].content, /reverse your preference/);
   assert.match(preparation.messages[0].content, /qualitative user goals as requirements/);
-  assert.match(preparation.messages[1].content, /Opportunity from Scout/);
+  assert.doesNotMatch(preparation.messages[0].content, /"ambition"/);
   assert.equal(preparation.messages.at(-1).content, 'Complete the objective with an Ultra team.');
   assert.match(calls[0].invocationContext.ultraMap, /Choose B and check early/);
   preferences.defaultModels = {};
@@ -223,6 +242,10 @@ try {
   const evidence = JSON.parse(supervisor.messages[1].content);
   assert.equal(evidence.request, 'Complete the objective with an Ultra team.');
   assert.equal(evidence.result, 'Ultra Goal verified.');
+  assert.equal(evidence.minimumCommitment, minimum);
+  assert.equal(evidence.creativeBrief, vision);
+  assert.match(reflection.content, /Creative Scout/);
+  assert.equal(calls.at(-1).invocationContext.creativeBrief, undefined);
   assert.deepEqual(evidence.history, []);
   assert.equal(JSON.stringify(getMessages(conversation.id)).includes(voiceQuestion), false);
   assert.equal(JSON.stringify(getGoalForConversation(conversation.id)).includes(voiceQuestion), false);
@@ -240,6 +263,8 @@ try {
   assert.ok(!calls.at(-1).tools.some((tool) => tool.name === 'get_goal_status'));
   const goalContext = await resolveDynamicContext(calls[0].invocationContext);
   assert.match(goalContext, /call get_goal_status periodically/);
+  assert.ok(goalContext.includes(vision));
+  assert.ok((await resolveDynamicContext({ ...calls[0].invocationContext, fusionRole: 'lead' })).includes(vision));
   const ultraWorkModeContext = goalContext.match(
     /<work_mode mode="ultra" role="orchestrator">[\s\S]*?<\/work_mode>/,
   )?.[0] ?? '';
@@ -261,7 +286,7 @@ try {
   assert.match(resumed, /Manual scope\./);
   assert.doesNotMatch(resumed, /Compare framing/);
   for (const change of [{ ultraMode: false }, { goal: null }, { goal: { ...initial.goal, status: 'paused' } }]) {
-    assert.doesNotMatch(await resolveDynamicContext({ ...initial, ...change }), /Pursuit: optimize/);
+    assert.doesNotMatch(await resolveDynamicContext({ ...initial, ...change }), /Pursuit: optimize|<creative_scout>/);
   }
   const plainUltra = await resolveDynamicContext({ ...initial, goal: null });
   assert.match(plainUltra, /There is no predetermined number of agents or rounds/);
@@ -502,6 +527,21 @@ try {
     assert.equal(getGoalForConversation(editThread.id).specification, manual ? 'Manual scope.' : 'Revised request.');
   }
 
+  const auxModel = { modelId: 'test:auxiliary' };
+  const activeScope = getConversation(editThread.id);
+  const stopped = AbortSignal.abort(new Error('Creative Scout cancelled'));
+  await assert.rejects(editRunner.preparePursuit(activeScope, auxModel, stopped), /Creative Scout cancelled/);
+  assert.equal(database.getPursuitScout(activeScope.goal), null);
+  const liveSignal = new AbortController().signal;
+  const unavailable = new ChatRunner({
+    getPreferences: () => preferences,
+    registry: { resolve: () => { throw new Error('Unavailable'); } },
+    sendEvent: () => {},
+  });
+  const noBrief = await unavailable.preparePursuit(activeScope, auxModel, liveSignal);
+  assert.deepEqual(noBrief, { minimumCommitment: 'Manual scope.', creativeBrief: '' });
+  assert.equal(database.getPursuitScout({ ...activeScope.goal, revision: 1 }), null);
+
   const { goal: limitGoal } = await runner.startGoal({
     conversationId: conversation.id,
     model: model.id,
@@ -548,6 +588,15 @@ try {
     ultraMode: true,
   });
   const filmContext = { ...context, goal: film };
+  assert.equal(database.getPursuitScout(film), null);
+  const filmVision = await runner.preparePursuit(getConversation(conversation.id), auxModel, liveSignal);
+  assert.equal(filmVision.creativeBrief, vision);
+  const beforeResume = auxiliaryCalls.length;
+  assert.deepEqual(await runner.preparePursuit(getConversation(conversation.id), auxModel, liveSignal), filmVision);
+  assert.equal(auxiliaryCalls.length, beforeResume);
+  const member = await resolveDynamicContext({ ...reviewerContext, ...runner.resolveUltraTeamContext(reviewer) });
+  assert.ok(member.includes(vision));
+  assert.doesNotMatch(member, /<goal_mode/);
   database.updateUltraState(conversation.id, {
     context: { objective: 'Narrate a story.', userRequests: ['unrelated request'] },
   });
@@ -590,6 +639,8 @@ try {
   const nextData = JSON.parse(supervisionCalls.at(-1).messages[1].content);
   assert.deepEqual(nextData.history, [{ questions: [voiceQuestion], resultBefore: completion.summary }]);
   assert.equal(nextData.result, 'Compared voices.');
+  assert.equal(filmData.creativeBrief, vision);
+  assert.equal(nextData.creativeBrief, vision);
   assert.ok(secondFilm.reflectionPrompt.includes(pacingQuestion));
   assert.doesNotMatch(secondFilm.reflectionPrompt, /more expressive|looks fine/i);
   supervise = () => ({ assistantContent: 'not JSON', toolCalls: [] });
@@ -606,6 +657,7 @@ try {
   closeDatabase();
   database = null;
   database = await import('../src/main/database.js?reopened');
+  assert.equal(database.getPursuitScout(film).brief, vision);
   database.updateGoal({
     ...completedGoal,
     status: 'active',
