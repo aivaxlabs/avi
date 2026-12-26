@@ -79,6 +79,33 @@ function normalizeCustomJson(value, label) {
   return json;
 }
 
+function recoverToolArguments(toolCall, candidate) {
+  if (!candidate || candidate === toolCall.argumentsText) return false;
+  try {
+    const parsed = JSON.parse(candidate);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  } catch {
+    return false;
+  }
+  toolCall.argumentsText = candidate;
+  return true;
+}
+
+function normalizeAdvancedSettings(descriptor, values) {
+  if (!descriptor?.advancedSettings?.length || values === undefined) return {};
+  if (!values || typeof values !== 'object' || Array.isArray(values)) {
+    throw new Error('Advanced Settings must be an object.');
+  }
+
+  const advancedSettings = {};
+  for (const { id, label } of descriptor.advancedSettings) {
+    if (!Object.hasOwn(values, id)) continue;
+    if (typeof values[id] !== 'boolean') throw new Error(`${label} must be a boolean.`);
+    advancedSettings[id] = values[id];
+  }
+  return Object.keys(advancedSettings).length ? { advancedSettings } : {};
+}
+
 function normalizeDescriptorField(field, value, label) {
   const fieldValue = field.type === 'json'
     ? normalizeCustomJson(value, label)
@@ -231,6 +258,9 @@ export class ModelProvider {
       let completionEvent = receivedTerminalEvent ? 'not-required' : 'missing';
       const attemptToolKeys = new Set();
       const eventState = {};
+      if (this.implementation.descriptor?.advancedSettings?.length) {
+        eventState.advancedSettings = { ...this.config.advancedSettings, ...model.advancedSettings };
+      }
       const connectTimeout = setTimeout(() => {
         connectTimedOut = true;
         attemptController.abort(new Error('The server did not respond within 2 minutes.'));
@@ -600,7 +630,9 @@ export class ModelProvider {
               try {
                 JSON.parse(toolCall.argumentsText);
               } catch {
-                return true;
+                const candidate = eventState.toolArgumentCandidates?.get(toolCall.key);
+                if (!receivedDoneMarker || !recoverToolArguments(toolCall, candidate)) return true;
+                onEvent({ type: 'tool-call', ...toolCall, replaceArguments: true });
               }
               return false;
             });
@@ -807,6 +839,7 @@ export class ModelProviderRegistry {
               reasoning: modelReasoningOptions(interfaceId).filter((effort) => model?.reasoning?.includes(effort)),
               ...(model?.mediaSizeLimit !== undefined ? { mediaSizeLimit: model.mediaSizeLimit } : {}),
               ...(customJson ? { customJson } : {}),
+              ...normalizeAdvancedSettings(implementation.descriptor, model?.advancedSettings),
               ...modelFields,
             };
           })
@@ -825,6 +858,7 @@ export class ModelProviderRegistry {
         ? String(provider.apiKey ?? '').trim()
         : '',
       ...fields,
+      ...normalizeAdvancedSettings(implementation.descriptor, provider.advancedSettings),
       enabled: provider.enabled !== false,
       models,
     };

@@ -324,11 +324,13 @@ function formatLineRanges(ranges) {
   return `:${unique.map((range) => `${range.start}-${range.end}`).join(',')}`;
 }
 
-export function formatFileSearchResults(directory, hits) {
+export function formatFileSearchResults(directory, hits, summary) {
   if (hits.length === 0) {
     return `No semantic matches in ${directory}. This is not evidence that the text is absent. Use rg or a similar exact search.`;
   }
-  return hits.map((hit) => `${hit.score.toFixed(3)}  ${hit.relativePath}${formatLineRanges(hit.ranges)}`).join('\n');
+  const listing = hits.map((hit) => `${hit.score.toFixed(3)}  ${hit.relativePath}${formatLineRanges(hit.ranges)}`).join('\n');
+  const summaryText = typeof summary === 'string' && summary.trim() !== '' ? summary.trim() : null;
+  return summaryText === null ? listing : `summary:\n${summaryText}\n\n${listing}`;
 }
 
 export function semanticPathFilter(directory) {

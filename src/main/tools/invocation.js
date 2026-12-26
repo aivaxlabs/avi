@@ -97,6 +97,12 @@ export function decorateToolsForInvocation(
     ) {
       throw new Error(`Chat tool "${name}" forcedTruncationLength must be a positive integer.`);
     }
+    if (
+      tool.forcedTruncationLengthForInput !== undefined
+      && typeof tool.forcedTruncationLengthForInput !== 'function'
+    ) {
+      throw new Error(`Chat tool "${name}" forcedTruncationLengthForInput must be a function.`);
+    }
     toolNames.add(name);
   }
 

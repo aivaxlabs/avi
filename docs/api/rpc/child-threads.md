@@ -2,6 +2,8 @@
 
 This page covers side chats, sub-agent listings, and Rubber Duck listings. Shared objects use the [`Conversation`](types.md#conversation) and [`Message`](types.md#message) types. Calls are ORPC `REQ` frames on the `avi-orpc-draft2` subprotocol; the wire method is the dotted form of the heading name and the JSON shown in examples is the frame content. See the [RPC overview](overview.md).
 
+Child listings include `lastMessageRole`, `lastMessageStatus`, and `lastMessageUpdatedAt` for the latest visible message, excluding `queued` and `steered` messages. These fields are `null` if no message qualifies. A `streaming` snapshot alone does not establish failure.
+
 ## ID behavior by socket
 
 On global `WS /rpc`, parent/child IDs are explicit parameters. On `WS /rpc/conversations/streams/:thread-id`, Avi derives the parent ID from the URL:
@@ -72,7 +74,7 @@ Available on both sockets.
 
 **Global params:** scalar parent ID in `params.payload`. **Conversation-socket params:** none.
 
-**Result:** `Conversation[]` containing direct sub-agents ordered by creation time. Each item has `conversationType: "subagent"` and its parent in `parentConversationId`.
+**Result:** `Conversation[]` containing direct sub-agents ordered by creation time. Each item has `conversationType: "subagent"` and its parent in `parentConversationId`. Desktop shows **Specialized Agent** when `specializedAgent` is present. Otherwise, it shows **Sidekick** if the parent uses a Fusion router and **Sub-agent** otherwise. The badge is a display label, not a separate wire field.
 
 ## `rubber-ducks:list`
 
@@ -81,5 +83,7 @@ Available on both sockets.
 **Global params:** scalar subject/parent ID in `params.payload`. **Conversation-socket params:** none.
 
 **Result:** `Conversation[]` containing non-archived Rubber Duck sessions and their interview threads (`conversationType: "rubber_duck_subject"`) in the subject's recursive Rubber Duck tree, ordered by creation time.
+
+Both types have `isRubberDuck: true`. Use `conversationType` to distinguish the analyzer (`rubber_duck`) from the subject (`rubber_duck_subject`).
 
 RPC can list these sessions but does not create them. Avi's `invoke_rubber_duck` tool starts a read-only review of a proposal, decision, or completed work and accepts a focus for the interview. See [Rubber Duck reviews](../../Sub-agents.md#rubber-duck-reviews) for the review criteria.

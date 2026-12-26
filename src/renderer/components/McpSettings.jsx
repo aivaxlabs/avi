@@ -485,7 +485,7 @@ export function McpSettings({ initialFolder = null, botId = null, lockFolder = f
           {botId && (
             <div className="mcp-scope-heading">
               <strong>Workspace servers</strong>
-              <small>Inherited by the bot and managed in workspace settings.</small>
+              <small>Manage these servers in workspace settings.</small>
             </div>
           )}
           {inheritedServers.map((server) => (
@@ -515,12 +515,12 @@ export function McpSettings({ initialFolder = null, botId = null, lockFolder = f
             </article>
           ))}
           {botId && inheritedServers.length === 0 && (
-            <div className="settings-empty">No workspace MCP servers inherited.</div>
+            <div className="settings-empty">No inherited servers.</div>
           )}
           {botId && (
             <div className="mcp-scope-heading">
               <strong>Bot servers</strong>
-              <small>Exclusive to this bot and available after workspace servers.</small>
+              <small>These servers are only available to this bot.</small>
             </div>
           )}
           {folder.servers.map((server) => (
@@ -631,7 +631,7 @@ export function McpSettings({ initialFolder = null, botId = null, lockFolder = f
           {folder.servers.length === 0 && (
             <div className="settings-empty">
               {botId
-                ? 'No MCP servers configured exclusively for this bot.'
+                ? 'No bot servers.'
                 : 'No MCP servers configured in this scope.'}
             </div>
           )}

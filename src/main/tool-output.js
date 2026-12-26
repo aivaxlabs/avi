@@ -28,13 +28,29 @@ export function minifyToolOutputJson(output, toolOutputLimit) {
   }
 }
 
-export function toolOutputLimitForTool(tool, toolOutputLimit) {
-  if (tool?.forcedTruncationLength !== undefined) {
-    return tool.forcedTruncationLength * ESTIMATED_CHARACTERS_PER_TOKEN;
+export function toolOutputLimitForTool(tool, toolOutputLimit, input) {
+  const dynamicLimit = typeof tool?.forcedTruncationLengthForInput === 'function'
+    ? tool.forcedTruncationLengthForInput(input)
+    : undefined;
+  const forcedLimit = Number.isInteger(dynamicLimit) && dynamicLimit > 0
+    ? dynamicLimit
+    : tool?.forcedTruncationLength;
+  if (forcedLimit !== undefined) {
+    return forcedLimit * ESTIMATED_CHARACTERS_PER_TOKEN;
   }
   return tool?.name === 'chat_inspect_thread' && toolOutputLimit !== null
     ? Math.floor(toolOutputLimit * INSPECT_THREAD_TOOL_OUTPUT_LIMIT_RATIO)
     : toolOutputLimit;
+}
+
+function toolInputFromHistoryCall(toolCall) {
+  if (!toolCall?.argumentsText) return undefined;
+  try {
+    const parsed = JSON.parse(toolCall.argumentsText);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function truncateToolOutput(output, limit, reuseExistingResult = false) {
@@ -93,12 +109,13 @@ export function limitToolHistoryResults(toolHistory, tools, toolOutputLimit) {
   return toolHistory.map((round, roundIndex) => ({
     ...round,
     results: round.results.map((result) => {
-      const toolName = round.toolCalls.find((toolCall) => (
-        toolCall.callId === result.callId
-      ))?.name;
+      const toolCall = round.toolCalls.find((item) => item.callId === result.callId);
+      const toolName = toolCall?.name;
       const tool = toolsByName.get(toolName);
-      const outputLimit = tool?.forcedTruncationLength !== undefined || toolName === 'chat_inspect_thread'
-        ? toolOutputLimitForTool(tool ?? { name: toolName }, toolOutputLimit)
+      const outputLimit = tool?.forcedTruncationLength !== undefined
+        || typeof tool?.forcedTruncationLengthForInput === 'function'
+        || toolName === 'chat_inspect_thread'
+        ? toolOutputLimitForTool(tool ?? { name: toolName }, toolOutputLimit, toolInputFromHistoryCall(toolCall))
         : roundIndex < fullLimitStartIndex ? olderLimit : toolOutputLimit;
       return {
         ...result,

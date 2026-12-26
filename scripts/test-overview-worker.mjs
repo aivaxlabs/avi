@@ -82,6 +82,7 @@ try {
     );
     CREATE TABLE inference_usage (
       id TEXT PRIMARY KEY,
+      conversation_id TEXT,
       type TEXT NOT NULL,
       model TEXT NOT NULL,
       project_path TEXT,
@@ -101,6 +102,8 @@ try {
       resumed_at TEXT,
       result_summary TEXT,
       tokens_transacted INTEGER,
+      token_limit INTEGER,
+      time_limit_ms INTEGER,
       started_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       ended_at TEXT
@@ -294,9 +297,45 @@ try {
     ]) {
       insertBotMessage.run(id, conversationId, role, hidden, usage(0), date, date);
     }
+    fixtureDb.exec("UPDATE conversations SET conversation_type = 'subagent' WHERE id = 'bot-child'");
+    for (const [id, parent, type] of [
+      ['side', 'other-root', 'side'],
+      ['review', 'other-root', 'rubber_duck'],
+      ['subject', 'review', 'rubber_duck_subject'],
+    ]) {
+      insertBotConversation.run(id, id, parent, recent, recent);
+      fixtureDb.prepare('UPDATE conversations SET conversation_type = ? WHERE id = ?').run(type, id);
+      insertBotMessage.run(`${id}-copy`, id, 'assistant', 0, usage(0), recent, recent);
+      insertBotMessage.run(`${id}-marker`, id, 'user', Number(id !== 'subject'), '{}', recent, recent);
+      const marker = {
+        side: '<side-chat-instructions>',
+        review: '<rubber-duck-source-end />',
+        subject: '<rubber_duck_question>',
+      }[id];
+      fixtureDb.prepare('UPDATE messages SET content = ? WHERE id = ?').run(marker, `${id}-marker`);
+      insertBotMessage.run(`${id}-answer`, id, 'assistant', 0, usage(0), recent, recent);
+    }
+    fixtureDb.prepare(`
+      INSERT INTO inference_usage (id, conversation_id, type, model, usage, created_at)
+      VALUES ('review-call', 'subject', 'supervision', 'providerA:model-x', ?, ?)
+    `).run(usage(0), recent);
   } finally {
     fixtureDb.close();
   }
+
+  const payload = { kind: 'thread-statistics', databasePath, configuredModels, modelCatalog };
+  const thread = await runOverview({ ...payload, conversationId: 'other-root' });
+  const hover = await runOverview({ ...payload, conversationId: 'other-root', costOnly: true });
+  assert.deepEqual(hover, { cost: thread.cost });
+  assert.equal(thread.tokens.total, 150);
+  assert.equal(thread.cost.pricedResponses, 5);
+  assert.equal(thread.cost.categories.mainThread.responses, 1);
+  assert.equal(thread.cost.categories.subAgents.responses, 3);
+  assert.equal(thread.cost.categories.harness.responses, 1);
+  assert.equal(thread.cost.total, thread.cost.categories.mainThread.total * 5);
+  const botThread = await runOverview({ ...payload, conversationId: 'bot-root' });
+  assert.equal(botThread.cost.categories.subAgents.responses, 1);
+  assert.equal(botThread.cost.categories.harness.total, null);
 
   const bots = [{ id: 'bot-a', name: 'Alpha', conversationId: 'bot-root' }];
   const models = [{

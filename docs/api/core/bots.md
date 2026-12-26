@@ -2,6 +2,8 @@
 
 The bots namespace delegates all state changes to BotManager, preserving scheduling, runtime markers, folders, and thread ownership.
 
+Create and update accept `description`, a profile summary of up to two lines and 160 characters. Snapshots return `''` for bots without a description. Omit it to preserve the current value or pass `''` to clear it. This does not change the bot’s instructions.
+
 The model-callable `send_user_message` accepts optional `important: boolean` (default `false`) alongside `content`. An important message increments the bot's persisted `importantUnreadCount` and emits a desktop notification independently of completion-notification preferences. Viewing the conversation through Desktop, RPC, or a compatible client clears the counter.
 
 ## Activation admission

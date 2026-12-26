@@ -160,6 +160,15 @@ export async function ensureBotFolders(bot) {
   return { workingFolder, dataFolder };
 }
 
+function normalizeBotDescription(value = '') {
+  if (typeof value !== 'string') throw new Error('Bot description must be text.');
+  const description = value.replace(/\r\n?/g, '\n').trim();
+  if (description.length > 160 || description.split('\n').length > 2) {
+    throw new Error('Use up to 2 lines and 160 characters for the bot description.');
+  }
+  return description;
+}
+
 export class BotManager {
   constructor({ sendEvent = () => {}, notifyImportantMessage = () => {} } = {}) {
     this.chatRunner = null;
@@ -765,6 +774,7 @@ export class BotManager {
   async createBotFromConfig(config) {
     assertBotModelAllowed(config?.model);
     const name = String(config?.name ?? '').trim() || 'New bot';
+    const description = normalizeBotDescription(config?.description);
     const botId = randomUUID();
     const workingFolder = config?.workingFolder?.trim()
       ? config.workingFolder.trim()
@@ -779,6 +789,7 @@ export class BotManager {
     const bot = createBot({
       conversationId: conversation.id,
       name,
+      description,
       iconSeed: config?.iconSeed ?? randomUUID(),
       avatarShape: config?.avatarShape ?? null,
       avatarColor: config?.avatarColor ?? null,
@@ -803,7 +814,10 @@ export class BotManager {
     const bot = getBot(id);
     if (!bot) throw new Error('Bot not found.');
     if (changes.model !== undefined) assertBotModelAllowed(changes.model);
-    const updated = updateBot(id, changes);
+    const updated = updateBot(id, {
+      ...changes,
+      description: changes.description === undefined ? undefined : normalizeBotDescription(changes.description),
+    });
     if (changes.enabled === false) {
       this.activationQueue.delete(id);
       this.activating.delete(id);

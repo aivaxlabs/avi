@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { buildThreadStatistics } from '../src/main/thread-statistics.js';
+import { buildOrchestrationOverview } from '../src/main/overview-core.js';
 import { StreamAccumulator } from '../src/main/streaming.js';
 
 const requests = Array.from({ length: 100 }, (_, index) => ({
@@ -61,6 +62,38 @@ const empty = buildThreadStatistics([]);
 assert.deepEqual(empty.latency.firstToken, { p50: null, p95: null, p99: null, samples: 0 });
 assert.equal(empty.tokens.cachedRatio, null);
 assert.equal(empty.tokens.reasoningRatio, null);
+assert.equal(empty.cost.total, null);
+
+const model = 'providerA:model-x';
+const pricing = {
+  configuredModels: { [model]: { modelId: 'model-x', providerId: 'providerA' } },
+  modelCatalog: [{
+    name: 'providerA/model-x',
+    pricing: [
+      { tokenThreshold: 0, inputPerMillionTokens: 1, cachedInputPerMillionTokens: 0.5, outputPerMillionTokens: 2 },
+      { tokenThreshold: 100, inputPerMillionTokens: 2, cachedInputPerMillionTokens: 1, outputPerMillionTokens: 4 },
+    ],
+  }],
+};
+const reply = { role: 'assistant', model, createdAt: new Date().toISOString() };
+const replies = [
+  { ...reply, usage: { inputTokens: 50, cachedInputTokens: 20, outputTokens: 5 } },
+  { ...reply, usage: { inputTokens: 100, cachedInputTokens: 20, outputTokens: 5 } },
+];
+const overview = buildOrchestrationOverview({
+  ...pricing,
+  allConversations: [{ id: 'root', model, projectPath: '/project' }],
+  messagesByConversation: { root: replies },
+  range: { from: 0 },
+});
+const { cost } = buildThreadStatistics([...replies, reply, {
+  ...reply, usage: { inherited: true, inputTokens: 100 },
+}], pricing);
+assert.equal(cost.total, overview.metrics.cost);
+assert.equal(cost.total, 0.00025);
+assert.equal(cost.responses, 3);
+assert.equal(cost.pricedResponses, 2);
+assert.equal(buildThreadStatistics(replies).cost.total, null);
 
 const accumulator = new StreamAccumulator({ usage: { requests: [requests[0]] } });
 accumulator.apply({ type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } });

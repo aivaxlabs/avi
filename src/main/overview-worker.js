@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { parentPort } from 'node:worker_threads';
 import { buildBotStatistics } from './bot-statistics.js';
 import { buildOrchestrationOverview, resolveOverviewRange } from './overview-core.js';
+import { buildThreadStatistics } from './thread-statistics.js';
 
 const DEFAULT_DATABASE_PATH = join(homedir(), '.aivax', 'aivax.sqlite');
 
@@ -224,9 +225,59 @@ function collectBotStatistics({ databasePath, bots, models, days, now = Date.now
   }
 }
 
+function collectThreadStatistics({ databasePath, conversationId, costOnly, configuredModels, modelCatalog }) {
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    // 2026-12-26: older forks copied usage without marking it. Their first
+    // branch instruction separates the inherited prefix from new work.
+    const rows = db.prepare(`
+      WITH RECURSIVE tree(id, conversation_type, model) AS (
+        SELECT id, conversation_type, model FROM conversations WHERE id = @conversationId
+        UNION
+        SELECT c.id, c.conversation_type, c.model FROM conversations c
+        JOIN tree t ON c.parent_conversation_id = t.id
+        WHERE c.deleted_at IS NULL
+          AND c.conversation_type IN ('side', 'subagent', 'rubber_duck', 'rubber_duck_subject')
+      ), branches AS MATERIALIZED (
+        SELECT t.*, CASE WHEN t.conversation_type IN ('side', 'rubber_duck', 'rubber_duck_subject') THEN (
+          SELECT MIN(b.rowid) FROM messages b
+          WHERE b.conversation_id = t.id AND b.role = 'user' AND (
+            (b.hidden = 1 AND (b.content GLOB '<side-chat-instructions>*' OR b.content = '<rubber-duck-source-end />'))
+            OR (t.conversation_type = 'rubber_duck_subject' AND b.content GLOB '<rubber_duck_question>*')
+          )
+        ) END AS boundary FROM tree t
+      )
+      SELECT CASE WHEN t.id = @conversationId THEN 'mainThread' ELSE 'subAgents' END AS category,
+        COALESCE(NULLIF(m.model, ''), t.model) AS model, m.usage,
+        (m.hidden OR m.rowid <= COALESCE(t.boundary, 0)) AS excluded,
+        ${costOnly ? 'NULL' : 'CASE WHEN t.id = @conversationId THEN m.segments END'} AS segments
+      FROM branches t CROSS JOIN messages m ON m.conversation_id = t.id
+      WHERE m.role = 'assistant'
+      UNION ALL
+      SELECT 'harness', u.model, u.usage, 0, NULL
+      FROM tree t CROSS JOIN inference_usage u ON u.conversation_id = t.id
+    `).all({ conversationId });
+    const messages = rows.map((row) => ({
+      role: 'assistant',
+      category: row.category,
+      model: row.model,
+      usage: parse(row.usage, {}),
+      excluded: Boolean(row.excluded),
+      segments: row.segments ? parse(row.segments, []) : undefined,
+    }));
+    return buildThreadStatistics(messages, { configuredModels, modelCatalog, costOnly });
+  } finally {
+    db.close();
+  }
+}
+
 parentPort.on('message', ({ id, payload }) => {
   try {
-    const overview = payload.kind === 'bot-statistics' ? collectBotStatistics(payload) : collectOverview(payload);
+    const overview = payload.kind === 'bot-statistics'
+      ? collectBotStatistics(payload)
+      : payload.kind === 'thread-statistics'
+        ? collectThreadStatistics(payload)
+        : collectOverview(payload);
     parentPort.postMessage({ id, overview });
   } catch (error) {
     parentPort.postMessage({ id, error: String(error?.message ?? error) });

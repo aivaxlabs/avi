@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -376,6 +377,17 @@ try {
   if (botSdkTools.length !== 1 || botSdkTools[0].mcp.serverKey === tool.mcp.serverKey) {
     throw new Error('Bot MCP server did not override the inherited server with the same prefix.');
   }
+  const catalog = await manager.planningCatalog(workspaceRoot);
+  const discovered = catalog.find((entry) => entry.name === 'Passive Test');
+  assert.equal(discovered.status, 'ready');
+  assert.ok(discovered.tools.some((entry) => entry.name === 'mcp_passive_test_count' && entry.description));
+  assert.deepEqual(Object.keys(discovered.tools[0]).sort(), ['description', 'name']);
+  assert.equal(catalog.find((entry) => entry.name === 'Manual Edit').status, 'disabled');
+  assert.ok(!catalog.some((entry) => entry.name === 'Bot only'));
+  const botCatalog = await manager.planningCatalog(workspaceRoot, undefined, botId);
+  assert.ok(botCatalog.some((entry) => entry.name === 'Bot only'));
+  assert.equal(botCatalog.filter((entry) => entry.name === 'SDK Test').length, 1);
+  await assert.rejects(manager.planningCatalog(workspaceRoot, AbortSignal.abort()), { name: 'AbortError' });
   const botFolder = await manager.listFolder(workspaceRoot, botOptions);
   if (
     botFolder.configPath !== botOptions.configPath

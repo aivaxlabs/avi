@@ -63,6 +63,12 @@ window.__test = {
   renderKey: 0,
 };
 window.chatApp = {
+  mcp: {
+    folders: async () => [],
+    bot: async () => ({ servers: [], configPath: '/fixture/mcpconfig.json' }),
+    workspace: async () => [],
+  },
+  onMcpEvent: () => () => {},
   bots: {
     settings: async () => {
       window.__test.settingsCalls += 1;
@@ -107,7 +113,9 @@ window.__test.mountBot = (permissionMode) => {
   window.__test.renderKey += 1;
   rootNode.render(<BotSettingsDialog
     key={window.__test.renderKey}
-    bot={{ id: 'permission-test', name: 'Permission test', model: 'test:model', permissionMode, ...window.__test.work }}
+    bot={{ id: 'permission-test', name: 'Permission test', model: 'test:model', permissionMode,
+      resolvedWorkingFolder: '/fixture', resolvedDataFolder: '/fixture/.avi-bots/permission-test', ...window.__test.work }}
+    onOpenDirectory={async (path) => { window.__test.opened = path; }}
     onSaveInstructions={async (_, instructions) => {
       window.__test.fileWrites.push('instructions');
       window.__test.work.instructions = instructions;
@@ -116,7 +124,7 @@ window.__test.mountBot = (permissionMode) => {
       window.__test.fileWrites.push('routines');
       window.__test.work.routines = routines;
     }}
-    models={[{ id: 'test:model', name: 'Test model' }]}
+    models={[{ id: 'test:model', name: 'Test model', reasoning: ['high'] }, { id: 'fusion', name: 'Fusion', routerMode: 'fusion' }]}
     onClose={() => {}}
     onSave={async (config) => { window.__test.botSaves.push(config); }}
   />);
@@ -124,7 +132,7 @@ window.__test.mountBot = (permissionMode) => {
 window.__test.remount();
 `;
 
-const checks = `(async () => {
+const helpers = `
   const results = [];
   const wait = async (predicate, label) => {
     for (let index = 0; index < 200; index += 1) {
@@ -142,6 +150,10 @@ const checks = `(async () => {
     element.dispatchEvent(new Event('input', { bubbles: true }));
     element.dispatchEvent(new Event('change', { bubbles: true }));
   };
+`;
+
+const checks = `(async () => {
+  ${helpers}
   const findPeriod = (period) => [...document.querySelectorAll('[aria-label="Statistics period"] button')]
     .find((item) => item.textContent.trim() === period + 'd');
 
@@ -299,65 +311,66 @@ const checks = `(async () => {
   await wait(() => document.querySelector('#bots-panel-activation .settings-empty')?.textContent.includes('Settings data unavailable'), 'settings data error');
   check('Activation settings data error is exposed in the page', document.querySelector('#bots-panel-activation .settings-empty')?.textContent === 'Settings data unavailable');
 
+  return results;
+})()`;
+
+const workChecks = `(async () => {
+  ${helpers}
+  await wait(() => window.__test?.mountBot, 'bot editor fixture');
   window.__test.mountBot();
   await wait(() => document.querySelector('#bot-settings-tab-schedule'), 'bot settings dialog');
-  document.querySelector('#bot-settings-tab-schedule').click();
-  await wait(() => document.querySelector('input[name="bot-permission-mode"]'), 'permission choices');
-  let choices = [...document.querySelectorAll('input[name="bot-permission-mode"]')];
-  check('New bot defaults to Approve for me', choices.length === 3 && !choices[0].checked && choices[1].checked && !choices[2].checked);
-  choices[2].click();
-  await wait(() => choices[2].checked, 'Full access selection');
+  const profile = document.querySelector('#bot-settings-panel-profile');
+  setValue(profile.querySelector('textarea'), 'Release notes\\nDaily\\nsummary');
+  profile.querySelector('.toggle').click();
+  setValue(profile.querySelectorAll('select')[0], 'cloud');
+  setValue(profile.querySelectorAll('select')[1], 'coral');
+  const permission = () => [...document.querySelectorAll('#bot-settings-panel-model select')].find((select) => select.querySelector('[value="read_only"]'));
+  document.querySelector('#bot-settings-tab-profile').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  await wait(permission, 'permission choices');
+  check('New bot defaults to Approve for me', permission().value === 'approve_for_me');
+  check('Bot models exclude Fusion', !document.querySelector('[aria-label="Model"] option[value="fusion"]'));
+  setValue(document.querySelector('[aria-label="Model reasoning effort"]'), 'high');
+  setValue(permission(), 'full_access');
   document.querySelector('#bot-settings-tab-profile').click();
-  document.querySelector('#bot-settings-tab-schedule').click();
-  await wait(() => document.querySelectorAll('input[name="bot-permission-mode"]')[2]?.checked, 'permission draft across tabs');
+  await wait(() => !profile.hidden, 'return to profile');
+  document.querySelector('#bot-settings-tab-model').click();
+  await wait(() => permission()?.value === 'full_access', 'permission draft across tabs');
   button('Save bot').click();
   await wait(() => window.__test.botSaves.length === 1, 'bot save');
   check('Save persists the selected Full access mode', window.__test.botSaves[0].permissionMode === 'full_access');
-  window.__test.mountBot(window.__test.botSaves[0].permissionMode);
+  const saved = window.__test.botSaves[0];
+  check('Profile keeps two lines, shape, color and status', saved.description === 'Release notes\\nDaily summary' && saved.avatarShape === 'cloud' && saved.avatarColor === 'coral' && !saved.enabled);
+  check('Model saves reasoning', saved.reasoningEffort === 'high');
+  window.__test.mountBot(saved.permissionMode);
   await wait(() => document.querySelector('#bot-settings-tab-profile')?.getAttribute('aria-selected') === 'true', 'reopened bot dialog');
-  document.querySelector('#bot-settings-tab-schedule').click();
-  await wait(() => document.querySelector('input[name="bot-permission-mode"]'), 'reopened permission choices');
-  choices = [...document.querySelectorAll('input[name="bot-permission-mode"]')];
-  check('Reopening preserves Full access', choices[2].checked);
-  choices[1].click();
-  await wait(() => choices[1].checked, 'Approve for me selection');
+  document.querySelector('#bot-settings-tab-model').click();
+  await wait(permission, 'reopened permission choices');
+  check('Reopening preserves Full access', permission().value === 'full_access');
+  setValue(permission(), 'approve_for_me');
+  await wait(() => permission().value === 'approve_for_me', 'Approve for me selection');
   button('Save bot').click();
   await wait(() => window.__test.botSaves.length === 2, 'safe-mode save');
   check('Bot can return to Approve for me', window.__test.botSaves[1].permissionMode === 'approve_for_me');
   window.__test.mountBot(window.__test.botSaves[1].permissionMode);
   await wait(() => document.querySelector('#bot-settings-tab-profile')?.getAttribute('aria-selected') === 'true', 'reopened bot dialog for read-only');
-  document.querySelector('#bot-settings-tab-schedule').click();
-  await wait(() => document.querySelector('input[name="bot-permission-mode"]'), 'read-only permission choices');
-  choices = [...document.querySelectorAll('input[name="bot-permission-mode"]')];
-  choices[0].click();
-  await wait(() => choices[0].checked, 'Read-only selection');
+  document.querySelector('#bot-settings-tab-model').click();
+  await wait(permission, 'read-only permission choices');
+  setValue(permission(), 'read_only');
+  await wait(() => permission().value === 'read_only', 'Read-only selection');
   button('Save bot').click();
   await wait(() => window.__test.botSaves.length === 3, 'read-only save');
   check('Bot can use Read-only', window.__test.botSaves[2].permissionMode === 'read_only');
   check('Profile saves leave both files untouched', window.__test.fileWrites.length === 0);
-  return results;
-})()`;
 
-const workChecks = `(async () => {
-  const results = [];
-  const check = (name, value) => results.push({ name, pass: Boolean(value) });
-  const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === text);
-  const wait = async (predicate, label) => {
-    for (let index = 0; index < 200; index += 1) {
-      if (predicate()) return;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    throw new Error('UI timeout: ' + label);
-  };
   const { monaco } = await window.__test.loadMonaco();
   const openWork = async () => {
     window.__test.mountBot('read_only');
     await wait(() => document.querySelector('#bot-settings-tab-profile')?.getAttribute('aria-selected') === 'true', 'fresh dialog');
-    document.querySelector('#bot-settings-tab-work').click();
-    await wait(() => document.querySelector('[aria-label="Edit BOT.md"]'), 'Work tab');
+    document.querySelector('#bot-settings-tab-instructions').click();
+    await wait(() => document.querySelector('[aria-label="Edit instructions"]'), 'Work tab');
   };
   await openWork();
-  document.querySelector('[aria-label="Edit BOT.md"]').click();
+  document.querySelector('[aria-label="Edit instructions"]').click();
   await wait(() => monaco.editor.getModels().length, 'open instructions');
   monaco.editor.getModels()[0].setValue('Keep this line.');
   await wait(() => button('Apply') && !button('Apply').disabled, 'edit instructions');
@@ -371,13 +384,77 @@ const workChecks = `(async () => {
     id: 'routine-' + index, name: 'Daily ' + index, cron: '0 ' + index + ' * * *', prompt: 'Test', enabled: true,
   }));
   await openWork();
-  check('Reopened instructions show one line', document.querySelector('[aria-label="Edit BOT.md"]').textContent === '1 line');
-  const fifth = document.querySelector('[aria-label="Enable routine 5"]');
-  fifth.click();
-  await wait(() => !fifth.checked, 'change fifth routine');
+  check('Reopened instructions show one line', document.querySelector('[aria-label="Edit instructions"]').textContent === '1 line');
+  const edit = document.querySelector('[aria-label="Edit Daily 4"]');
+  edit.focus();
+  edit.click();
+  const dialog = () => document.querySelector('dialog[aria-labelledby="bot-routine-title"]');
+  await wait(() => dialog()?.open, 'edit routine');
+  dialog().querySelector('.toggle').click();
+  dialog().querySelector('[aria-label="Close"]').click();
+  await wait(() => !dialog(), 'cancel routine');
+  check('Cancel restores focus to Edit', document.activeElement === edit);
+  edit.click();
+  await wait(() => dialog()?.open, 'reopen routine');
+  check('Cancel discards changes', dialog().querySelector('.toggle').checked);
+  const routineInstructions = dialog().querySelector('[aria-label="Edit routine instructions"]');
+  routineInstructions.focus();
+  routineInstructions.click();
+  const longTextDialog = () => document.querySelector('dialog.long-text-dialog');
+  await wait(() => longTextDialog()?.open, 'routine instructions editor');
+  await wait(() => longTextDialog().contains(document.activeElement), 'routine instructions editor focus');
+  const longTextRect = longTextDialog().getBoundingClientRect();
+  const topElement = document.elementFromPoint(longTextRect.left + longTextRect.width / 2, longTextRect.top + longTextRect.height / 2);
+  check('Routine instructions editor is the topmost dialog', longTextDialog().contains(topElement));
+  check('Bot and routine dialogs stay open under the instructions editor', dialog().open && document.querySelector('dialog[aria-labelledby="bot-settings-title"]')?.open && longTextDialog().contains(document.activeElement));
+  button('Cancel', longTextDialog()).click();
+  await wait(() => !longTextDialog(), 'close routine instructions editor');
+  check('Closing the instructions editor restores focus to its trigger', document.activeElement === routineInstructions);
+  check('Routine dialog stays open after the instructions editor closes', dialog().open);
+  dialog().querySelector('.toggle').click();
+  document.querySelector('#bot-routine-tab-interval').click();
+  await wait(() => dialog().querySelector('input[type="time"]'), 'interval tab');
+  const time = dialog().querySelector('input[type="time"]');
+  setValue(time, '08:15');
+  dialog().querySelector('.primary').click();
+  await wait(() => !dialog(), 'apply routine');
+  check('Apply only changes the draft', window.__test.fileWrites.length === 1);
+  document.querySelector('[aria-label="Actions for Daily 0"]').click();
+  await wait(() => button('Delete routine'), 'routine menu');
+  window.confirm = () => false;
+  button('Delete routine').click();
+  await wait(() => !button('Delete routine'), 'cancel deletion');
   button('Save bot').click();
   await wait(() => window.__test.fileWrites.length === 2, 'save routines');
   check('Editing the fifth routine preserves all five', window.__test.work.routines.length === 5 && !window.__test.work.routines[4].enabled);
+  check('Routine keeps ID and new interval', window.__test.work.routines[4].id === 'routine-4' && window.__test.work.routines[4].cron === '15 8 * * *');
+  document.querySelector('[aria-label="Actions for Daily 0"]').click();
+  await wait(() => button('Delete routine'), 'reopen menu');
+  window.confirm = () => true;
+  button('Delete routine').click();
+  await wait(() => !document.querySelector('[aria-label="Edit Daily 0"]'), 'delete routine');
+  check('Delete changes only the list until Save', window.__test.work.routines.length === 5 && document.querySelectorAll('.bot-routines li').length === 4);
+  document.querySelector('#bot-settings-tab-mcp').click();
+  await wait(() => button('Add server') && document.querySelector('.mcp-scope-heading'), 'bot MCP servers');
+  check('MCP hides config path', !document.querySelector('#bot-settings-panel-mcp').innerHTML.includes('mcpconfig.json'));
+  document.querySelector('#bot-settings-tab-advanced').click();
+  await wait(() => button('Open bot directory'), 'advanced settings');
+  button('Open bot directory').click();
+  await wait(() => window.__test.opened, 'open directory');
+  check('Opens bot data, not the project', window.__test.opened === '/fixture/.avi-bots/permission-test');
+  document.querySelector('#bot-settings-tab-schedule').click();
+  await wait(() => document.querySelector('#bot-settings-panel-schedule .toggle'), 'schedule window');
+  document.querySelector('#bot-settings-panel-schedule .toggle').click();
+  await wait(() => button('Mon'), 'days');
+  button('Mon').click();
+  const times = document.querySelectorAll('input[type="time"]');
+  setValue(times[0], '22:00');
+  setValue(times[1], '06:00');
+  button('Save bot').click();
+  await wait(() => window.__test.fileWrites.length === 3, 'save deletion');
+  const schedule = window.__test.botSaves.at(-1).activationWindow;
+  check('Overnight schedule saved', schedule.days.join() === '1' && schedule.startMinute === 1320 && schedule.endMinute === 360);
+  check('Only selected routine deleted', window.__test.work.routines.map((item) => item.id).join() === 'routine-1,routine-2,routine-3,routine-4');
 
   return results;
 })()`;
@@ -418,7 +495,20 @@ app.whenReady().then(async () => {
       console.log(`${result.pass ? 'PASS' : 'FAIL'} ${result.name}`);
       assert.equal(result.pass, true);
     }
-    if (workOnly) return;
+    for (const tab of ['schedule', 'instructions', 'model', 'mcp', 'advanced', 'profile']) {
+      await testWindow.webContents.executeJavaScript(`(async () => {
+        document.querySelector('#bot-settings-tab-${tab}').click();
+        await new Promise(requestAnimationFrame);
+        await Promise.all(document.getAnimations().filter((entry) => entry.effect.getTiming().iterations !== Infinity).map((entry) => entry.finished.catch(() => {})));
+        await new Promise(requestAnimationFrame);
+        if (document.querySelector('#bot-settings-panel-${tab}').hidden) throw new Error('Inactive ${tab} panel');
+      })()`);
+      await writeFile(join(artifacts, `bot-dialog-${tab}.png`), (await testWindow.capturePage()).toPNG());
+    }
+    if (workOnly) {
+      console.log(`Bot editor passed. Artifacts: ${artifacts}`);
+      return;
+    }
     await testWindow.webContents.executeJavaScript(`(async () => {
       window.__test.mode = 'success';
       window.__test.remount();

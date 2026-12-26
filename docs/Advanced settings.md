@@ -25,7 +25,7 @@ With Message delivery set to Steer, the Enter and Ctrl+Enter behaviors are rever
 - **Notify when a conversation finishes or asks a question** — shows a system notification after a user-created main thread finishes and none of its sub-agents are still running, and whenever an agent asks a question in the chat (`ask_question`), with the first question as its text;
 - **Transparent sidebar**, under **Settings → Personalization → Theme** — uses the supported operating-system window effect and active theme surfaces.
 
-Desktop toggles save immediately. Chat, Tuning, Personality, and Verbosity changes require **Save changes**.
+Desktop toggles save immediately. Chat, Tuning, Personality, Verbosity, and User details require **Save changes**. See [Personalities](Personalities.md) for the optional User system context and privacy guidance.
 
 ## Tuning → Context management
 

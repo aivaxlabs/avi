@@ -11,6 +11,7 @@ import {
 import { useEffect, useState } from 'react';
 import aivaxLogoUrl from '../../../assets/aivax.png';
 import { Overlay, Presence } from './Overlay.jsx';
+import { AivaxMediaModelPicker } from './AivaxMediaModelPicker.jsx';
 
 const currencyFormatter = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -33,37 +34,6 @@ const RERANKERS = [
   ['lexical', 'Lexical'],
   ['smart', 'Smart'],
 ];
-
-function groupMediaModels(models) {
-  const groups = new Map();
-
-  for (const model of models) {
-    const [, providerSlug = '', slug = model.name] = model.name.match(/^@([^/]+)\/(.+)$/) ?? [];
-    const group = groups.get(providerSlug) ?? { slug: providerSlug, label: '', models: [] };
-    const prefixed = model.displayName.includes(': ');
-
-    if (prefixed && !group.label) group.label = model.displayName.split(': ')[0];
-    group.models.push({
-      ...model,
-      shortName: prefixed ? model.displayName.split(': ').slice(1).join(': ') : (model.displayName === model.name ? slug : model.displayName),
-    });
-    groups.set(providerSlug, group);
-  }
-
-  const releasedAt = (model) => model.releaseDate ?? '';
-  return [...groups.values()]
-    .map((group) => ({
-      ...group,
-      label: group.label || group.slug.replace(/(^|-)(\w)/g, (_, dash, letter) => `${dash && ' '}${letter.toUpperCase()}`),
-      models: group.models.sort((a, b) => releasedAt(b).localeCompare(releasedAt(a)) || a.shortName.localeCompare(b.shortName)),
-    }))
-    .sort((a, b) => releasedAt(b.models[0]).localeCompare(releasedAt(a.models[0])) || a.label.localeCompare(b.label));
-}
-
-function shortPrice(pricingDescription) {
-  const [, amount, unit] = pricingDescription?.match(/^(\$[\d.,]+) per ([^+(]+?)(?: \+|\s*\(|$)/) ?? [];
-  return amount ? `${amount}/${unit.replace('output image', 'image').replace('1,000 characters', '1K chars')}` : '';
-}
 
 function collectionChanges(target, collection) {
   if (target === 'memory') {
@@ -134,6 +104,8 @@ export function AivaxFeaturesSettings() {
   const [state, setState] = useState(null);
   const [collections, setCollections] = useState([]);
   const [mediaModels, setMediaModels] = useState({ image: [], audio: [] });
+  const [mediaModelsLoading, setMediaModelsLoading] = useState(false);
+  const [mediaModelsError, setMediaModelsError] = useState('');
   const [authorizing, setAuthorizing] = useState(false);
   const [newCollectionName, setNewCollectionName] = useState('');
   const [collectionPickerTarget, setCollectionPickerTarget] = useState(null);
@@ -166,12 +138,17 @@ export function AivaxFeaturesSettings() {
   useEffect(() => {
     if (!state?.connected) return undefined;
     let active = true;
+    setMediaModelsLoading(true);
+    setMediaModelsError('');
     window.chatApp.aivax.mediaModels()
       .then((models) => {
-        if (active) setMediaModels(models);
+        if (active) setMediaModels({ image: models?.image ?? [], audio: models?.audio ?? [] });
       })
       .catch((nextError) => {
-        if (active) setError(nextError instanceof Error ? nextError.message : String(nextError));
+        if (active) setMediaModelsError(nextError instanceof Error ? nextError.message : String(nextError));
+      })
+      .finally(() => {
+        if (active) setMediaModelsLoading(false);
       });
     return () => {
       active = false;
@@ -201,13 +178,14 @@ export function AivaxFeaturesSettings() {
     };
   }, [state?.connected, tab, directoryKey]);
 
-  async function saveSettings(changes) {
+  async function saveSettings(changes, { showErrorInDialog = false } = {}) {
     setBusy(true);
     setError('');
     try {
       const settings = await window.chatApp.aivax.save({ ...state.settings, ...changes });
       setState((current) => ({ ...current, settings }));
     } catch (nextError) {
+      if (showErrorInDialog) throw nextError;
       setError(nextError instanceof Error ? nextError.message : String(nextError));
     } finally {
       setBusy(false);
@@ -684,64 +662,57 @@ export function AivaxFeaturesSettings() {
           {[
             {
               enabledKey: 'imageGenerationEnabled',
-              modelKey: 'imageGenerationModel',
+              modelsKey: 'imageGenerationModels',
+              kind: 'image',
               models: mediaModels.image,
               title: 'Image generation',
-              description: 'Add the generate_image tool. Reference images require a model that supports them.',
+              description: 'Choose which models agents can use to generate images.',
             },
             {
               enabledKey: 'audioGenerationEnabled',
-              modelKey: 'audioGenerationModel',
+              modelsKey: 'audioGenerationModels',
+              kind: 'audio',
               models: mediaModels.audio,
               title: 'Audio generation',
-              description: 'Add the generate_audio text-to-speech tool.',
+              description: 'Choose which models agents can use for text-to-speech.',
             },
-          ].map(({ enabledKey, modelKey, models, title, description }) => {
-            const selectedModel = models.find((model) => model.name === state.settings[modelKey]);
+          ].map(({ enabledKey, modelsKey, kind, models, title, description }) => {
+            const selectedModelIds = Array.isArray(state.settings[modelsKey]) ? state.settings[modelsKey] : [];
+            const selectedModelIdSet = new Set(selectedModelIds); const selectedModels = models.filter((model) => selectedModelIdSet.has(model.name));
+            const firstSelected = selectedModels[0];
+            const summary = selectedModelIds.length === 0
+              ? description
+              : selectedModels.length !== selectedModelIds.length
+                ? 'Saved model is no longer listed. Open the picker to review it.'
+                : selectedModelIds.length === 1
+                  ? [firstSelected.pricingDescription, firstSelected.referenceImages && 'Supports reference images'].filter(Boolean).join(' · ') || description
+                  : `${selectedModelIds.length} models selected. Prices and capabilities vary by model.`;
             return (
               <div className="settings-card-row aivax-media-row" key={enabledKey}>
                 <span>
                   <strong>{title}</strong>
-                  <small>{selectedModel
-                    ? [
-                        selectedModel.pricingDescription,
-                        selectedModel.referenceImages && 'Supports reference images',
-                      ].filter(Boolean).join(' · ')
-                    : description}</small>
+                  <small>{summary}</small>
                 </span>
                 <div className="aivax-media-actions">
-                  <select className="select"
-                    aria-label={`${title} model`}
-                    disabled={!state.connected || busy}
-                    value={state.settings[modelKey] ?? ''}
-                    onChange={(event) => saveSettings({
-                      [modelKey]: event.target.value || null,
-                      ...(event.target.value ? {} : { [enabledKey]: false }),
-                    })}
-                  >
-                    <option value="">Select a model</option>
-                    {state.settings[modelKey] && !selectedModel && (
-                      <option value={state.settings[modelKey]}>{state.settings[modelKey]}</option>
-                    )}
-                    {groupMediaModels(models).map((group) => (
-                      <optgroup key={group.slug} label={group.label}>
-                        {group.models.map((model) => (
-                          <option
-                            key={model.name}
-                            value={model.name}
-                            title={[model.releaseDate, model.description].filter(Boolean).join(' · ')}
-                          >
-                            {[model.shortName, shortPrice(model.pricingDescription)].filter(Boolean).join(' · ')}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                  <AivaxMediaModelPicker
+                    kind={kind}
+                    title={title}
+                    description={description}
+                    models={models}
+                    selectedModelIds={selectedModelIds}
+                    loading={mediaModelsLoading}
+                    error={mediaModelsError}
+                    busy={busy}
+                    onSave={(nextModelIds) => saveSettings({
+                      [modelsKey]: nextModelIds,
+                      ...(nextModelIds.length === 0 ? { [enabledKey]: false } : {}),
+                    }, { showErrorInDialog: true })}
+                  />
                   <input
                     className="toggle"
                     type="checkbox"
                     aria-label={`Enable ${title.toLowerCase()}`}
-                    disabled={!state.connected || !state.settings[modelKey] || busy}
+                    disabled={!state.connected || selectedModelIds.length === 0 || busy}
                     checked={state.settings[enabledKey]}
                     onChange={(event) => saveSettings({ [enabledKey]: event.target.checked })}
                   />

@@ -91,3 +91,83 @@ export function rankAivaxPricingModels(modelId, catalog, providerHint = '') {
     ))
     .map(({ candidate }) => candidate);
 }
+
+export function priceModelResponse({
+  model,
+  configuredModels = {},
+  modelCatalog = [],
+  usage = {},
+  pricingModels,
+} = {}) {
+  const inputTokens = Number(usage?.inputTokens) || 0;
+  const cachedInputTokens = Number(usage?.cachedInputTokens) || 0;
+  const outputTokens = Number(usage?.outputTokens) || 0;
+  if (!pricingModels.has(model)) {
+    const configuredModel = configuredModels[model];
+    const [match] = rankAivaxPricingModels(
+      configuredModel?.modelId ?? model,
+      modelCatalog,
+      configuredModel?.providerId,
+    );
+    const tiers = Array.isArray(match?.pricing) ? [...match.pricing] : [];
+    tiers.sort((left, right) => Number(right.tokenThreshold || 0) - Number(left.tokenThreshold || 0));
+    pricingModels.set(model, tiers);
+  }
+  const pricingTiers = pricingModels.get(model);
+  const appliedPricing = pricingTiers.find(
+    (pricing) => inputTokens >= Number(pricing.tokenThreshold || 0),
+  ) ?? null;
+  const inputRate = Number(appliedPricing?.inputPerMillionTokens);
+  const cachedInputRate = Number(appliedPricing?.cachedInputPerMillionTokens);
+  const outputRate = Number(appliedPricing?.outputPerMillionTokens);
+  const hasPricing = Number.isFinite(inputRate)
+    && Number.isFinite(cachedInputRate)
+    && Number.isFinite(outputRate);
+  return {
+    cost: hasPricing
+      ? (
+        Math.max(0, inputTokens - cachedInputTokens) * inputRate
+        + cachedInputTokens * cachedInputRate
+        + outputTokens * outputRate
+      ) / 1_000_000
+      : null,
+    hasPricing,
+    displayPricing: pricingTiers.at(-1) ?? null,
+  };
+}
+
+function emptyThreadCostCategory() {
+  return { total: null, pricedResponses: 0, responses: 0 };
+}
+
+export function buildThreadCost(messages, { configuredModels, modelCatalog }) {
+  const pricingModels = new Map();
+  const categories = {
+    mainThread: emptyThreadCostCategory(),
+    subAgents: emptyThreadCostCategory(),
+    harness: emptyThreadCostCategory(),
+  };
+  const summary = emptyThreadCostCategory();
+  for (const message of messages) {
+    if (message.role !== 'assistant' || message.hidden || message.excluded || message.usage?.inherited) continue;
+    const category = categories[message.category ?? 'mainThread'];
+    category.responses += 1;
+    if (!Number(message.usage?.inputTokens) && !Number(message.usage?.outputTokens)) continue;
+    const { cost } = priceModelResponse({
+      model: message.model || 'Unknown model',
+      configuredModels,
+      modelCatalog,
+      usage: message.usage,
+      pricingModels,
+    });
+    if (cost === null) continue;
+    category.total = (category.total ?? 0) + cost;
+    category.pricedResponses += 1;
+  }
+  for (const category of Object.values(categories)) {
+    summary.responses += category.responses;
+    summary.pricedResponses += category.pricedResponses;
+    if (category.total !== null) summary.total = (summary.total ?? 0) + category.total;
+  }
+  return { ...summary, categories };
+}

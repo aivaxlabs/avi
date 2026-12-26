@@ -599,21 +599,36 @@
     display: grid;
     gap: 3px;
 
-    strong,
-    span {
+    > span {
+      color: --text-3;
+      font-size: --font-sm;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
-    strong {
-      color: --text-1;
-      font-size: 1rem;
-    }
+    > .subagent-list-heading {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 3px 6px;
 
-    span {
-      color: --text-3;
-      font-size: .9rem;
+      > strong {
+        color: --text-1;
+        font-size: --font-md;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      > .subagent-role {
+        padding: 1px 6px;
+        border-radius: --control-radius;
+        background: --background-3;
+        color: --text-2;
+        font-size: --font-xs;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
     }
   }
 
@@ -658,6 +673,10 @@
 
     & .working {
       color: --success-color;
+    }
+
+    &.failed {
+      color: --danger-color;
     }
   }
 }

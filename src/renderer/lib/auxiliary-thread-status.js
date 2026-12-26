@@ -16,6 +16,13 @@ export function updateAuxiliaryMessageStates(current, message, conversationIds =
     : { ...current, [message.conversationId]: state };
 }
 
+export function subagentRoleLabel(thread, fusionParent) {
+  if (thread.conversationType === 'rubber_duck') return 'Rubber-Duck Analyzer';
+  if (thread.conversationType === 'rubber_duck_subject') return 'Rubber-Duck Subject';
+  if (thread.specializedAgent) return 'Specialized Agent';
+  return fusionParent ? 'Sidekick' : 'Sub-agent';
+}
+
 export function deriveAuxiliaryThreadStatuses(
   previous,
   threads,
@@ -25,15 +32,17 @@ export function deriveAuxiliaryThreadStatuses(
 ) {
   const sleepingIds = new Set(semaphoreWaits.map((wait) => wait.conversationId));
   const next = Object.fromEntries(threads.map((thread) => {
-    const messageState = messageStates[thread.id]
-      ?? `${thread.lastMessageRole ?? ''}:${thread.lastMessageStatus ?? ''}`;
+    const liveState = messageStates[thread.id];
+    const messageState = !liveState || liveState === 'assistant:streaming'
+      ? `${thread.lastMessageRole ?? ''}:${thread.lastMessageStatus ?? ''}`
+      : liveState;
     const status = sleepingIds.has(thread.id)
       ? 'sleeping'
       : running[thread.id]
         ? 'working'
         : messageState === 'assistant:completed'
           ? 'finished'
-          : ['assistant:error', 'assistant:aborted', 'assistant:streaming'].includes(messageState)
+          : ['assistant:error', 'assistant:aborted'].includes(messageState)
             ? 'failed'
             : 'waiting';
     return [thread.id, status];

@@ -208,6 +208,7 @@ interface BotSnapshot {
   id: string;
   conversationId: string;
   name: string;
+  description: string;
   iconSeed: string;
   personality: string | null;
   workingFolder: string | null;
@@ -266,6 +267,10 @@ interface ProviderSnapshot {
   interface: string;
   enabled: boolean;
   models: ModelConfig[];
+  advancedSettings?: {
+    singleReasoningField?: boolean;
+    recoverDuplicatedToolCallArguments?: boolean;
+  };
   hasCredentials: boolean;
   [fieldId: string]: JsonValue;
 }
@@ -285,6 +290,10 @@ interface ModelConfig {
   reasoning: string[];
   mediaSizeLimit?: 5242880 | 10485760 | 20971520 | 104857600 | null;
   customJson?: string;
+  advancedSettings?: {
+    singleReasoningField?: boolean;
+    recoverDuplicatedToolCallArguments?: boolean;
+  };
 }
 ```
 
@@ -330,6 +339,7 @@ interface ProviderTypeDescriptor {
     options?: Array<{ value: string; label: string }>;
   }>;
   modelFields?: Array<NonNullable<ProviderTypeDescriptor['fields']>[number] & { placement?: 'modelId' }>;
+  advancedSettings?: Array<{ id: string; label: string; description: string }>;
   harness?: ProviderHarness;
 }
 ```

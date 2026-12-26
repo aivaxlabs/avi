@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Clock,
+  Coins,
   Copy,
   CopyPlus,
   Filter,
@@ -35,7 +36,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import aviIconUrl from '../../../assets/icon/avi.png';
 import { botAvatarState } from '../lib/blob-avatar.js';
 import { conversationStatus } from '../lib/conversation-status.js';
-import { classNames } from '../lib/format.js';
+import { classNames, formatPrice } from '../lib/format.js';
 import { presetColors } from '../lib/palette.js';
 import { BlobAvatar } from './BlobAvatar.jsx';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
@@ -137,8 +138,10 @@ export const Sidebar = memo(function Sidebar({
 
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const [filterMenuPosition, setFilterMenuPosition] = useState(null);
-  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
-  const [snoozeMenuPosition, setSnoozeMenuPosition] = useState(null);
+  const [botsMenuOpen, setBotsMenuOpen] = useState(false);
+  const [botsMenuPosition, setBotsMenuPosition] = useState(null);
+  const [botsSnoozeOpen, setBotsSnoozeOpen] = useState(false);
+  const [showInactiveBots, setShowInactiveBots] = useState(false);
   const [conversationGrouping, setConversationGrouping] = useState(() => {
     const saved = window.localStorage.getItem(conversationGroupingKey);
     return ['model', 'folder'].includes(saved) ? saved : 'chronological';
@@ -153,7 +156,7 @@ export const Sidebar = memo(function Sidebar({
   const [stickyScrollActive, setStickyScrollActive] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const filterButtonRef = useRef(null);
-  const snoozeButtonRef = useRef(null);
+  const botsMenuButtonRef = useRef(null);
   const folderMenuButtonRef = useRef(null);
   const conversationListRef = useRef(null);
   const conversationLayoutRef = useRef(new Map());
@@ -172,6 +175,16 @@ export const Sidebar = memo(function Sidebar({
         ? `${Math.floor(snoozeRemainingMinutes / 60)}h`
         : `${snoozeRemainingMinutes}m`;
   }
+  // Inactive bots stay hidden until the user asks for them, matching the conversation list's default filtering.
+  const visibleBotIndices = useMemo(() => bots.flatMap((bot, index) => (
+    showInactiveBots || bot.enabled !== false ? [index] : []
+  )), [bots, showInactiveBots]);
+  // Keyboard reordering steps over visible rows, so hidden inactive bots never swallow the move.
+  const moveBotByStep = useCallback((index, step) => {
+    const neighbor = visibleBotIndices[visibleBotIndices.indexOf(index) + step];
+    if (neighbor === undefined) return;
+    void moveBot(index, step < 0 ? neighbor : neighbor + 1);
+  }, [moveBot, visibleBotIndices]);
 
   const conversationGroups = useMemo(() => {
     const sortedConversations = [...conversations]
@@ -350,16 +363,20 @@ export const Sidebar = memo(function Sidebar({
   }, [filterMenuOpen]);
 
   useEffect(() => {
-    if (!snoozeMenuOpen) return undefined;
+    if (!botsMenuOpen) return undefined;
     const close = (event) => {
-      if (snoozeButtonRef.current?.contains(event.target)) return;
-      if (event.target.closest?.('.bot-snooze-menu')) return;
-      setSnoozeMenuOpen(false);
+      if (botsMenuButtonRef.current?.contains(event.target)) return;
+      if (event.target.closest?.('.bots-menu')) return;
+      setBotsMenuOpen(false);
     };
     const closeOnEscape = (event) => {
       if (event.key !== 'Escape') return;
-      setSnoozeMenuOpen(false);
-      snoozeButtonRef.current?.focus();
+      if (botsSnoozeOpen) {
+        setBotsSnoozeOpen(false);
+        return;
+      }
+      setBotsMenuOpen(false);
+      botsMenuButtonRef.current?.focus();
     };
     const countdownTimer = botSchedulerSnooze.mode === 'until'
       ? window.setInterval(() => setNow(Date.now()), 30_000)
@@ -373,7 +390,7 @@ export const Sidebar = memo(function Sidebar({
       window.removeEventListener('keydown', closeOnEscape);
       window.removeEventListener('resize', close);
     };
-  }, [botSchedulerSnooze.mode, snoozeMenuOpen]);
+  }, [botSchedulerSnooze.mode, botsMenuOpen, botsSnoozeOpen]);
 
   useEffect(() => {
     if (!folderMenu) return undefined;
@@ -470,8 +487,9 @@ export const Sidebar = memo(function Sidebar({
   }
 
   function chooseBotSnooze(options) {
-    setSnoozeMenuOpen(false);
-    snoozeButtonRef.current?.focus();
+    setBotsSnoozeOpen(false);
+    setBotsMenuOpen(false);
+    botsMenuButtonRef.current?.focus();
     onSnoozeBots(options);
   }
 
@@ -560,103 +578,135 @@ export const Sidebar = memo(function Sidebar({
           <span>Bots</span>
         </span>
         <span className="bots-label-actions">
-          {onSnoozeBots && (
-            <button
-              ref={snoozeButtonRef}
-              className={classNames(
-                'recent-filter-button',
-                (snoozeMenuOpen || botSchedulerSnooze.active) && 'active',
-              )}
-              type="button"
-              aria-label={botSchedulerSnooze.active ? 'Change bot Snooze' : 'Snooze bots'}
-              aria-haspopup="menu"
-              aria-expanded={snoozeMenuOpen}
-              title={botSchedulerSnooze.active
-                ? botSchedulerSnooze.mode === 'until-restart'
-                  ? 'Bots snoozed until restart'
-                  : `Bots snoozed until ${new Date(botSchedulerSnooze.until).toLocaleString()}`
-                : 'Snooze bots'}
-              onClick={() => {
-                const rect = snoozeButtonRef.current.getBoundingClientRect();
-                setNow(Date.now());
-                setSnoozeMenuPosition({
-                  top: rect.bottom + 4,
-                  left: Math.max(8, Math.min(rect.right - 190, window.innerWidth - 198)),
-                });
-                setSnoozeMenuOpen((value) => !value);
-              }}
-            >
-              <Moon size={13} />
-            </button>
-          )}
-          {onNewBot && (
-            <button
-              className="recent-filter-button"
-              type="button"
-              aria-label="New bot"
-              title="New bot"
-              onClick={() => onNewBot()}
-            >
-              <Plus size={13} />
-            </button>
-          )}
+          <button
+            ref={botsMenuButtonRef}
+            className={classNames(
+              'recent-filter-button',
+              (botsMenuOpen || botSchedulerSnooze.active) && 'active',
+            )}
+            type="button"
+            aria-label={botSchedulerSnooze.active ? 'Bot actions — Snooze active' : 'Bot actions'}
+            aria-haspopup="menu"
+            aria-expanded={botsMenuOpen}
+            title={botSchedulerSnooze.active
+              ? botSchedulerSnooze.mode === 'until-restart'
+                ? 'Bots snoozed until restart'
+                : `Bots snoozed until ${new Date(botSchedulerSnooze.until).toLocaleString()}`
+              : 'Bot actions'}
+            onClick={() => {
+              const rect = botsMenuButtonRef.current.getBoundingClientRect();
+              setNow(Date.now());
+              setBotsMenuPosition({
+                top: rect.bottom + 4,
+                left: Math.max(8, Math.min(rect.right - 190, window.innerWidth - 198)),
+              });
+              setBotsSnoozeOpen(false);
+              setBotsMenuOpen((value) => !value);
+            }}
+          >
+            <MoreHorizontal size={13} />
+          </button>
         </span>
       </div>
-      <Presence when={snoozeMenuOpen && snoozeMenuPosition}>{(snoozeMenuPosition) => createPortal(
+      <Presence when={botsMenuOpen && botsMenuPosition}>{(botsMenuPosition) => createPortal(
         <DropdownMenu
-          className="bot-snooze-menu"
+          className="bots-menu"
           fixed
           role="menu"
-          aria-label="Snooze bot activations"
-          style={{ top: snoozeMenuPosition.top, left: snoozeMenuPosition.left }}
+          aria-label="Bot actions"
+          style={{ top: botsMenuPosition.top, left: botsMenuPosition.left }}
         >
-          <DropdownMenuItem icon={<Clock size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ durationMinutes: 60 })}>
-            Snooze for 1h
-          </DropdownMenuItem>
-          <DropdownMenuItem icon={<Clock size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ durationMinutes: 360 })}>
-            Snooze for 6h
-          </DropdownMenuItem>
-          <DropdownMenuItem icon={<Clock size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ durationMinutes: 1_440 })}>
-            Snooze for 24h
-          </DropdownMenuItem>
-          <DropdownMenuItem icon={<Moon size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ untilRestart: true })}>
-            Snooze until restart
-          </DropdownMenuItem>
-          {botSchedulerSnooze.active && snoozeRemaining && (
-            <>
-              <hr className="dropdown-menu-divider" />
-              <DropdownMenuItem icon={<X size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ reset: true })}>
-                Reset ({snoozeRemaining})
-              </DropdownMenuItem>
-            </>
+          {onNewBot && (
+            <DropdownMenuItem icon={<Plus size={14} />} role="menuitem" onClick={() => {
+              setBotsMenuOpen(false);
+              onNewBot();
+            }}>
+              New bot
+            </DropdownMenuItem>
           )}
+          {onSnoozeBots && (
+            <div className="bot-submenu-holder">
+              <DropdownMenuItem
+                className="bot-submenu-trigger"
+                icon={<Moon size={14} />}
+                role="menuitem"
+                aria-haspopup="menu"
+                aria-expanded={botsSnoozeOpen}
+                onClick={() => setBotsSnoozeOpen((open) => !open)}
+              >
+                <>
+                  <span>Snooze</span>
+                  <ChevronRight size={13} />
+                </>
+              </DropdownMenuItem>
+              <Presence when={botsSnoozeOpen}>{() => (
+                <DropdownMenu className="bot-submenu" submenu role="menu" aria-label="Snooze bot activations">
+                  <DropdownMenuItem icon={<Clock size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ durationMinutes: 60 })}>
+                    Snooze for 1h
+                  </DropdownMenuItem>
+                  <DropdownMenuItem icon={<Clock size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ durationMinutes: 360 })}>
+                    Snooze for 6h
+                  </DropdownMenuItem>
+                  <DropdownMenuItem icon={<Clock size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ durationMinutes: 1_440 })}>
+                    Snooze for 24h
+                  </DropdownMenuItem>
+                  <DropdownMenuItem icon={<Moon size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ untilRestart: true })}>
+                    Snooze until restart
+                  </DropdownMenuItem>
+                  {botSchedulerSnooze.active && snoozeRemaining && (
+                    <>
+                      <hr className="dropdown-menu-divider" />
+                      <DropdownMenuItem icon={<X size={14} />} role="menuitem" onClick={() => chooseBotSnooze({ reset: true })}>
+                        Reset ({snoozeRemaining})
+                      </DropdownMenuItem>
+                    </>
+                  )}
+                </DropdownMenu>
+              )}</Presence>
+            </div>
+          )}
+          <DropdownMenuItem
+            active={showInactiveBots}
+            icon={showInactiveBots ? <Check size={14} /> : <Bot size={14} />}
+            role="menuitemcheckbox"
+            aria-checked={showInactiveBots}
+            onClick={() => setShowInactiveBots((value) => !value)}
+          >
+            Show inactive bots
+          </DropdownMenuItem>
         </DropdownMenu>,
         document.body,
       )}</Presence>
       <div className="sidebar-bots" aria-busy={botOrderSaving || undefined}>
-        {bots.map((bot, index) => (
-          <BotItem
-            key={bot.id}
-            bot={bot}
-            active={bot.conversationId === selectedId}
-            onSelect={onSelectBot}
-            onSettings={onBotSettings}
-            onActivate={onActivateBot}
-            onSnooze={onSnoozeBot}
-            onDelete={onDeleteBot}
-            index={index}
-            canReorder={canReorderBots}
-            dragActive={draggedBotIndex >= 0}
-            dragging={index === draggedBotIndex}
-            dropBefore={botDropIndex === index}
-            dropAfter={index === bots.length - 1 && botDropIndex === bots.length}
-            onDragBot={setDraggedBotId}
-            onDragEnd={clearBotDrag}
-            onPreviewDrop={previewBotDrop}
-            onDropBot={dropBot}
-            onMove={moveBot}
-          />
-        ))}
+        {visibleBotIndices.length === 0 && (
+          <p className="sidebar-bots-empty">All bots are inactive. Show them from the bots menu.</p>
+        )}
+        {visibleBotIndices.map((index) => {
+          const bot = bots[index];
+          return (
+            <BotItem
+              key={bot.id}
+              bot={bot}
+              active={bot.conversationId === selectedId}
+              onSelect={onSelectBot}
+              onSettings={onBotSettings}
+              onActivate={onActivateBot}
+              onSnooze={onSnoozeBot}
+              onDelete={onDeleteBot}
+              index={index}
+              canReorder={canReorderBots}
+              dragActive={draggedBotIndex >= 0}
+              dragging={index === draggedBotIndex}
+              dropBefore={botDropIndex === index}
+              dropAfter={botDropIndex === index + 1}
+              onDragBot={setDraggedBotId}
+              onDragEnd={clearBotDrag}
+              onPreviewDrop={previewBotDrop}
+              onDropBot={dropBot}
+              onMove={moveBotByStep}
+            />
+          );
+        })}
       </div>
         </>
         )}
@@ -1204,7 +1254,7 @@ const BotItem = memo(function BotItem({
         onKeyDown={(event) => {
           if (!canReorder || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
           event.preventDefault();
-          void onMove(index, event.key === 'ArrowUp' ? index - 1 : index + 2);
+          void onMove(index, event.key === 'ArrowUp' ? -1 : 1);
         }}
         aria-keyshortcuts={canReorder ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
         title={canReorder ? `${bot.name} — Drag to reorder (Alt+Up/Down)` : bot.name}
@@ -1331,6 +1381,33 @@ const BotItem = memo(function BotItem({
     </div>
   );
 });
+
+function ConversationCostRow({ conversationId }) {
+  const [cost, setCost] = useState(undefined);
+
+  useEffect(() => {
+    let active = true;
+    window.chatApp.chat.statistics({ conversationId, costOnly: true })
+      .then((stats) => {
+        if (active) setCost(stats.cost ?? null);
+      })
+      .catch(() => {
+        if (active) setCost(null);
+      });
+    return () => { active = false; };
+  }, [conversationId]);
+
+  return (
+    <div className="conversation-tooltip-row">
+      <Coins size={13} aria-hidden="true" />
+      <span className="conversation-tooltip-label">Est. total cost</span>
+      <span className="conversation-tooltip-value">
+        {cost === undefined ? '…' : formatPrice(cost?.total)}
+        {cost?.pricedResponses > 0 && cost.pricedResponses < cost.responses && ' (partial)'}
+      </span>
+    </div>
+  );
+}
 
 const ConversationItem = memo(function ConversationItem({
   flipId,
@@ -1691,6 +1768,7 @@ const ConversationItem = memo(function ConversationItem({
             <span className="conversation-tooltip-label">Input tokens</span>
             <span className="conversation-tooltip-value">{tokensLabel}</span>
           </div>
+          <ConversationCostRow key={`${conversation.id}:${running}`} conversationId={conversation.id} />
         </div>,
         document.body,
       )}

@@ -11,6 +11,7 @@ import {
   getRecentTurnMessages,
   getSideChatHistoryStart,
   insertMessage,
+  insertInferenceUsage,
   listAllConversations,
   listSubagents,
   listTasks,
@@ -23,13 +24,15 @@ import {
   CLIENT_TOOLS,
   decorateToolsForInvocation,
 } from '../client-tools.js';
+import { configureGenerationTools } from '../tools/media-models.js';
+import { withFusionOptions } from '../tools/threads.js';
 import {
   compactOldToolResults,
   countMessageContext,
   countSerializedCharacters,
   distributeContextUsage,
 } from '../context-usage.js';
-import { hasSpecializedAgents, resolveDynamicContextUsage } from '../context-injection.js';
+import { hasSpecializedAgents, resolveDynamicContextUsage, resolvePlanningContext } from '../context-injection.js';
 import { composeToolsWithPlugins } from '../tool-composition.js';
 import { applyPassiveToolGroups } from '../tools/passive-groups.js';
 import { setDirectoryTool } from '../tools/quick-chat.js';
@@ -61,7 +64,8 @@ export const contextMethods = {
   },
 
   resolveFusion(conversation) {
-    if (!conversation || conversation.isBot || conversation.isSideChat || conversation.isRubberDuck) {
+    // A specialized agent runs its own model and instructions, so a specialized child of a Fusion lead is not a sidekick (2026-12-26).
+    if (!conversation || conversation.isBot || conversation.isSideChat || conversation.isRubberDuck || conversation.specializedAgent) {
       return null;
     }
     const lead = conversation.isSubagent
@@ -72,26 +76,10 @@ export const contextMethods = {
     return pair ? { role: conversation.isSubagent ? 'sidekick' : 'lead', ...pair } : null;
   },
 
-  async contextUsage({ conversationId, model, contextLimit = null }) {
-    const conversation = getConversation(conversationId);
-    if (!conversation) throw new Error('Conversation not found.');
-    const selection = this.registry.resolve(model || conversation.model);
-    if (!selection) throw new Error('The selected model is no longer configured.');
-
-    const messages = toModelMessages(conversation.id, {
-      capabilities: selection.model.capabilities,
-    });
-    const preferences = this.getPreferences();
-    const latestUser = getLatestMessage(conversation.id, { role: 'user' });
-    const workMode = latestUser?.workMode ?? null;
-    const permissionMode = latestUser?.permissionMode ?? preferences.defaultPermissionMode ?? 'approve_for_me';
-    const botRuntime = conversation.isBot ? this.getBotRuntimeContext(conversation.id) : null;
-    const fusion = this.resolveFusion(conversation);
-    const mcpRuntime = workMode === 'plan' || !this.mcpManager
-      ? { tools: [], instructions: [] }
-      : botRuntime
-        ? this.mcpManager.runtimeForBot(conversation.projectPath, botRuntime.bot.id)
-        : this.mcpManager.runtimeForWorkspace(conversation.projectPath);
+  async contextTools({ conversation, selection, preferences, workMode, ultraMode, botRuntime, fusion, mcpTools = [] }) {
+    const sidekickModel = fusion?.role === 'lead'
+      ? this.registry.resolve(fusion.sidekick.modelId)?.model
+      : null;
     const providerContext = {
       model: selection.model,
       conversation,
@@ -117,7 +105,7 @@ export const contextMethods = {
         botId: botRuntime?.bot.id ?? null,
       }),
     });
-    const coreTools = CLIENT_TOOLS
+    const coreTools = configureGenerationTools(CLIENT_TOOLS, preferences.aivax)
       .filter((tool) => workMode !== 'plan' || PLAN_TOOL_NAMES.has(tool.name))
       .filter((tool) => !['memory_search', 'memory_write', 'memory_delete'].includes(tool.name) || (
         preferences.aivax?.connected
@@ -131,16 +119,6 @@ export const contextMethods = {
         preferences.aivax?.connected
         && preferences.aivax.semanticGrepCollectionId
         && preferences.aivax.semanticGrepDirectories?.length > 0
-      ))
-      .filter((tool) => tool.name !== 'generate_image' || (
-        preferences.aivax?.connected
-        && preferences.aivax.imageGenerationEnabled
-        && preferences.aivax.imageGenerationModel
-      ))
-      .filter((tool) => tool.name !== 'generate_audio' || (
-        preferences.aivax?.connected
-        && preferences.aivax.audioGenerationEnabled
-        && preferences.aivax.audioGenerationModel
       ))
       .filter((tool) => tool.name !== 'read_media_file' || (
         selection.model.capabilities?.images
@@ -164,25 +142,33 @@ export const contextMethods = {
         'bots_activate',
       ].includes(tool.name))
       .filter((tool) => (
-        !['chat_spawn_subagent', 'invoke_specialized_agent'].includes(tool.name)
+        tool.name !== 'chat_spawn_subagent'
         || (
           (!conversation.isSubagent || conversation.specializedAgent)
           && !conversation.isSideChat
           && !fusion
         )
       ))
+      .filter((tool) => (
+        tool.name !== 'invoke_specialized_agent'
+        || (
+          (!conversation.isSubagent || conversation.specializedAgent)
+          && !conversation.isSideChat
+        )
+      ))
       .filter((tool) => tool.name !== 'invoke_specialized_agent' || specializedAgentsAvailable)
       .filter((tool) => tool.name !== 'chat_create_thread' || !fusion)
       .filter((tool) => tool.name !== 'dispatch_sidekick' || fusion?.role === 'lead')
-      .filter((tool) => tool.name !== 'ask_question' || fusion?.role !== 'sidekick')
+      .filter((tool) => fusion?.role !== 'sidekick' || !['ask_question', 'sleep_semaphore'].includes(tool.name))
+      .map((tool) => fusion?.role === 'lead' ? withFusionOptions(tool, sidekickModel) : tool)
       .filter((tool) => tool.name !== 'ultra_set_context' || (
-        latestUser?.ultraMode && !fusion && conversation.conversationType === 'thread'
+        ultraMode && !fusion && conversation.conversationType === 'thread'
       ));
     if (conversation.isQuickChat && workMode !== 'plan') coreTools.push(setDirectoryTool);
     const extensionTools = [
       ...(rubberDuckMode ? [] : botRuntime?.tools ?? []),
       ...providerTools.map((tool) => ({ ...tool, providerTool: true })),
-      ...mcpRuntime.tools,
+      ...mcpTools,
     ];
     const composedTools = composeToolsWithPlugins(
       coreTools,
@@ -190,10 +176,73 @@ export const contextMethods = {
       extensionTools,
     );
     const toolNames = new Set();
-    const uniqueTools = composedTools.filter((tool) => {
+    return composedTools.filter((tool) => {
       if (toolNames.has(tool.name)) return false;
       toolNames.add(tool.name);
       return true;
+    });
+  },
+
+  async planningContext(conversation, signal, { ultraMode, workMode, model = conversation.model }) {
+    signal.throwIfAborted();
+    const workspacePath = conversation.projectPath;
+    const preferences = this.getPreferences();
+    const botRuntime = conversation.isBot ? this.getBotRuntimeContext(conversation.id) : null;
+    const botId = botRuntime?.bot.id ?? null;
+    const selection = this.registry.resolve(model);
+    const [tools, servers] = await Promise.all([
+      selection ? this.contextTools({
+        conversation,
+        selection,
+        preferences,
+        workMode,
+        ultraMode,
+        botRuntime,
+        fusion: this.resolveFusion(conversation),
+      }) : [],
+      workMode !== 'plan' && this.mcpManager
+        ? this.mcpManager.planningCatalog(workspacePath, signal, botId)
+        : [],
+    ]);
+    signal.throwIfAborted();
+    return resolvePlanningContext({
+      workspacePath,
+      ...this.getPluginContext({ conversationId: conversation.id, workspacePath, botId }),
+      bot: botRuntime?.bot,
+      tuning: preferences.tuning,
+    }, tools, servers);
+  },
+
+  async contextUsage({ conversationId, model, contextLimit = null }) {
+    const conversation = getConversation(conversationId);
+    if (!conversation) throw new Error('Conversation not found.');
+    const selection = this.registry.resolve(model || conversation.model);
+    if (!selection) throw new Error('The selected model is no longer configured.');
+
+    const messages = toModelMessages(conversation.id, {
+      capabilities: selection.model.capabilities,
+    });
+    const preferences = this.getPreferences();
+    const latestUser = getLatestMessage(conversation.id, { role: 'user' });
+    const workMode = latestUser?.workMode ?? null;
+    const permissionMode = latestUser?.permissionMode ?? preferences.defaultPermissionMode ?? 'approve_for_me';
+    const botRuntime = conversation.isBot ? this.getBotRuntimeContext(conversation.id) : null;
+    const fusion = this.resolveFusion(conversation);
+    const mcpRuntime = workMode === 'plan' || !this.mcpManager
+      ? { tools: [], instructions: [] }
+      : botRuntime
+        ? this.mcpManager.runtimeForBot(conversation.projectPath, botRuntime.bot.id)
+        : this.mcpManager.runtimeForWorkspace(conversation.projectPath);
+    const rubberDuckMode = conversation.conversationType === 'rubber_duck';
+    const uniqueTools = await this.contextTools({
+      conversation,
+      selection,
+      preferences,
+      workMode,
+      ultraMode: latestUser?.ultraMode,
+      botRuntime,
+      fusion,
+      mcpTools: mcpRuntime.tools,
     });
     const tools = decorateToolsForInvocation(
       preferences.tuning.passiveToolGroups && workMode !== 'plan' && !rubberDuckMode
@@ -608,6 +657,17 @@ export const contextMethods = {
         || Math.ceil(checkpoint.length / 4);
       const inputTokens = compressionUsage?.inputTokens
         ?? Math.ceil(JSON.stringify(successfulCompressionMessages).length / 4);
+      // 2026-12-26: Model-generated checkpoints consume model tokens that are not part of the
+      // original message turns, so record that usage separately as Harness without re-counting messages.
+      if (compressionUsage) {
+        insertInferenceUsage({
+          type: 'auxiliary',
+          model: selection.model.id,
+          projectPath: conversation.projectPath,
+          conversationId: conversation.id,
+          usage: compressionUsage,
+        });
+      }
       const snapshots = getCheckpointSnapshots(conversation.id);
       try {
         const snapshot = await saveCompactionSnapshot(

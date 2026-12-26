@@ -65,11 +65,22 @@ function LongTextDialog({ label, value, language, placeholder, onApply, onClose 
   draftRef.current = draft;
   const dialogRef = useRef(null);
   const editorHostRef = useRef(null);
+  // 2026-12-26: Escape can surface as both a keydown (from the Monaco
+  // editor) and the native dialog `cancel` event. Only the first close
+  // request may prompt or close, so a single gesture never asks twice.
+  const closeRequestedRef = useRef(false);
   const dirty = draft !== value;
 
   useEffect(() => {
     const opener = document.activeElement;
-    return () => opener?.isConnected && opener.focus();
+    const dialog = dialogRef.current;
+    // A native modal dialog stacks above any parent native dialogs
+    // (e.g. bot and routine editors) without a z-index.
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (opener?.isConnected) opener.focus();
+    };
   }, []);
 
   useEffect(() => {
@@ -108,7 +119,9 @@ function LongTextDialog({ label, value, language, placeholder, onApply, onClose 
   }, [label, language, placeholder]);
 
   function requestClose() {
+    if (closeRequestedRef.current) return;
     if (dirty && !window.confirm(`Discard changes to "${label}"?`)) return;
+    closeRequestedRef.current = true;
     onClose();
   }
 
@@ -138,36 +151,44 @@ function LongTextDialog({ label, value, language, placeholder, onApply, onClose 
 
   return (
     <Overlay
-      className="dialog-backdrop long-text-backdrop"
+      as="dialog"
+      ref={dialogRef}
+      className="long-text-dialog"
+      aria-labelledby="long-text-title"
+      onKeyDown={handleKeyDown}
+      onCancel={(event) => {
+        // The native `cancel` event fires only on the topmost dialog, so
+        // preventing it keeps Escape to this level; the dialog stays open
+        // until a discard is confirmed in requestClose.
+        event.preventDefault();
+        requestClose();
+      }}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) requestClose();
+        // Backdrop clicks target the dialog element, but so do clicks on
+        // its padding and grid gaps. Only a press outside the dialog box
+        // is an outside dismissal (2026-12-26).
+        const rect = event.currentTarget.getBoundingClientRect();
+        const outside = event.clientX < rect.left || event.clientX > rect.right
+          || event.clientY < rect.top || event.clientY > rect.bottom;
+        if (outside) requestClose();
       }}
     >
-      <section
-        ref={dialogRef}
-        className="long-text-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="long-text-title"
-        onKeyDown={handleKeyDown}
-      >
-        <header className="dialog-header">
-          <h2 id="long-text-title">{label}</h2>
-          <button className="icon-button tiny" type="button" aria-label="Close editor" onClick={requestClose}>
-            <X size={16} />
-          </button>
-        </header>
-        <div className="long-text-surface">
-          <div ref={editorHostRef} className="long-text-editor" />
+      <header className="dialog-header">
+        <h2 id="long-text-title">{label}</h2>
+        <button className="icon-button tiny" type="button" aria-label="Close editor" onClick={requestClose}>
+          <X size={16} />
+        </button>
+      </header>
+      <div className="long-text-surface">
+        <div ref={editorHostRef} className="long-text-editor" />
+      </div>
+      <footer className="dialog-footer">
+        <span>Ctrl+M toggles Tab focus · Ctrl+S applies</span>
+        <div>
+          <button className="button" type="button" onClick={requestClose}>Cancel</button>
+          <button className="button primary" type="button" disabled={!dirty} onClick={() => onApply(draft)}>Apply</button>
         </div>
-        <footer className="dialog-footer">
-          <span>Ctrl+M toggles Tab focus · Ctrl+S applies</span>
-          <div>
-            <button className="button" type="button" onClick={requestClose}>Cancel</button>
-            <button className="button primary" type="button" disabled={!dirty} onClick={() => onApply(draft)}>Apply</button>
-          </div>
-        </footer>
-      </section>
+      </footer>
     </Overlay>
   );
 }

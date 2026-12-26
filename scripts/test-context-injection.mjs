@@ -637,7 +637,7 @@ try {
   }
   assert.ok(!/\bUltra\b/i.test(baseInstructions), 'Base instructions must not depend on Ultra mode terminology');
   for (const basePolicyMarker of [
-    'treat conversational wording such as “can you,” “I want to,” or “help me” as an instruction to do the work',
+    'treat conversational wording such as "can you," "I want to," or "help me" as an instruction to do the work',
     'complete all safe, authorized, independent work that can make the decision concrete and reviewable',
     'name the exact file, quote the relevant rule, and briefly explain how it applies',
     "By default, execute the user's requested task directly",
@@ -749,6 +749,48 @@ try {
     assert.ok(!defaultVerbosityContext.includes(highVerbosity.trim()));
   }
 
+  const userBlock = [
+    '# User',
+    '- User name is John McAffee',
+    '- User profession is IT Developer',
+    '- User lives in United Kingdom',
+    '- User preferred language is English',
+  ].join('\n');
+  const userContext = await resolveDynamicContext({
+    workspacePath: root,
+    tuning: {
+      userName: '  John McAffee  ',
+      userProfession: 'IT Developer',
+      userLocation: '\tUnited Kingdom\n',
+      userPreferredLanguage: 'English',
+    },
+  });
+  assert.ok(userContext.includes(userBlock));
+  assert.equal(userContext.split('# User').length - 1, 1);
+
+  const partialUserBlock = await resolveDynamicContext({
+    workspacePath: root,
+    tuning: {
+      userName: ' \t\n ',
+      userProfession: null,
+      userLocation: 'Brazil',
+      userPreferredLanguage: '',
+    },
+  });
+  assert.ok(partialUserBlock.includes('# User\n- User lives in Brazil'));
+  assert.ok(!partialUserBlock.includes('User name is'));
+  assert.ok(!partialUserBlock.includes('User profession is'));
+  assert.ok(!partialUserBlock.includes('User preferred language is'));
+
+  for (const tuning of [
+    undefined,
+    {},
+    { userName: '', userProfession: ' \t\n ', userLocation: null, userPreferredLanguage: undefined },
+  ]) {
+    const userlessContext = await resolveDynamicContext({ workspacePath: root, tuning });
+    assert.ok(!userlessContext.includes('# User\n'));
+  }
+
   for (const [verbosity, prompt] of Object.entries({
     low: lowVerbosity,
     medium: mediumVerbosity,
@@ -774,6 +816,14 @@ try {
   assert.ok(!quickChatVerbosityContext.includes(mediumVerbosity.trim()));
   assert.ok(!quickChatVerbosityContext.includes('on your own initiative'));
   assert.ok(!quickChatVerbosityContext.includes('<quick_chat_user_instructions>'));
+  assert.ok(!quickChatVerbosityContext.includes('# User\n'));
+
+  const quickChatUserContext = await resolveDynamicContext({
+    quickChat: true,
+    tuning: { userName: ' John McAffee ', userLocation: null, userProfession: '   ' },
+  });
+  assert.ok(quickChatUserContext.includes('# User\n- User name is John McAffee'));
+  assert.ok(!quickChatUserContext.includes('User profession is'));
 
   const quickChatCustomContext = await resolveDynamicContext({
     quickChat: true,
@@ -1091,22 +1141,50 @@ try {
   for (const requirement of [
     '<fusion_mode role="lead">',
     'dispatch_sidekick',
-    'Do not delegate exploration that decides the plan',
-    'disjoint file scopes',
-    'milestones that each end in a state you can verify yourself',
-    'Authorize only the current milestone',
-    'Size milestones by risk',
-    'Do not micromanage individual edits',
-    'Make pointwise adjustments yourself',
-    'send the next milestone to the same sidekick thread with chat_send_prompt',
-    'Do not redo the sidekick\'s work',
-    'only after repeated failure',
-    'Do not ask them for diffs',
-    'Be skeptical of sidekick work',
-    'Permissions come from you',
+    'Do not delegate the discovery or design that decides the plan',
+    'Delegate outcomes, not keystrokes',
+    'the whole outcome the sidekick can finish alone',
+    'self-reviews, validates, fixes, and retests until the acceptance criteria hold',
+    'Add a checkpoint only when risk, irreversibility, or an open decision',
+    'scope in files or systems, decisions already made, constraints, acceptance criteria with the checks that prove them',
+    'Delegate execution by default',
+    'call dispatch_sidekick before the first edit',
+    'If you know the fix, put it in the brief',
+    'Judge the whole task, not each edit',
+    'only if the entire task is trivial',
+    'delegation is unavailable, or the sidekick has repeatedly failed',
+    'continue that thread with chat_send_prompt',
+    'disjoint scopes',
+    'Specialized agents remain available through invoke_specialized_agent',
+    'a specialized agent is not a sidekick and does not receive a sidekick time budget',
+    'Set time_budget_seconds on dispatch_sidekick to fit the outcome',
+    'an integer from 1 to 86400 (24 hours), default 300',
+    'elapsed wall clock including waits',
+    'independently for each worker',
+    'Reports and budget expiries arrive automatically; do not poll',
+    'the run is interrupted',
+    'resume that idle sidekick with chat_send_prompt and a fresh time_budget_seconds',
+    'instead of renewing blindly',
+    'does not roll back edits or guarantee that external processes stopped',
+    'Verify by risk, not by repetition',
+    'Recheck or rerun where risk, integration, or doubtful evidence warrants it',
+    'Steer a sidekick that is still running without time_budget_seconds or low_priority',
+    'A report is a claim',
+    'they cannot ask the user',
     'chat_approve_tool_call',
   ]) {
     assert.ok(leadContext.includes(requirement), `Fusion lead context is missing: ${requirement}`);
+  }
+  for (const retired of [
+    'Authorize only the current milestone',
+    'Size milestones by risk',
+    'Do not micromanage individual edits',
+    'send the next milestone to the same sidekick thread with chat_send_prompt',
+    'Do not redo the sidekick\'s work',
+    'Do not ask them for diffs',
+    'without rerunning checks the sidekick already ran',
+  ]) {
+    assert.ok(!leadContext.includes(retired), `Fusion lead context kept retired milestone wording: ${retired}`);
   }
   assert.ok(!leadContext.includes(mainDelegationMarker));
   assert.ok(!leadContext.includes('<work_mode mode="ultra"'));
@@ -1124,13 +1202,18 @@ try {
     'You are the Fusion lead in Ultra mode',
     'skepticism toward sidekick work to its maximum',
     'Review every delegated change adversarially',
-    'smaller milestones than usual',
-    'Still do not execute the milestones yourself',
+    'Delegate execution as autonomous outcomes',
+    'add an explicit checkpoint only where risk, irreversibility, or an open decision justifies the round trip',
+    'Still do not execute the delegated work yourself',
     'Do not invent requirements',
     'Ultra mode is incompatible with Plan mode',
   ]) {
     assert.ok(ultraLeadBlock.includes(requirement), `Ultra Fusion context is missing: ${requirement}`);
   }
+  assert.ok(
+    !ultraLeadBlock.includes('smaller milestones than usual'),
+    'Ultra Fusion lead must not keep the retired smaller-milestones contract',
+  );
   for (const teamMarker of ['chat_spawn_subagent', 'Commission independent critics', 'Personally implement']) {
     assert.ok(!ultraLeadBlock.includes(teamMarker), `Ultra Fusion context leaked team orchestration: ${teamMarker}`);
   }
@@ -1144,13 +1227,22 @@ try {
   });
   for (const requirement of [
     '<fusion_mode role="sidekick">',
-    'Execute only the milestone the lead authorized',
+    'Own the brief end to end',
+    'execute it, self-review what you produced, run the validation it requires, fix what fails, and retest until the acceptance criteria hold',
+    'Keep working while that loop makes progress instead of checking in',
     'Do not expand scope',
+    'Escalate only real uncertainty, a blocker you cannot resolve, or a permission need',
     'cannot ask the user questions',
+    'No routine progress reports or chatter',
+    'Report only results that actually happened',
     'Do not include diffs',
   ]) {
     assert.ok(sidekickContext.includes(requirement), `Fusion sidekick context is missing: ${requirement}`);
   }
+  assert.ok(
+    !sidekickContext.includes('Execute only the milestone the lead authorized'),
+    'Fusion sidekick must not keep the retired milestone-only contract',
+  );
   assert.ok(!sidekickContext.includes('<fusion_mode role="lead">'));
   assert.ok(!sidekickContext.includes('<work_mode mode="ultra"'));
 

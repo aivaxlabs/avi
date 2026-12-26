@@ -165,6 +165,7 @@ export const goalMethods = {
     attachments = [],
     ultraMode = false,
     sendInitialPrompt = false,
+    userInitiated = false,
     tokenLimit = null,
     timeLimitMs = null,
   }) {
@@ -184,7 +185,7 @@ export const goalMethods = {
     const waitForScout = sendInitialPrompt && ultraMode && conversation.conversationType === 'thread'
       && this.getPreferences().defaultModels?.auxiliary?.modelId;
     const preparedSpecification = sendInitialPrompt && !waitForScout
-      ? await this.prepareInitialPrompt(conversation, normalizedSpecification, { improveGoal: true, ultraMode })
+      ? await this.prepareInitialPrompt(conversation, normalizedSpecification, { improveGoal: true, ultraMode, executionModel: model })
       : normalizedSpecification;
 
     const now = new Date().toISOString();
@@ -242,26 +243,29 @@ export const goalMethods = {
       workMode: 'goal',
       goalId: goal.id,
       ultraMode,
+      userInitiated,
       project,
     });
     return { ...result, goal: getGoal(goal.id) };
   },
 
-  async preparePursuit(conversation, model, signal) {
+  async preparePursuit(conversation, model, signal, scout) {
     const { id: conversationId, goal } = conversation;
     const saved = getPursuitScout(goal);
     if (saved) return { minimumCommitment: goal.specification, creativeBrief: saved.brief };
 
     const pending = goal.revision === 1 && getUltraState(conversationId).pendingGoalId === goal.id;
     const request = pending || goal.revision > 1 ? goal.specification : getGoalRequest(goal)?.content || goal.specification;
+    signal.throwIfAborted();
     const [specification, brief] = await Promise.all([
       pending ? this.prepareInitialPrompt(conversation, request, {
         improveGoal: true,
         ultraMode: true,
         initialGoalId: goal.id,
+        planningContext: scout?.planningContext,
         signal,
       }) : goal.specification,
-      this.generateCreativeBrief(conversation, request, model, signal),
+      this.generateCreativeBrief(conversation, request, model, signal, scout),
     ]);
     signal.throwIfAborted();
     const current = getGoalForConversation(conversationId);
@@ -533,6 +537,7 @@ export const goalMethods = {
       permissionMode: current?.permissionMode ?? 'approve_for_me',
       workMode: current?.workMode ?? null,
       ultraMode: current?.ultraMode ?? false,
+      sidekickBudget: current?.sidekickBudget,
       goalId: current?.goalId ?? null,
     });
     return true;

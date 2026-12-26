@@ -169,6 +169,7 @@ import { BotManager } from './bot-manager.js';
 import { QuickChatRunner } from './quick-chat-runner.js';
 import { removeProviderDefaultModels, validateDefaultModels } from './default-models.js';
 import { CLIENT_TOOLS, stopConversationTerminals } from './client-tools.js';
+import { imageReferenceLimit } from './tools/media-models.js';
 import { clearTemporaryStorage, getTemporaryStorage } from './temporary-storage.js';
 import { getFaviconDataUrl } from './favicons.js';
 import {
@@ -1963,14 +1964,18 @@ function registerIpc() {
       requestAivax('/api/v1/information/speech-models.json', { responseType: 'array' }),
     ]);
     return {
-      image: imageModels.map((model) => ({
-        name: model.name,
-        displayName: model.displayName ?? model.name,
-        description: model.description ?? '',
-        pricingDescription: model.pricingDescription ?? '',
-        releaseDate: model.releaseDate ?? null,
-        referenceImages: Array.isArray(model.flags) && model.flags.includes('AllowReferenceImage'),
-      })),
+      image: imageModels.map((model) => {
+        const maxReferenceImages = imageReferenceLimit(model);
+        return {
+          name: model.name,
+          displayName: model.displayName ?? model.name,
+          description: model.description ?? '',
+          pricingDescription: model.pricingDescription ?? '',
+          releaseDate: model.releaseDate ?? null,
+          referenceImages: maxReferenceImages > 0,
+          maxReferenceImages,
+        };
+      }),
       audio: audioModels.map((model) => ({
         name: model.name,
         displayName: model.displayName ?? model.name,
@@ -2580,6 +2585,40 @@ function registerIpc() {
   let overviewSequence = 0;
   const pendingOverviews = new Map();
   const inFlightOverviews = new Map();
+  // 2026-12-26: catalog + configuredModels are shared by Overview and thread
+  // cost so both use the same public pricing source (6h cache, singleflight).
+  const getConfiguredModels = () => Object.fromEntries(
+    providerRegistry.listModels().map((model) => [model.id, {
+      id: model.id,
+      modelId: model.modelId ?? model.id,
+      providerId: model.providerId,
+    }]),
+  );
+  const getModelCatalog = async () => {
+    if (Date.now() >= aivaxModelCatalogExpiresAt) {
+      aivaxModelCatalogRequest ??= requestAivax('/api/v1/information/models.json', {
+        accessToken: null,
+        responseType: 'array',
+      })
+        .then((providers) => {
+          aivaxModelCatalog = providers.flatMap((provider) => (
+            Array.isArray(provider?.models) ? provider.models : []
+          ));
+          aivaxModelCatalogExpiresAt = Date.now() + 6 * 60 * 60_000;
+        })
+        .catch((error) => {
+          aivaxModelCatalogExpiresAt = Date.now() + 60_000;
+          traceError('orchestration.model-pricing-error', {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        })
+        .finally(() => {
+          aivaxModelCatalogRequest = null;
+        });
+      await aivaxModelCatalogRequest;
+    }
+    return aivaxModelCatalog;
+  };
   const runOverviewAggregation = (payload) => {
     const key = JSON.stringify({
       databasePath: payload.databasePath,
@@ -2587,6 +2626,8 @@ function registerIpc() {
       days: payload.days,
       from: payload.range?.from ?? null,
       to: payload.range?.to ?? null,
+      conversationId: payload.conversationId ?? null,
+      costOnly: payload.costOnly === true,
     });
     const inFlight = inFlightOverviews.get(key);
     if (inFlight) return inFlight;
@@ -2627,40 +2668,12 @@ function registerIpc() {
     return task;
   };
   applicationIpc.handle('orchestration:overview', async (_event, range = {}) => {
-    if (Date.now() >= aivaxModelCatalogExpiresAt) {
-      aivaxModelCatalogRequest ??= requestAivax('/api/v1/information/models.json', {
-        accessToken: null,
-        responseType: 'array',
-      })
-        .then((providers) => {
-          aivaxModelCatalog = providers.flatMap((provider) => (
-            Array.isArray(provider?.models) ? provider.models : []
-          ));
-          aivaxModelCatalogExpiresAt = Date.now() + 6 * 60 * 60_000;
-        })
-        .catch((error) => {
-          traceError('orchestration.model-pricing-error', {
-            error: error instanceof Error ? error.message : String(error),
-          });
-        })
-        .finally(() => {
-          aivaxModelCatalogRequest = null;
-        });
-      await aivaxModelCatalogRequest;
-    }
-
-    const configuredModels = Object.fromEntries(
-      providerRegistry.listModels().map((model) => [model.id, {
-        id: model.id,
-        modelId: model.modelId ?? model.id,
-        providerId: model.providerId,
-      }]),
-    );
+    const modelCatalog = await getModelCatalog();
     return runOverviewAggregation({
       databasePath: profilePaths().database,
       range: range ?? {},
-      configuredModels,
-      modelCatalog: aivaxModelCatalog,
+      configuredModels: getConfiguredModels(),
+      modelCatalog,
       now: Date.now(),
     });
   });
@@ -3097,8 +3110,16 @@ function registerIpc() {
   applicationIpc.handle('chat:statistics', async (_event, payload) => {
     const conversation = getConversation(payload?.conversationId);
     if (!conversation) throw new Error('Conversation not found.');
-    const { buildThreadStatistics } = await import('./thread-statistics.js');
-    return buildThreadStatistics(getMessages(conversation.id));
+    const costOnly = payload?.costOnly === true;
+    const modelCatalog = await getModelCatalog();
+    return runOverviewAggregation({
+      kind: 'thread-statistics',
+      databasePath: profilePaths().database,
+      conversationId: conversation.id,
+      costOnly,
+      configuredModels: getConfiguredModels(),
+      modelCatalog,
+    });
   });
   applicationIpc.handle('chat:compress-quick', (_event, payload) => chatRunner.compressQuick({
     conversationId: payload?.conversationId,
@@ -3162,7 +3183,7 @@ function registerIpc() {
       if (files.reduce((total, file) => total + file.agentDiff.length, 0) > 128_000) {
         throw new Error('Staged changes are too large to generate a commit message.');
       }
-      return chatRunner.createCommitPlan({ model: payload.model, repository: { ...index, files }, messageOnly: true });
+      return chatRunner.createCommitPlan({ model: payload.model, repository: { ...index, files }, messageOnly: true, conversationId: payload.conversationId });
     }
     const review = await reviewGitWorkspace(projectPath, payload.repositoryPath);
     const repository = review.repositories.find((item) => item.path === payload.repositoryPath);
@@ -3170,7 +3191,7 @@ function registerIpc() {
     if (!repository.commitPlanAvailable) {
       throw new Error('This repository is too large to create a safe commit plan.');
     }
-    return chatRunner.createCommitPlan({ model: payload.model, repository });
+    return chatRunner.createCommitPlan({ model: payload.model, repository, conversationId: payload.conversationId });
   });
   applicationIpc.handle('git-review:commit', (_event, payload = {}) => {
     const projectPath = resolveGitReviewProject(payload);
@@ -3188,6 +3209,7 @@ function registerIpc() {
     const result = await chatRunner.startGoal({
       ...payload,
       sendInitialPrompt: true,
+      userInitiated: true,
     });
     return {
       ...result,

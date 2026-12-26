@@ -1,3 +1,5 @@
+import { buildThreadCost } from './model-pricing.js';
+
 function finite(value) {
   return Number.isFinite(Number(value)) ? Number(value) : 0;
 }
@@ -10,7 +12,10 @@ function percentiles(values) {
   return { p50: rank(0.5), p95: rank(0.95), p99: rank(0.99), samples: sorted.length };
 }
 
-export function buildThreadStatistics(messages = []) {
+export function buildThreadStatistics(messages = [], options = {}) {
+  const cost = buildThreadCost(messages, options);
+  if (options.costOnly) return { cost };
+
   const requests = [];
   const tokens = {
     input: 0,
@@ -22,7 +27,7 @@ export function buildThreadStatistics(messages = []) {
   const tools = { calls: 0, invocationErrors: 0, otherErrors: 0 };
 
   for (const message of messages) {
-    if (message.role !== 'assistant') continue;
+    if (message.role !== 'assistant' || (message.category && message.category !== 'mainThread')) continue;
     const usage = message.usage ?? {};
     const inputTokens = finite(usage.inputTokens);
     const outputTokens = finite(usage.outputTokens);
@@ -68,5 +73,6 @@ export function buildThreadStatistics(messages = []) {
       errors: requests.filter((request) => request.error).length,
     },
     tools,
+    cost,
   };
 }

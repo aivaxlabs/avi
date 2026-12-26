@@ -3,6 +3,13 @@
 ## [Canary]
 
 ### Added
+- **Chat costs** — Hover over a chat in the sidebar to see its total estimated token cost using Overview model prices. **Context usage → Stats** breaks it down by Main thread, Sub-agents and Harness and shows how many responses could be priced.
+- **Advanced Settings** — Chat completions providers and models open a dialog with two response-parsing options: use a single reasoning field to prevent repeated text, and independently recover invalid tool arguments caused by duplicate entries in one streaming event. Both options are off by default. Models can override or inherit each provider setting.
+- **User details** — optional free-text name, profession, location, and preferred language fields under **Settings → Personalization → Personality**. Avi adds only non-whitespace values as a `# User` system-context block in chats and Quick Chat. The settings recommend open values and avoiding sensitive data.
+- **Sub-agents panel** — a badge beside each name distinguishes regular sub-agents, Fusion sidekicks, specialized agents, and both roles in a Rubber Duck review. The **Failed** status now appears in red.
+- **Specialized agents in Fusion** — a Fusion lead can now invoke specialized agents alongside dispatching sidekicks. The specialized agent runs its own model and instructions and is not treated as a sidekick.
+- **Fusion reasoning effort** — the lead can choose a supported reasoning level for each sidekick based on task complexity. The router setting remains the default.
+- **Fusion sidekick budgets** — the lead can set a time limit of up to 24 hours per assignment (five minutes by default). Sidekicks validate and fix their work independently. On expiry, Avi interrupts that sidekick and notifies the lead, which can review, redirect or resume the same thread.
 - **File edits** — `replace_file` replaces one unique match, and `write_file` can append text with `mode: "append"`. `multi_replace_file` remains the default for focused edits.
 - **Computer Use scripts** — group desktop actions in one isolated JavaScript call. On Windows, target accessible controls by role or capture a single window. Existing monitor actions remain available on Windows, macOS and Linux.
 - **Delayed prompts** — choose `/delay` in the composer to schedule a prompt from 3 minutes to 12 hours ahead. Under **Delayed**, follow the countdown, send now, snooze for another 3, 5 or 10 minutes, edit or cancel.
@@ -24,21 +31,34 @@
 - **Message asides** — open Markdown details from a reply or table in the auxiliary panel. Each message resolves its own IDs, and copied Markdown includes the details.
 
 ### Changed
+- **Memory search** — `memory_search` now accepts `detailed: "off" | "on"` (default `"off"`, legacy boolean `true` still works as `"on"`). Off searches the top 50 memories with references and returns the AIVAX summary text; on returns the top 20 unsummarized memories as JSON. Tool-output truncation follows the mode: 5,000 estimated tokens off, 8,000 on.
+- **File search** — `file_search` now always returns an AIVAX summary of the matches first, followed by the file list, and its tool output is forcibly truncated at 6,000 characters.
+- **Bot editor** — horizontal tabs group profile, model, schedule, instructions, MCP servers and advanced actions. Profiles now support a two-line description and seven additional colors. Edit each routine’s instructions and interval separately. Removed the file shortcuts, working-folder picker and MCP configuration path from this dialog. Open the bot data directory from **Advanced**. See [Bots](docs/Bots.md).
+- **Bots sidebar** — the **Bots** header now has one menu with **New bot**, **Snooze**, and **Show inactive bots**. Inactive bots are hidden by default; enable **Show inactive bots** to see them dimmed. See [Bots](docs/Bots.md).
+- **Fusion** — leads are now instructed to delegate nontrivial implementation before the first edit, even when they already know the fix or each individual edit is small.
+- **AIVAX media generation** — compare prices and capabilities in **Settings → AIVAX Features → Media** and choose which image and speech models agents may use. Existing selections are preserved. Agents can request image dimensions, supply references up to each model’s limit and optionally specify a supported voice.
 - **Model routers** — when a provider reports `plan_allowance_exhausted`, fallback and round-robin routers immediately try the next available model and skip the affected model for 10 minutes.
 - **Chat errors** — regular and bot chats show the error type, message and retry count. **Show details** reveals the full JSON. Focused bot chats group identical consecutive failures and keep **Try again** below the alert.
 - **Tool metadata** — tool schemas now name the invocation goal and approval classification `invocation_goal` and `requires_human_approval` instead of using leading underscores. When a tool already declares one of those names, Avi assigns that tool an alternate metadata name instead of overwriting the tool’s property. Calls that omit them or send conflicting values are still rejected.
 - **Terminal** — `read_terminal_output` shows the terminal ID, elapsed time and status or exit code on one line. `--- terminal output ---` separates this header from the output received so far.
 - **Composer** — selected mentions, workflows and skills stay highlighted in your text instead of appearing as attachments. Backspace removes a whole reference. The model receives the resolved context separately.
 - **Files** — diffs opened from chat or the file tree now use the Git Review viewer with old and new line numbers, expandable context and a change map.
-- **Pursuit** — the Goal sets the minimum commitment. In parallel, a Creative Scout uses one extra tool-free Auxiliary model call to propose an English brief. Ultra uses it to plan the work, and each reflection revisits the vision against the latest result without turning ideas into requirements.
+- **Planning context** — Goal preparation, Ultra and Pursuit now see applicable instructions, the full skills and workflows catalog, and tool names and descriptions. Avi connects enabled passive MCP servers to discover their tools without granting planners access to call them.
+- **Pursuit** — the Goal sets the minimum commitment. In parallel, the Creative Scout uses the same read-only search and inspection tools as the Ultra scout to propose an English brief. Ultra uses it to plan the work, and each reflection revisits the vision against the latest result without turning ideas into requirements.
 - **OpenCode** — the model list now shows provider names instead of internal IDs.
+- **Pending questions and tool approvals** — sending a message from the composer while Avi waits for a structured answer or a tool approval cancels that request and sends your message immediately, instead of waiting for an answer or decision.
 - **File writes** — `write_file` now creates missing parent directories instead of failing, and tells the agent which directories it created.
 - **Ultra** — for open-ended tasks, two independent proposals and a comparison inform the scout map before execution, with or without a Goal. Reviews consider both correctness and the quality of the outcome, without making optional improvements mandatory.
 - **Resume queue** — the send arrow now sends all pending Steer messages together in order when the chat is stopped. Queue messages still run one at a time.
 - **Goal scope** — Avi adapts verification to the requested outcome and treats a review as a complete deliverable when no changes were requested.
 - **Proactive Activations** — reviews can wake a sleeping bot once without changing its schedule or clearing its pause. Global restrictions still apply. Reviews now look for new initiatives even when a routine covers the same topic, check each bot’s last five delivered suggestions to avoid repeats, and log why suggestions are rejected. Local diagnostics distinguish suggestions, queued work and chat delivery, and record why a review selected no bots when the model provides a recognized reason.
 
+- **Memory search detail** — `memory_search` now takes `detailed: "off" | "on"` (default `off`, legacy `true` still means `on`). Off searches the top 50 memories with `minScore` 0.2 and references, summarizes them, and returns the summary text under a 5,000-token output limit. On returns the top 20 unsummarized memories as JSON without references, under an 8,000-token output limit.
+
 ### Fixed
+- **Provider and model editors** — the **Custom JSON** and **Advanced Settings** buttons now align with the other controls on the right.
+- **Sub-agents** — agents that finish while you’re in another conversation now show **Finished** when you return, instead of **Failed**.
+- **Error toast** — Avi no longer shows the error toast when the same error is already displayed in the chat. Errors that never reach the transcript, such as automatic context compaction failures, still appear in the toast.
 - **Chat retries** — Avi now retries streamed provider overloads, gateway request timeouts, and stream read timeouts automatically when Avi manages retries.
 - **Chat history** — missing messages no longer crash the renderer during conversation updates.
 - **Tool validation** — chat tool execution now validates normalized arguments and exposes `invocation.tool.inputSchema` to interceptors using each tool's declared schema rather than the metadata-decorated model schema, fixing false `input.invocation_goal is required.` failures when models supply valid invocation metadata.
@@ -46,15 +66,22 @@
 - **Workspace links** — opening a review now selects files under their linked folder names without an external-file warning when the review uses the physical path.
 - **Edited files** — per-file counts and chat totals no longer include unchanged lines between separate edits.
 - **Bot settings** — reopening Work shows saved instructions and routines even for disabled bots. Saving instructions no longer rewrites the agenda, and the editor rejects stale drafts instead of overwriting newer edits.
+- **Long text editor** — opening it from a dialog (such as a bot routine) now appears above the dialog instead of behind it, and closing it returns focus to the field that opened it.
 - **Background checks** — `notify_me` now requests a local `[silence]` reply when a condition is unconfirmed, so an intentionally quiet check is not mistaken for a truncated response.
 - **Streaming** — Avi now retries requests automatically when a provider reports `smart_route_stream_commit_failure` during streaming.
 - **Truncated generations** — Avi retries a clean stream that ends after reasoning without an answer or tool call instead of treating the incomplete generation as a final error.
 - **Context recovery** — Avi also compacts the conversation and retries once when a provider reports `context_too_large` without an HTTP status during streaming.
 - **Ultra Goals** — replacing the initial request refreshes the map and automatically prepared specification. Avi retries an incomplete or echoed specification once and preserves manual edits.
 - **Tool calls** — Avi recognizes unambiguous invocation goals and approval flags without changing tool parameters or permissions. Missing, conflicting or invalid metadata is rejected.
+- **Chat opening** — opening a thread whose turn heavily rewrote large files no longer freezes the renderer while edit counts are computed for a summary that is not shown, and repeated visits reuse the cached counts.
 
 ### Tests
+- **Memory search** — `test:aivax` covers the `detailed` off/on v2 query payloads and summarized output; `test:quick-chat` covers per-mode tool-output truncation in live results and history.
+- **File search** — `test:aivax` covers the always-on v2 summary payload and summary-first output; `test:quick-chat` covers the 6,000-character forced truncation.
 - **Tool validation** — regression coverage now passes model arguments through the invocation parser before plugin validation, including an explicit `false` approval flag.
+- **File edits** — regression coverage asserts identical before/after pairs reuse the cached line range instead of recomputing the diff.
+- **Bot settings** — regression coverage opens the routine instructions editor inside the bot and routine dialogs and asserts it is topmost, focused, and restores focus when closed.
+- **Memory search** — `test:aivax` covers the summarized `detailed: "off"` request and result, the unsummarized `detailed: "on"` JSON, and the per-call 5,000/8,000-token truncation limits.
 
 ## [0.16.0] — 2026-12-13
 
@@ -77,6 +104,7 @@
 - **Code Map** — `/init` creates `AGENTS.CodeMap.md` for projects with code. It lists technologies, folder responsibilities, rules, and reusable helpers one item per line, followed by build, test, deployment, and agent references. When the map expires (30 days by default), the agent is prompted to suggest refreshing it.
 
 ### Changed
+- **Chat tool labels** — tool identifiers containing underscores, hyphens, or colons appear as readable names in chat activity without changing their identifiers, calls, or results.
 - **Default settings** — new profiles enable asynchronous memory hints, set the media limit to 20 MiB, allow 16 concurrent sub-agents and 32 parallel threads, keep Avi in the tray on close, show completion and question notifications, and enable sidebar transparency. Remote Control starts disabled. Conversation retention defaults are 30 days before archiving, 120 days from archiving to deletion, 7 days for disposable conversations, and 30 days for bot history. Existing saved preferences are preserved. See [Advanced settings](docs/Advanced%20settings.md), [Archive](docs/Archive.md), [Bots](docs/Bots.md), and [Remote control](docs/Remote%20control.md).
 - **Model slider** — edit models and reasoning efforts side by side, drag rows to reorder levels, and see duplicate or incomplete selections before saving.
 - **Git Review** — generating commit messages or commits now uses the configured auxiliary model, or the current chat model at its lowest supported reasoning effort.

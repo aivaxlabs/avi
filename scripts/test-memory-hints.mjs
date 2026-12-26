@@ -44,7 +44,7 @@ try {
         model,
         provider: {
           getContributions: () => ({ tools: [] }),
-          stream: async ({ messages, tools }) => {
+          stream: async ({ messages, tools, onEvent }) => {
             const hint = messages.some((message) => (
               typeof message.content === 'string' && message.content.includes('thread_type: memory_hint')
             ));
@@ -52,6 +52,7 @@ try {
             if (hint) {
               await new Promise((resolveHint) => { releaseHint = resolveHint; });
               if (failHints) throw new Error('Hint provider failed.');
+              onEvent({ type: 'usage', usage: { inputTokens: 12, outputTokens: 2 } });
               return { assistantContent: 'Nothing recorded.', continuation: [], toolCalls: [] };
             }
             return { assistantContent: 'Done.', continuation: [], toolCalls: [] };
@@ -111,6 +112,8 @@ try {
   releaseHint();
   await waitFor(() => requests.filter((request) => request.hint).length === 2, 'the coalesced task hint');
   assert.equal(getConversation(hintId), null);
+  const hintUsage = database.listInferenceUsage('2000', '2100');
+  assert.ok(hintUsage.some((entry) => entry.conversationId === source.id && entry.usage.inputTokens === 12));
   assert.match(requests.filter((request) => request.hint)[1].messages.at(-1).content, /trigger="task"/);
 
   failHints = true;

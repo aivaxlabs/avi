@@ -185,7 +185,7 @@ Every boolean setting is a toggle: `<input type="checkbox" className="toggle">` 
 
 ### Long text
 
-`LongTextField` (`src/renderer/components/LongTextField.jsx`) replaces textareas for instructions, JSON, and line-per-item lists. The field shows the content size ("12 lines", "Empty"); activating it opens a modal editor (Monaco, `language="avi-json"` for JSON or `plaintext`) with Cancel and Apply, Ctrl+S to apply, and a discard confirmation. Quick compose fields (commit message, review comment, annotation, inbox reply) stay textareas because they are typed and submitted in place.
+`LongTextField` (`src/renderer/components/LongTextField.jsx`) replaces textareas for instructions, JSON, and line-per-item lists. The field shows the content size ("12 lines", "Empty"); activating it opens a modal editor (Monaco, `language="avi-json"` for JSON or `plaintext`) with Cancel and Apply, Ctrl+S to apply, and a discard confirmation. The editor uses native `showModal()` so it opens above its parent dialog without a fixed `z-index`. Closing it returns focus to the field that opened it. Quick compose fields (commit message, review comment, annotation, inbox reply) stay textareas because they are typed and submitted in place.
 
 ### Menus, dialogs, and settings
 

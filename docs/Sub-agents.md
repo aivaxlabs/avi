@@ -18,7 +18,7 @@ Rules:
 
 When a sub-agent completes or fails, Avi automatically steers a `<subagent_report>` back to the parent.
 
-In a conversation that uses a [Fusion](Fusion.md) router, the lead uses `dispatch_sidekick` instead of `chat_spawn_subagent` and `chat_create_thread`, and every sub-agent runs the router's sidekick model. Sidekicks cannot call `ask_question`; they send questions, blockers, and permission needs to the lead.
+In a conversation that uses a [Fusion](Fusion.md) router, the lead uses `dispatch_sidekick` instead of `chat_spawn_subagent` and `chat_create_thread`, and every sidekick runs the router's sidekick model. The lead also keeps `invoke_specialized_agent`: a specialized agent it spawns runs its own model and instructions and is not a sidekick. Sidekicks cannot call `ask_question`; they send questions, blockers, and permission needs to the lead.
 
 ## Coordination tools
 
@@ -104,7 +104,9 @@ The supervisor's questions are answered by the subject agent in a separate inter
 
 ## UI and persistence
 
-The **Sub-agents** auxiliary tab shows working, finished, failed, or waiting status. Opening a parent lists its sub-agents and Rubber Ducks without loading their histories; selecting one loads its recent messages and fetches older pages as you scroll upward. Compact child-thread composers omit workspace and Git branch controls. These operational indicators continue updating while the panel is closed without re-rendering the main conversation for text-only sub-agent streaming updates. Sub-agent conversations are persisted as child threads in SQLite and appear in team context, but not in the normal Sidebar conversation list.
+The **Sub-agents** tab shows each agent’s role next to its name and its current status on the right. **Working** appears in green and **Failed** in red. The badge distinguishes a **Sub-agent**, Fusion **Sidekick**, or **Specialized Agent**. In a review, **Rubber-Duck Analyzer** asks the questions and **Rubber-Duck Subject** answers them.
+
+Returning to a conversation restores each agent’s latest saved status. A partial response alone does not indicate failure. Opening a parent lists its sub-agents and Rubber Ducks without loading their histories; selecting one loads its recent messages and fetches older pages as you scroll upward. Compact child-thread composers omit workspace and Git branch controls. These operational indicators continue updating while the panel is closed without re-rendering the main conversation for text-only sub-agent streaming updates. Sub-agent conversations are persisted as child threads in SQLite and appear in team context, but not in the normal Sidebar conversation list.
 
 Archiving or restoring a parent includes its descendants. Permanent parent deletion cascades to child threads. The default disposable-conversation retention policy deletes eligible sub-agent threads after one day.
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Message } from '../src/renderer/components/Message.jsx';
+import { StreamAccumulator } from '../src/main/streaming.js';
 import { answerTextFromTextualBlocks } from '../src/shared/textual-blocks.js';
 
 const renderMessage = (
@@ -55,12 +56,14 @@ const renderContent = (
   {
     createdAt = '2026-01-01T00:00:00.000Z',
     updatedAt = '2026-01-01T00:00:01.000Z',
+    status = 'completed',
+    runActive = false,
   } = {},
 ) => renderToStaticMarkup(createElement(Message, {
   message: {
     id: 'assistant-message',
     role: 'assistant',
-    status: 'completed',
+    status,
     content,
     segments,
     attachments: [],
@@ -72,12 +75,24 @@ const renderContent = (
   },
   modelName: 'Test model',
   workedMessages: [],
-  runActive: false,
+  runActive,
   questionPending: false,
   showContinuations: false,
   canRetry: false,
   canResume: false,
 }));
+
+for (const [initial, correction] of [['1', '2'], ['Não', 'Sim']]) {
+  const stream = new StreamAccumulator();
+  stream.apply({ type: 'reasoning', text: 'First' });
+  stream.apply({ type: 'content', text: initial });
+  stream.apply({ type: 'reasoning', text: 'Next' });
+  stream.apply({ type: 'content', text: correction });
+  stream.finish();
+  assert.equal(stream.content, `<think>First</think>${initial}\n<think>Next</think>${correction}`);
+  assert.equal(answerTextFromTextualBlocks(stream.content), correction);
+  assert.ok(!renderContent(stream.content, stream.segments).includes(`>${initial}${correction}<`));
+}
 
 const statusOnly = renderMessage(['**Inspecting the renderer flow**']);
 assert.match(statusOnly, /Inspecting the renderer flow/);
@@ -158,7 +173,37 @@ const toolGroup = (names, segments = []) => renderContent(
 );
 
 const threeTools = toolGroup(['foo_bar', 'daz_kaz', 'tool_name']);
-assert.match(threeTools, /class="thinking-label">Called foo_bar, daz_kaz, tool_name</);
+assert.match(threeTools, /class="thinking-swap">Called Foo bar, Daz kaz, Tool name</);
+
+const friendlyToolLabels = Object.entries({
+  write_in_terminal: 'Write in terminal',
+  'update-memory': 'Update memory',
+  internal_mcp_run_operation: 'Internal mcp run operation',
+  inspect_thread: 'Inspect thread',
+  'update-system': 'Update system',
+  write_file: 'Write file',
+  'esse:formato_aqui': 'Esse formato aqui',
+  'plugin-server:read-file_v2': 'Plugin server read file v2',
+  'Already readable': 'Already readable',
+  invoke_specialized_agent: 'Specialized Agent',
+});
+for (const [name, label] of friendlyToolLabels) {
+  const summary = toolGroup([name]);
+  assert.ok(
+    summary.includes(`<span class="thinking-swap">Called ${label}</span>`),
+    `${name} should have its friendly summary label`,
+  );
+
+  const markup = renderContent(
+    `<thinking-group><tool><toolname>${name}</toolname></tool></thinking-group>`,
+    [{ id: 'friendly-tool', type: 'tool-call', name, status: 'completed' }],
+    { status: 'streaming', runActive: true },
+  );
+  assert.ok(markup.includes(`<strong>${label}</strong>`), `${name} should have its friendly chat label`);
+  if (name !== label) {
+    assert.ok(!markup.includes(`<strong>${name}</strong>`), `${name} should not be displayed as the chat label`);
+  }
+}
 
 const frequentTools = toolGroup([
   'rare_one',
@@ -171,7 +216,7 @@ const frequentTools = toolGroup([
   'foo_bar',
   'other_four',
 ]);
-assert.match(frequentTools, /class="thinking-label">Called foo_bar, daz_kaz, 4 other tools</);
+assert.match(frequentTools, /class="thinking-swap">Called Foo bar, Daz kaz, 4 other tools</);
 
 const mcpTools = [
   'mcp_foobar_search',
@@ -184,7 +229,7 @@ const consolidatedMcpTools = toolGroup(mcpTools, mcpTools.map((name, index) => (
   name,
   mcpServerName: 'Foobar',
 })));
-assert.match(consolidatedMcpTools, /class="thinking-label">Called Foobar MCP</);
+assert.match(consolidatedMcpTools, /class="thinking-swap">Called Foobar MCP</);
 
 const afterCompression = renderContent('Answer\n<think>Private reasoning</think>Final answer', [{
   id: 'compression',

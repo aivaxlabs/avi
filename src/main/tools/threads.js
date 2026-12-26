@@ -17,6 +17,7 @@ import {
   forkConversation,
   getComposerState,
   getConversation,
+  getLatestMessage,
   getMessage,
   getMessages,
   getMessagesFromRecentUserTurns,
@@ -31,6 +32,53 @@ import { resolveSpecializedAgent } from '../context-injection.js';
 import { resolveSubagentModel } from '../default-models.js';
 import { traceVerbose } from '../trace-log.js';
 import { formatCrossMessage, isThreadWaitingForInput } from './shared.js';
+
+const SIDEKICK_TIME_BUDGET = {
+  type: 'integer',
+  minimum: 1,
+  maximum: 86_400,
+  description: 'Wall-clock seconds for a new assignment, including waits (default 300). Only for your own idle Fusion sidekick.',
+};
+
+function sidekickBudgetSeconds(seconds = 300) {
+  const { minimum, maximum } = SIDEKICK_TIME_BUDGET;
+  if (!Number.isInteger(seconds) || seconds < minimum || seconds > maximum) {
+    throw new Error(`time_budget_seconds must be an integer from ${minimum} to ${maximum}.`);
+  }
+  return seconds;
+}
+
+export function withFusionOptions(tool, sidekickModel) {
+  if (tool.name === 'dispatch_sidekick') {
+    const efforts = sidekickModel?.reasoning;
+    if (!efforts?.length) return tool;
+    return {
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          ...tool.inputSchema.properties,
+          reasoning_effort: {
+            type: 'string',
+            enum: [...efforts],
+            description: 'Choose higher effort as complexity or risk increases, especially for difficult debugging and cross-module changes. Use lower effort for routine edits and lookups. Omit to use the router default.',
+          },
+        },
+      },
+    };
+  }
+  if (tool.name !== 'chat_send_prompt') return tool;
+  return {
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...tool.inputSchema.properties,
+        time_budget_seconds: SIDEKICK_TIME_BUDGET,
+      },
+    },
+  };
+}
 
 const MAX_INSPECTED_TURNS = 4;
 const MAX_SPECIALIZED_AGENT_DEPTH = 4;
@@ -59,6 +107,7 @@ async function startSubagent({
   workMode,
   ultraMode,
   specializedAgent = null,
+  budgetSeconds = null,
 }) {
   const runningSubagents = listAllConversations()
     .filter((conversation) => conversation.isSubagent)
@@ -99,7 +148,7 @@ async function startSubagent({
     workMode,
     ultraMode,
     project: { path: parent.projectPath },
-  });
+  }, { sidekickBudgetSeconds: budgetSeconds });
   return { subagent, status: sent.queued ? 'queued' : 'working' };
 }
 
@@ -958,7 +1007,7 @@ export const threadActionTools = [
   },
   {
     name: 'dispatch_sidekick',
-    description: 'Fusion lead only. Dispatch the configured sidekick model as an asynchronous worker thread for the first verifiable milestone of a self-contained brief. Returns its thread_id immediately; the sidekick\'s concise final report is automatically steered back to you. After inspecting each milestone, send the next milestone or corrections for the same work to that thread with chat_send_prompt instead of dispatching a new sidekick. Run parallel sidekicks only with disjoint file scopes.',
+    description: 'Fusion lead only. Delegate a verifiable outcome. Returns the thread ID immediately; the sidekick validates and corrects independently. Results and budget expiry arrive automatically. Use chat_send_prompt for follow-ups on the same thread. Parallel scopes must be disjoint.',
     canEditFile: false,
     canPerformDestructiveActions: true,
     inputSchema: {
@@ -967,13 +1016,14 @@ export const threadActionTools = [
         brief: {
           type: 'string',
           minLength: 1,
-          description: 'Self-contained brief: objective, overall plan for context, decisions already made, exact file or system scope, constraints, the only authorized milestone with a verifiable end state and acceptance criteria, validation to run, and what to report. The sidekick does not see this conversation.',
+          description: 'Self-contained objective, scope, decisions, constraints, acceptance checks and expected evidence. The sidekick cannot see this conversation.',
         },
+        time_budget_seconds: SIDEKICK_TIME_BUDGET,
       },
       required: ['brief'],
       additionalProperties: false,
     },
-    execute: async ({ brief }, {
+    execute: async ({ brief, time_budget_seconds, reasoning_effort }, {
       chatRunner,
       conversationId,
       models,
@@ -986,6 +1036,7 @@ export const threadActionTools = [
       if (!parent || fusion?.role !== 'lead') {
         throw new Error('Only a Fusion lead thread can dispatch a sidekick.');
       }
+      const budgetSeconds = sidekickBudgetSeconds(time_budget_seconds);
       const normalizedBrief = String(brief ?? '').trim();
       if (!normalizedBrief) throw new Error('brief is required.');
       const sidekickModel = models.find((item) => item.id === fusion.sidekick.modelId);
@@ -993,12 +1044,17 @@ export const threadActionTools = [
         throw new Error(`Sidekick model "${fusion.sidekick.modelId}" is not configured.`);
       }
 
+      if (reasoning_effort !== undefined && !sidekickModel.reasoning?.includes(reasoning_effort)) {
+        throw new Error(`Unsupported reasoning_effort for sidekick model "${sidekickModel.id}".`);
+      }
+      const reasoningEffort = reasoning_effort ?? fusion.sidekick.reasoningEffort;
       const { subagent, status } = await startSubagent({
         chatRunner,
         parent,
         prompt: normalizedBrief,
+        budgetSeconds,
         model: sidekickModel,
-        reasoningEffort: fusion.sidekick.reasoningEffort,
+        reasoningEffort,
         permissionMode,
         tuning,
         workMode,
@@ -1007,6 +1063,8 @@ export const threadActionTools = [
 
       return [
         'Sidekick dispatched.',
+        `Reasoning effort: ${reasoningEffort ?? 'default'}`,
+        `Time budget: ${budgetSeconds}s`,
         `Thread ID: ${subagent.id}`,
         `Status: ${status}`,
       ].join('\n');
@@ -1035,7 +1093,7 @@ export const threadActionTools = [
       },
       required: ['threadId', 'prompt'],
     },
-    execute: withMonitorDelivery(async ({ threadId, prompt, low_priority = false }, {
+    execute: withMonitorDelivery(async ({ threadId, prompt, low_priority = false, time_budget_seconds }, {
       chatRunner,
       conversationId,
       permissionMode,
@@ -1053,6 +1111,17 @@ export const threadActionTools = [
       if (conversation.isSideChat && !sourceConversation?.isSideChat) {
         throw new Error('Side chats are private to side-chat threads.');
       }
+      const ownSidekick = fusion?.role === 'lead' && conversation.isSubagent
+        && !conversation.specializedAgent
+        && conversation.parentConversationId === sourceConversation?.id;
+      if (time_budget_seconds !== undefined && !ownSidekick) {
+        throw new Error('Only the Fusion lead can budget its own sidekick.');
+      }
+      const startingAssignment = ownSidekick && !chatRunner.runs.has(conversation.id);
+      if (ownSidekick && !startingAssignment && (time_budget_seconds !== undefined || low_priority)) {
+        throw new Error('Sidekick still running. Steer without a new budget or wait for its report.');
+      }
+      const budgetSeconds = startingAssignment ? sidekickBudgetSeconds(time_budget_seconds) : null;
       const planMode = workMode === 'plan' || sourceConversation?.orchestrationMode === 'plan';
       if (planMode) {
         const teamRootId = sourceConversation?.isSubagent
@@ -1089,6 +1158,11 @@ export const threadActionTools = [
         conversationId: conversation.id,
         model: conversation.model,
         text,
+        ...(ownSidekick && {
+          reasoningEffort: chatRunner.runs.get(conversation.id)?.reasoningEffort
+            ?? getLatestMessage(conversation.id, { role: 'user' })?.reasoningEffort
+            ?? fusion.sidekick.reasoningEffort,
+        }),
         // Bot-delegated threads run unattended: permission requests would never be answered.
         // External MCP callers have no run permission, so they follow the target thread's selector.
         permissionMode: sourceConversation?.isBot && permissionMode !== 'read_only'
@@ -1097,13 +1171,13 @@ export const threadActionTools = [
         steer: !low_priority,
         fromAgent: true,
         workMode: planMode ? 'plan' : workMode,
-        ultraMode: !(fusion?.role === 'lead' && conversation.isSubagent) && (
+        ultraMode: !(fusion?.role === 'lead' && conversation.isSubagent && !conversation.specializedAgent) && (
           sourceConversation?.orchestrationMode === 'ultra'
           || conversation.orchestrationMode === 'ultra'
         ),
         queuePriority: sourceConversation?.isSubagent === true,
         project: { path: conversation.projectPath },
-      });
+      }, { sidekickBudgetSeconds: budgetSeconds });
 
       const pendingQuestion = chatRunner.getPendingQuestion?.(conversation.id);
       if (!low_priority && pendingQuestion) {
@@ -1116,6 +1190,7 @@ export const threadActionTools = [
         : 'running';
       return [
         'Prompt sent.',
+        ...(budgetSeconds ? [`Time budget: ${budgetSeconds}s`] : []),
         `Thread ID: ${conversation.id}`,
         `Message ID: ${result.message.id}`,
         `Status: ${status}`,

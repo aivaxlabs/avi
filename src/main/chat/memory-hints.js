@@ -3,6 +3,7 @@ import {
   forkConversation,
   getConversation,
   getLatestMessage,
+  insertInferenceUsage,
 } from '../database.js';
 import { traceError } from '../trace-log.js';
 
@@ -62,6 +63,15 @@ export const memoryHintMethods = {
       });
       await this.runs.get(hintId)?.completion;
       const result = getLatestMessage(hintId, { role: 'assistant' });
+      if (!result?.usage?.inherited && (result?.usage?.inputTokens || result?.usage?.outputTokens)) {
+        insertInferenceUsage({
+          type: 'auxiliary',
+          model: result.model ?? model,
+          projectPath: fork.conversation.projectPath,
+          conversationId,
+          usage: result.usage,
+        });
+      }
       if (result?.status !== 'completed') {
         throw new Error(
           result?.segments?.findLast((segment) => segment.type === 'error')?.message

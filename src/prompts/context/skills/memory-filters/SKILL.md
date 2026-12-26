@@ -7,7 +7,7 @@ user-invocable: false
 
 `memory_search` accepts an optional `filter` string that restricts which memories are ranked. Use `search_terms` for meaning and `filter` for exact constraints. Only memories matching the filter are returned; when none match, the search returns no results.
 
-Set `detailed: true` to receive a JSON array with `id`, `name`, `createdAt`, `updatedAt`, `score`, `metadata`, and `content` for each result. Use it to confirm metadata values before filtering on them, to compare dates, or to read the stored `name` before calling `memory_delete`.
+By default (`detailed: "off"`), `memory_search` returns a summary of the top 50 matching memories with their references. Set `detailed: "on"` to receive the top 20 unsummarized memories as a JSON array with `id`, `name`, `createdAt`, `updatedAt`, `score`, `metadata`, and `content` for each result. Use `on` to confirm metadata values before filtering on them, to compare dates, or to read the stored `name` before calling `memory_delete`.
 
 ## Syntax
 

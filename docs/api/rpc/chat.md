@@ -8,7 +8,7 @@ RPC preserves the original message text. Resolve each `::aside-toggle{id=item-01
 
 ## `chat:send`
 
-Sends a user message, steers or queues it behind an active run, or waits for an owned semaphore.
+Sends a user message, steers or queues it behind an active run, or waits for an owned semaphore. When the thread is waiting on a structured question or a tool approval, the message cancels that pending request, interrupts the waiting turn, and continues with the message at the next boundary.
 
 For voice messages, select a model with `capabilities.audio` and include an `input_audio` [attachment](types.md#attachment). Avi Mobile sends mono PCM16 at 16 kHz as a complete RIFF/WAVE file in standard padded base64, without a data URL prefix. Desktop checks the container and metadata and passes the audio directly to supported models without transcribing it. Stay within both the 10 MiB upload limit and the model's media limit: unsupported or over-model-limit media becomes a file reference.
 
@@ -270,15 +270,15 @@ Calculates current context-window usage.
 
 ## `chat:statistics`
 
-Aggregates request latency, token usage, and tool-call statistics for the thread.
+Aggregates request latency, token usage, estimated token cost, and tool-call statistics for the thread.
 
 ### Params
 
-Omit `params`; the URL supplies `conversationId`.
+The URL supplies `conversationId`. Omit `params` for full statistics or pass `{ "costOnly": true }` for the estimate alone.
 
 ### Result
 
-[`ThreadStatistics`](types.md#threadstatistics).
+[`ThreadStatistics`](types.md#threadstatistics), or just `{ cost }` when `costOnly` is `true`.
 
 ## `chat:compress-quick`
 

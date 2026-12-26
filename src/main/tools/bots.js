@@ -3,6 +3,7 @@ import { listAllConversations } from '../database.js';
 
 const BOT_CONFIG_PROPERTIES = Object.freeze({
   name: { type: 'string', minLength: 1, description: 'Bot display name and thread title.' },
+  description: { type: 'string', maxLength: 160, description: 'Optional profile summary, up to two lines. Use an empty string to clear it.' },
   iconSeed: { type: 'string', minLength: 1, description: 'Optional stable seed for the bot avatar.' },
   personality: { type: 'string', description: 'Optional personality ID, or an empty string to inherit the global personality.' },
   workingFolder: { type: 'string', description: 'Absolute working folder, or an empty string to use the bot\'s dedicated default folder.' },
@@ -61,6 +62,7 @@ export const botTools = [
         bots: botManager.describeBots().map((bot) => ({
           id: bot.id,
           name: bot.name,
+          description: bot.description,
           conversationId: bot.conversationId,
           workingFolder: bot.resolvedWorkingFolder,
           dataFolder: bot.resolvedDataFolder,

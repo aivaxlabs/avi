@@ -5,11 +5,15 @@ import { getConversation, getRemoteSettings } from '../database.js';
 
 const MAX_READ_URL_CHARS = 100_000;
 
+// Legacy boolean `true` keeps working as detailed=on; anything else is the off default.
+const isDetailedOn = (detailed) => detailed === 'on' || detailed === true;
+
 export const memoryWebTools = [
   {
     name: 'memory_search',
     description: 'Search persistent AIVAX memory for files matching one or more terms.',
     forcedTruncationLength: 5_000,
+    forcedTruncationLengthForInput: (input) => (isDetailedOn(input?.detailed) ? 8_000 : 5_000),
     approval: 'never',
     canEditFile: false,
     canPerformDestructiveActions: false,
@@ -42,45 +46,66 @@ export const memoryWebTools = [
           ].join('\n'),
         },
         detailed: {
-          type: 'boolean',
-          description: 'When true, return a JSON array with id, name, createdAt, updatedAt, score, metadata, and content for each result.',
+          type: 'string',
+          enum: ['off', 'on'],
+          default: 'off',
+          description: 'Result detail mode, defaults to off. off: summarize the top 50 memories (minScore 0.2, with references) and return the summary text. on: return the top 20 memories unsummarized (without references) as a JSON array with id, name, createdAt, updatedAt, score, metadata, and content for each result.',
         },
       },
       required: ['search_terms'],
       additionalProperties: false,
     },
     execute: async ({ search_terms, filter, detailed }, { aivax, signal }) => {
-      const results = await requestAivax('/api/v1/query', {
+      const detailedOn = isDetailedOn(detailed);
+      const result = await requestAivax('/api/v2/query', {
         body: {
           terms: search_terms,
           collections: [aivax.memoryCollectionId],
-          top: 20,
-          includeReferences: false,
+          limit: detailedOn ? 20 : 50,
+          include: detailedOn ? ['content', 'metadata'] : ['content', 'metadata', 'references'],
+          includeSummary: !detailedOn,
           reranker: 'rrf',
           minScore: 0.2,
           ...(filter === undefined ? {} : { filter }),
         },
-        responseType: 'array',
+        responseType: 'object',
         signal,
       });
-      if (detailed) {
-        return JSON.stringify(results.map((result) => ({
-          id: result.documentId,
-          name: result.documentName,
-          createdAt: result.timestamps?.createdAt ?? null,
-          updatedAt: result.timestamps?.updatedAt ?? null,
-          score: result.score,
-          metadata: result.metadata ?? {},
-          content: result.documentContent,
+      const results = result?.results ?? [];
+      if (detailedOn) {
+        return JSON.stringify(results.map((entry) => ({
+          id: entry.document?.id ?? null,
+          name: entry.document?.name ?? null,
+          createdAt: entry.document?.createdAt ?? null,
+          updatedAt: entry.document?.updatedAt ?? null,
+          score: entry.scores?.final ?? entry.scores?.similarity ?? null,
+          metadata: entry.document?.metadata ?? {},
+          content: entry.document?.content ?? null,
         })));
       }
       if (results.length === 0) return 'No memory results found.';
+      const summary = typeof result?.summary === 'string' && result.summary.trim() !== ''
+        ? result.summary
+        : null;
+      if (summary === null) {
+        return [
+          'Memory results:',
+          results.map((entry) => [
+            `title: ${entry.document?.name ?? ''}`,
+            'content:',
+            entry.document?.content ?? '',
+          ].join('\n')).join('\n--------\n'),
+        ].join('\n');
+      }
       return [
         'Memory results:',
-        results.map(({ documentName, documentContent }) => [
-          `title: ${documentName}`,
-          'content:',
-          documentContent,
+        'summary:',
+        summary,
+        results.map((entry) => [
+          `title: ${entry.document?.name ?? ''}`,
+          ...(entry.references?.length
+            ? ['references:', entry.references.map((reference) => reference.content ?? '').join('\n')]
+            : []),
         ].join('\n')).join('\n--------\n'),
       ].join('\n');
     },

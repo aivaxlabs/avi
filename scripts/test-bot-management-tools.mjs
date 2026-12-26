@@ -107,6 +107,7 @@ try {
 
   const created = await tool('bots_create').execute({
     name: 'Release coordinator',
+    description: ' Tracks releases.\r\nChecks deployments. ',
     model: model.id,
     workingFolder: workspace,
     enabled: false,
@@ -120,6 +121,14 @@ try {
     return bots.find((bot) => bot.id === created.bot.id);
   };
   const initial = await readSnapshot();
+  assert.equal(initial.description, 'Tracks releases.\nChecks deployments.');
+  const updateProfile = (changes) => botManager.updateBotConfig(created.bot.id, changes);
+  await assert.rejects(updateProfile({ description: 'a\nb\nc' }), /2 lines/);
+  await assert.rejects(updateProfile({ description: 'a'.repeat(161) }), /160 characters/);
+  await updateProfile({ enabled: false });
+  assert.equal((await readSnapshot()).description, initial.description);
+  await updateProfile({ description: '' });
+  assert.equal((await readSnapshot()).description, '');
   assert.ok(initial.instructions, 'a disabled bot loads its instructions at creation');
   const editFile = async (name, contents) => {
     await Promise.all([

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -66,7 +66,18 @@ process.env.USERPROFILE = resolvedProfile;
 
 let database;
 try {
+  mkdirSync(join(resolvedProfile, '.aivax'), { recursive: true });
+  const legacy = new DatabaseSync(join(resolvedProfile, '.aivax', 'aivax.sqlite'));
+  legacy.exec(`
+    CREATE TABLE inference_usage (
+      id TEXT PRIMARY KEY, type TEXT NOT NULL, model TEXT NOT NULL,
+      project_path TEXT, usage TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL
+    );
+    INSERT INTO inference_usage VALUES ('old', 'auxiliary', 'test/model', NULL, '{}', '2025-01-01');
+  `);
+  legacy.close();
   database = await import('../src/main/database.js');
+  assert.equal(database.listInferenceUsage('2025', '2026')[0].conversationId, null);
   const {
     archiveConversation,
     countArchivedConversations,
@@ -113,9 +124,9 @@ try {
     webSearchEnabled: false,
     mediaDescriptionsEnabled: false,
     imageGenerationEnabled: false,
-    imageGenerationModel: null,
+    imageGenerationModels: [],
     audioGenerationEnabled: false,
-    audioGenerationModel: null,
+    audioGenerationModels: [],
     threadSearchCollectionId: null,
     threadSearchCollectionName: null,
     semanticGrepCollectionId: null,
@@ -158,16 +169,98 @@ try {
   assert.deepEqual(setAivaxSettings({
     ...getAivaxSettings(),
     imageGenerationEnabled: true,
-    imageGenerationModel: ' gpt-image-2.5-flare ',
+    imageGenerationModels: ['gpt-image-2.5-flare', 'image-model-b'],
     audioGenerationEnabled: true,
-    audioGenerationModel: 'GrokVoice',
+    audioGenerationModels: ['GrokVoice'],
   }), {
     ...getAivaxSettings(),
     imageGenerationEnabled: true,
-    imageGenerationModel: 'gpt-image-2.5-flare',
+    imageGenerationModels: ['gpt-image-2.5-flare', 'image-model-b'],
     audioGenerationEnabled: true,
-    audioGenerationModel: 'GrokVoice',
+    audioGenerationModels: ['GrokVoice'],
   });
+  const legacySettingsPath = join(resolvedProfile, '.aivax', 'aivax.sqlite');
+  const writeLegacyAivaxSettings = (settings) => {
+    const legacySettings = new DatabaseSync(legacySettingsPath);
+    try {
+      legacySettings.prepare(`
+        INSERT INTO session_values (key, value, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `).run('aivaxSettings', JSON.stringify(settings), new Date().toISOString());
+    } finally {
+      legacySettings.close();
+    }
+  };
+  writeLegacyAivaxSettings({
+    imageGenerationEnabled: true,
+    imageGenerationModel: ' legacy-image-model ',
+    audioGenerationEnabled: true,
+    audioGenerationModel: 'legacy-audio-model',
+  });
+  assert.deepEqual(
+    [getAivaxSettings().imageGenerationModels, getAivaxSettings().audioGenerationModels],
+    [['legacy-image-model'], ['legacy-audio-model']],
+  );
+  writeLegacyAivaxSettings({
+    imageGenerationEnabled: true,
+    imageGenerationModels: [],
+    imageGenerationModel: 'legacy-image-model',
+    audioGenerationEnabled: true,
+    audioGenerationModels: [' audio-model-a ', 'audio-model-b', 'audio-model-a'],
+    audioGenerationModel: 'legacy-audio-model',
+  });
+  assert.deepEqual(
+    [getAivaxSettings().imageGenerationModels, getAivaxSettings().audioGenerationModels],
+    [[], ['audio-model-a', 'audio-model-b']],
+  );
+  assert.throws(() => setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationModels: ['image-a', 'image-a'],
+  }), /AIVAX feature settings are invalid/);
+  assert.throws(() => setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationModels: [' image-a '],
+  }), /AIVAX feature settings are invalid/);
+  assert.throws(() => setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationModels: [''],
+  }), /AIVAX feature settings are invalid/);
+  assert.throws(() => setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationModels: [42],
+  }), /AIVAX feature settings are invalid/);
+  assert.throws(() => setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationModels: 'image-a',
+  }), /AIVAX feature settings are invalid/);
+  assert.throws(() => setAivaxSettings({
+    ...getAivaxSettings(),
+    audioGenerationEnabled: true,
+    audioGenerationModels: [],
+  }), /AIVAX feature settings are invalid/);
+  assert.deepEqual(setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationEnabled: false,
+    audioGenerationEnabled: false,
+  }).imageGenerationModels, []);
+  assert.deepEqual(setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationEnabled: false,
+    audioGenerationEnabled: false,
+    imageGenerationModels: ['image-a', 'image-b'],
+    audioGenerationModels: ['audio-a'],
+  }).imageGenerationModels, ['image-a', 'image-b']);
+  writeLegacyAivaxSettings({
+    imageGenerationEnabled: true,
+    imageGenerationModels: ['image-a', 'image-b'],
+    audioGenerationEnabled: true,
+    audioGenerationModels: ['audio-a'],
+  });
+  assert.deepEqual(setAivaxSettings({
+    ...getAivaxSettings(),
+    imageGenerationEnabled: false,
+    audioGenerationEnabled: false,
+  }).audioGenerationModels, ['audio-a']);
   assert.deepEqual(setAivaxSettings({
     ...getAivaxSettings(),
     threadSearchCollectionId: 'search-collection',
@@ -214,12 +307,21 @@ try {
   }
 
   const usageCreatedAt = '2026-08-04T10:00:00.000Z';
+  const parent = createConversation({ model: 'test/model', projectPath: process.cwd() });
   insertInferenceUsage({
     type: 'auxiliary',
     model: 'test/auxiliary',
     projectPath: process.cwd(),
+    conversationId: parent.id,
     usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 },
     createdAt: usageCreatedAt,
+  });
+  insertInferenceUsage({
+    type: 'auxiliary',
+    model: 'test/compactation',
+    projectPath: process.cwd(),
+    usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+    createdAt: '2026-08-04T10:00:01.000Z',
   });
   assert.deepEqual(
     listInferenceUsage('2026-08-04T09:00:00.000Z', '2026-08-04T11:00:00.000Z')
@@ -228,8 +330,16 @@ try {
       type: 'auxiliary',
       model: 'test/auxiliary',
       projectPath: resolve(process.cwd()),
+      conversationId: parent.id,
       usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14 },
       createdAt: usageCreatedAt,
+    }, {
+      type: 'auxiliary',
+      model: 'test/compactation',
+      projectPath: resolve(process.cwd()),
+      conversationId: null,
+      usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 },
+      createdAt: '2026-08-04T10:00:01.000Z',
     }],
   );
   assert.deepEqual(
@@ -237,7 +347,6 @@ try {
     [],
   );
 
-  const parent = createConversation({ model: 'test/model', projectPath: process.cwd() });
   insertMessage({
     conversationId: parent.id,
     role: 'user',

@@ -141,18 +141,20 @@ try {
   assert.deepEqual(getConversation(conversation.id), conversationBefore);
   assert.deepEqual(
     listInferenceUsage('2000-01-01T00:00:00.000Z', '2100-01-01T00:00:00.000Z')
-      .map(({ type, model, projectPath, usage }) => ({ type, model, projectPath, usage })),
+      .map(({ type, model, projectPath, conversationId, usage }) => ({ type, model, projectPath, conversationId, usage })),
     [
       {
         type: 'auxiliary',
         model: auxiliaryModel.id,
         projectPath: resolve(process.cwd()),
+        conversationId: conversation.id,
         usage: { inputTokens: 1, outputTokens: 2 },
       },
       {
         type: 'auxiliary',
         model: auxiliaryModel.id,
         projectPath: resolve(process.cwd()),
+        conversationId: conversation.id,
         usage: { inputTokens: 2, outputTokens: 3 },
       },
     ],

@@ -35,6 +35,7 @@ The stored bot record returned by `bots:create` and `bots:update`.
 | `id` | string | Bot ID. |
 | `conversationId` | string | Bot's main conversation ID. |
 | `name` | string | Display name. |
+| `description` | string | Profile summary, empty by default. |
 | `iconSeed` | string | Legacy avatar seed, retained for compatibility. Avi displays `https://orb.aivax.net/<bot-id>` using `id`, independently of this value. |
 | `personality` | string \| null | Personality ID, or `null` to inherit the global personality. |
 | `workingFolder` | string \| null | Configured working folder, or `null` for the bot default. |
@@ -236,6 +237,7 @@ Creates a bot and its main thread.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `name` | string | No | Display name. Defaults to `"New bot"`. |
+| `description` | string | No | Profile summary, up to two lines and 160 characters. Use `""` to clear it. |
 | `iconSeed` | string | No | Legacy avatar seed, retained for compatibility. Avi displays `https://orb.aivax.net/<bot-id>` using `id`, independently of this value. |
 | `personality` | string \| null | No | Personality ID, or `null` to inherit the global personality. |
 | `workingFolder` | string \| null | No | Absolute working folder. Defaults to the bot's dedicated folder. |

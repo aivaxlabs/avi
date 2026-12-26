@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdtempSync,
   rmSync,
 } from 'node:fs';
@@ -15,6 +16,7 @@ let database;
 try {
   database = await import('../src/main/database.js');
   const { ChatRunner } = await import('../src/main/chat-runner.js');
+  const { CLIENT_TOOLS } = await import('../src/main/client-tools.js');
   const { closeDatabase, createConversation } = database;
   const model = {
     id: 'test:model',
@@ -25,14 +27,22 @@ try {
     context: { input: 100_000, output: 10_000 },
   };
 
-  function buildRunner(provider, events = []) {
+  function buildRunner(provider, events = [], { memoryHints = true, routerService = null } = {}) {
     return new ChatRunner({
       registry: {
         resolve: () => ({ model, provider }),
         listModels: () => [model],
+        ...(routerService ? { routerService } : {}),
       },
       mcpManager: null,
       sendEvent: (event) => events.push(event),
+      getPreferences: memoryHints ? undefined : () => ({
+        tuning: {
+          asyncMemoryHintsEnabled: false,
+          continuationRepliesEnabled: false,
+          questionAfkTimeoutSeconds: 0,
+        },
+      }),
     });
   }
 
@@ -329,6 +339,271 @@ try {
   await assert.rejects(
     () => focusedRunner.react({ conversationId: immediateConversation.id, targetId: 'bot-msg-1:0:0', emoji: '👍' }),
     /only available in bot chats/,
+  );
+
+  // A user message supersedes a pending structured question and continues from the new prompt.
+  const pendingQuestionEvents = [];
+  const pendingQuestionRequests = [];
+  const pendingQuestionRunner = buildRunner({
+    getContributions: () => ({ tools: [] }),
+    stream: (request) => {
+      pendingQuestionRequests.push(request);
+      if (pendingQuestionRequests.length === 1) {
+        return Promise.resolve({
+          assistantContent: '',
+          toolCalls: [{
+            callId: 'pending-question-call',
+            name: 'ask_question',
+            argumentsText: JSON.stringify({
+              questions: [{ type: 'free_text', question: 'Which scope should be used?' }],
+              invocation_goal: 'Ask for the scope before continuing.',
+              requires_human_approval: false,
+            }),
+          }],
+        });
+      }
+      return Promise.resolve({ assistantContent: 'Handled the new prompt.', toolCalls: [] });
+    },
+  }, pendingQuestionEvents, { memoryHints: false });
+  const pendingQuestionConversation = createConversation({ model: model.id, projectPath: process.cwd() });
+  await pendingQuestionRunner.send({
+    conversationId: pendingQuestionConversation.id,
+    model: model.id,
+    text: 'Ask before proceeding.',
+  });
+  await waitFor(() => pendingQuestionEvents.some((event) => event.type === 'question-request'));
+  assert.equal(pendingQuestionRunner.runs.get(pendingQuestionConversation.id).phase, 'question');
+  const supersededQuestion = pendingQuestionEvents.find((event) => event.type === 'question-request');
+  const questionSupersedeResult = await pendingQuestionRunner.send({
+    conversationId: pendingQuestionConversation.id,
+    model: model.id,
+    text: 'Use the new scope instead.',
+    userInitiated: true,
+  });
+  assert.equal(questionSupersedeResult.queued, true);
+  assert.equal(questionSupersedeResult.message.status, 'steered');
+  assert.equal(pendingQuestionRunner.getPendingQuestion(pendingQuestionConversation.id), null);
+  assert.ok(pendingQuestionEvents.some((event) => (
+    event.type === 'question-cancelled' && event.questionId === supersededQuestion.questionId
+  )));
+  await waitFor(() => !pendingQuestionRunner.runs.has(pendingQuestionConversation.id));
+  assert.equal(pendingQuestionRequests.length, 2);
+  assert.match(JSON.stringify(pendingQuestionRequests[1]), /Use the new scope instead\./);
+  assert.equal(
+    database.getMessages(pendingQuestionConversation.id)
+      .filter((message) => message.role === 'assistant')
+      .every((message) => message.status === 'completed'),
+    true,
+  );
+
+  // A user message also cancels a pending tool approval instead of waiting for a decision.
+  const pendingApprovalEvents = [];
+  const pendingApprovalRequests = [];
+  const blockedWritePath = join(resolvedProfile, 'superseded-write.txt');
+  const pendingApprovalRunner = buildRunner({
+    getContributions: () => ({ tools: [] }),
+    stream: (request) => {
+      pendingApprovalRequests.push(request);
+      if (pendingApprovalRequests.length === 1) {
+        return Promise.resolve({
+          assistantContent: '',
+          toolCalls: [{
+            callId: 'pending-approval-call',
+            name: 'write_file',
+            argumentsText: JSON.stringify({
+              filePath: blockedWritePath,
+              content: 'must not be written',
+              invocation_goal: 'Write the approval fixture.',
+              requires_human_approval: true,
+            }),
+          }],
+        });
+      }
+      return Promise.resolve({ assistantContent: 'Answered instead.', toolCalls: [] });
+    },
+  }, pendingApprovalEvents, { memoryHints: false });
+  const pendingApprovalConversation = createConversation({ model: model.id, projectPath: process.cwd() });
+  await pendingApprovalRunner.send({
+    conversationId: pendingApprovalConversation.id,
+    model: model.id,
+    text: 'Write the guarded file.',
+    permissionMode: 'approve_for_me',
+  });
+  await waitFor(() => pendingApprovalRunner.getPendingApprovals(pendingApprovalConversation.id).length === 1);
+  assert.equal(pendingApprovalRunner.runs.get(pendingApprovalConversation.id).phase, 'approval');
+  const supersededApproval = pendingApprovalRunner.getPendingApprovals(pendingApprovalConversation.id)[0];
+  const approvalSupersedeResult = await pendingApprovalRunner.send({
+    conversationId: pendingApprovalConversation.id,
+    model: model.id,
+    text: 'Never mind the write; do this instead.',
+    userInitiated: true,
+  });
+  assert.equal(approvalSupersedeResult.queued, true);
+  assert.equal(approvalSupersedeResult.message.status, 'steered');
+  assert.equal(pendingApprovalRunner.getPendingApprovals(pendingApprovalConversation.id).length, 0);
+  assert.ok(pendingApprovalEvents.some((event) => (
+    event.type === 'permission-cancelled'
+    && event.approvalId === supersededApproval.approvalId
+  )));
+  await waitFor(() => !pendingApprovalRunner.runs.has(pendingApprovalConversation.id));
+  assert.equal(existsSync(blockedWritePath), false);
+  assert.equal(pendingApprovalRequests.length, 2);
+  assert.match(JSON.stringify(pendingApprovalRequests[1]), /Never mind the write; do this instead\./);
+
+  // A Fusion sidekick that exhausts its time budget reports once, as time_budget_exhausted,
+  // instead of claiming success, and the idle thread resumes with a fresh budget.
+  const fusionId = '@test-fusion';
+  model.reasoning = ['low', 'high'];
+  const fusionLead = createConversation({ model: fusionId, projectPath: process.cwd() });
+  const fusionRouterService = {
+    resolveFusion: (routerId) => routerId === fusionId
+      ? {
+          lead: { modelId: model.id, reasoningEffort: 'high' },
+          sidekick: { modelId: model.id, reasoningEffort: null },
+        }
+      : null,
+  };
+  const fusionEvents = [];
+  const fusionRequests = [];
+  const completingThreadIds = new Set();
+  const fusionRunner = buildRunner({
+    getContributions: () => ({ tools: [] }),
+    stream: (request) => {
+      fusionRequests.push(request);
+      const requestConversationId = request.invocationContext.conversationId;
+      if (requestConversationId === fusionLead.id || completingThreadIds.has(requestConversationId)) {
+        return Promise.resolve({ assistantContent: 'Work finished.', toolCalls: [] });
+      }
+      // Only an abort ends a sidekick turn, so the time budget is what stops it.
+      return new Promise((_, reject) => {
+        request.signal.addEventListener('abort', () => {
+          reject(request.signal.reason instanceof Error
+            ? request.signal.reason
+            : new Error(String(request.signal.reason)));
+        }, { once: true });
+      });
+    },
+  }, fusionEvents, { memoryHints: false, routerService: fusionRouterService });
+  const sidekickContext = () => ({
+    chatRunner: fusionRunner,
+    conversationId: fusionLead.id,
+    models: [model],
+    permissionMode: 'approve_for_me',
+    fusion: {
+      role: 'lead',
+      lead: { modelId: model.id },
+      sidekick: { modelId: model.id, reasoningEffort: null },
+    },
+  });
+  const dispatchSidekick = CLIENT_TOOLS.find((tool) => tool.name === 'dispatch_sidekick');
+  const sendPromptTool = CLIENT_TOOLS.find((tool) => tool.name === 'chat_send_prompt');
+  assert.ok(dispatchSidekick, 'dispatch_sidekick must be registered');
+  assert.ok(sendPromptTool, 'chat_send_prompt must be registered');
+  const reportMessages = () => database.getMessages(fusionLead.id)
+    .filter((message) => message.content.includes('<subagent_report'));
+
+  await assert.rejects(
+    dispatchSidekick.execute({ brief: 'Check.', reasoning_effort: 'max' }, sidekickContext()),
+    /Unsupported reasoning_effort/,
+  );
+  const dispatched = await dispatchSidekick.execute({
+    brief: 'Produce the authorized milestone and report the evidence.',
+    reasoning_effort: 'high',
+    time_budget_seconds: 1,
+  }, sidekickContext());
+  assert.match(dispatched, /^Sidekick dispatched\./);
+  assert.match(dispatched, /Time budget: 1s/);
+  const sidekickId = /^Thread ID: (.+)$/m.exec(dispatched)?.[1];
+  assert.ok(sidekickId, 'dispatch_sidekick must return the sidekick thread ID');
+  const sidekickConversation = database.getConversation(sidekickId);
+  assert.equal(sidekickConversation.isSubagent, true);
+  assert.equal(sidekickConversation.parentConversationId, fusionLead.id);
+  assert.equal(sidekickConversation.model, model.id);
+
+  await waitFor(() => !fusionRunner.runs.has(sidekickId));
+  await waitFor(() => !fusionRunner.runs.has(fusionLead.id));
+  const sidekickMessages = () => database.getMessages(sidekickId);
+  assert.equal(
+    sidekickMessages().filter((message) => message.role === 'assistant').at(-1).status,
+    'aborted',
+  );
+  assert.equal(
+    sidekickMessages().find((message) => message.role === 'assistant').stoppedByUser,
+    false,
+  );
+  assert.equal(sidekickMessages().find((message) => message.role === 'user').status, 'sent');
+  assert.equal(
+    fusionEvents.filter((event) => (
+      event.type === 'run-state' && event.conversationId === sidekickId && event.running === false
+    )).every((event) => Boolean(event.stoppedByUser) === false),
+    true,
+  );
+
+  const leadRequest = fusionRequests.find((request) => request.invocationContext.conversationId === fusionLead.id);
+  const dispatchSchema = leadRequest.tools.find((tool) => tool.name === 'dispatch_sidekick').inputSchema;
+  assert.deepEqual(dispatchSchema.properties.reasoning_effort.enum, model.reasoning);
+  assert.equal(dispatchSchema.required.includes('reasoning_effort'), false);
+  const expiredReports = reportMessages();
+  assert.equal(expiredReports.length, 1);
+  assert.equal(expiredReports[0].fromAgent, true);
+  assert.match(expiredReports[0].content, new RegExp(`thread_id="${sidekickId}"`));
+  assert.match(expiredReports[0].content, /status="time_budget_exhausted"/);
+  assert.match(expiredReports[0].content, /Sidekick interrupted after 1s\./);
+  assert.equal(
+    reportMessages().some((message) => /status="completed"/.test(message.content)),
+    false,
+  );
+
+  completingThreadIds.add(sidekickId);
+  const resumedPrompt = await sendPromptTool.execute({
+    threadId: sidekickId,
+    prompt: 'Continue the milestone from the partial work.',
+    time_budget_seconds: 86_400,
+  }, sidekickContext());
+  assert.match(resumedPrompt, /^Prompt sent\./);
+  assert.match(resumedPrompt, /Time budget: 86400s/);
+  assert.match(resumedPrompt, /Status: running/);
+  await waitFor(() => !fusionRunner.runs.has(sidekickId));
+  await waitFor(() => !fusionRunner.runs.has(fusionLead.id));
+  assert.equal(
+    sidekickMessages().filter((message) => message.role === 'assistant').at(-1).status,
+    'completed',
+  );
+  const sidekickRequests = fusionRequests.filter((request) => request.invocationContext.conversationId === sidekickId);
+  assert.deepEqual(sidekickRequests.map((request) => request.reasoningEffort), ['high', 'high']);
+  assert.ok(fusionRequests.some((request) => (
+    request.invocationContext.conversationId === sidekickId
+    && JSON.stringify(request.messages).includes('Continue the milestone from the partial work.')
+  )));
+  assert.equal(reportMessages().length, 2);
+  assert.equal(
+    reportMessages().filter((message) => /status="time_budget_exhausted"/.test(message.content)).length,
+    1,
+  );
+  assert.equal(
+    reportMessages().filter((message) => /status="completed"/.test(message.content)).length,
+    1,
+  );
+
+  // A manual stop is not a budget expiry: the child stays stopped by the user with no report.
+  const cancelledDispatch = await dispatchSidekick.execute({
+    brief: 'Second milestone that the user cancels before its budget expires.',
+    time_budget_seconds: 86_400,
+  }, sidekickContext());
+  const cancelledSidekickId = /^Thread ID: (.+)$/m.exec(cancelledDispatch)?.[1];
+  assert.ok(cancelledSidekickId, 'dispatch_sidekick must return the sidekick thread ID');
+  await waitFor(() => fusionRunner.runs.has(cancelledSidekickId));
+  fusionRunner.stop(cancelledSidekickId, { stoppedByUser: true });
+  await waitFor(() => !fusionRunner.runs.has(cancelledSidekickId));
+  assert.equal(fusionRunner.runs.has(fusionLead.id), false);
+  const cancelledAssistant = database.getMessages(cancelledSidekickId)
+    .filter((message) => message.role === 'assistant').at(-1);
+  assert.equal(cancelledAssistant.status, 'aborted');
+  assert.equal(cancelledAssistant.stoppedByUser, true);
+  assert.equal(reportMessages().length, 2);
+  assert.equal(
+    reportMessages().some((message) => message.content.includes(cancelledSidekickId)),
+    false,
   );
 
   closeDatabase();

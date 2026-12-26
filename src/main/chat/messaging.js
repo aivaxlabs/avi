@@ -62,7 +62,7 @@ export const messagingMethods = {
       !subagent?.isSubagent
       || !subagent.autoForwardToParent
       || !subagent.parentConversationId
-      || !['completed', 'error'].includes(message.status)
+      || !['completed', 'error', 'time_budget_exhausted'].includes(message.status)
     ) return;
 
     const parent = getConversation(subagent.parentConversationId);
@@ -253,7 +253,7 @@ export const messagingMethods = {
     messageId = null,
     semaphoreResumeToken = null,
     replacementSendToken = null,
-  }) {
+  }, { sidekickBudgetSeconds = null } = {}) {
     if (delayMinutes !== null && !delayOptions.some(({ value }) => value === delayMinutes)) {
       throw new Error('Choose a supported delay duration.');
     }
@@ -326,9 +326,9 @@ export const messagingMethods = {
       this.emit(conversation.id, { type: 'message', message });
       return { conversation: getConversation(conversation.id), message, queued: true };
     }
-    if (userInitiated && !fromAgent) this.noteBotUserInteraction(conversation.id);
-    const focusedBotMessage = userInitiated && !fromAgent && conversation.isBot;
-    if (focusedBotMessage) steer = true;
+    const userMessageSend = userInitiated && !fromAgent;
+    if (userMessageSend) this.noteBotUserInteraction(conversation.id);
+    const focusedBotMessage = userMessageSend && conversation.isBot;
     const pendingContinuationGeneration = this.continuationGenerations.get(conversation.id);
     pendingContinuationGeneration?.controller.abort('new-message');
     this.continuationGenerations.delete(conversation.id);
@@ -389,7 +389,17 @@ export const messagingMethods = {
       };
     }
 
-    if (this.runs.has(conversation.id)) {
+    const activeRun = this.runs.get(conversation.id);
+    if (activeRun && sidekickBudgetSeconds !== null) {
+      throw new Error('Cannot start a new budget while the sidekick is running.');
+    }
+    if (activeRun) {
+      const pendingQuestion = userMessageSend ? this.getPendingQuestion(conversation.id) : null;
+      const supersedesPendingInput = Boolean(
+        pendingQuestion
+        || (userMessageSend && this.getPendingApprovals(conversation.id).length > 0),
+      );
+      if (focusedBotMessage || supersedesPendingInput) steer = true;
       const queued = this.createUserMessage({
         messageId: normalizedMessageId,
         conversationId: conversation.id,
@@ -406,7 +416,7 @@ export const messagingMethods = {
         attachments,
         status: steer ? 'steered' : 'queued',
       });
-      const run = this.runs.get(conversation.id);
+      const run = activeRun;
       const item = {
         userMessageId: queued.id,
         model,
@@ -430,12 +440,12 @@ export const messagingMethods = {
       this.emit(conversation.id, { type: 'message', message: queued });
       const order = this.persistQueueChange(conversation.id, run.queue, run.queue.indexOf(item));
       this.emit(conversation.id, queueOrderEvent(order));
-      const pendingQuestion = focusedBotMessage ? this.getPendingQuestion(conversation.id) : null;
       if (pendingQuestion) this.answerQuestion({ questionId: pendingQuestion.questionId, cancelled: true });
+      if (supersedesPendingInput) this.cancelPendingApprovals(conversation.id);
       if (focusedBotMessage) {
         run.steerRequested = true;
-        // A cancelled question ends its tool call right away; aborting now would record it as failed instead.
-        if (!pendingQuestion) run.controller.abort('steer');
+        // A cancelled question or approval ends its tool call right away; aborting now would record it as failed instead.
+        if (!supersedesPendingInput) run.controller?.abort('steer');
       }
       return {
         conversation: getConversation(conversation.id),
@@ -486,6 +496,10 @@ export const messagingMethods = {
       workMode,
       ultraMode,
       goalId,
+      sidekickBudget: sidekickBudgetSeconds === null ? null : {
+        seconds: sidekickBudgetSeconds,
+        deadline: Date.now() + sidekickBudgetSeconds * 1000,
+      },
     });
     // start() registers the run and its streaming assistant message before its first await,
     // so the placeholder message is available here without waiting for a streamed delta event.

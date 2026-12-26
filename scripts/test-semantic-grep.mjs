@@ -130,6 +130,22 @@ try {
     relativePath: 'src/app.js',
     ranges: [],
   }]), '0.500  src/app.js');
+  assert.equal(formatFileSearchResults(root, [{
+    score: 0.5,
+    relativePath: 'src/app.js',
+    ranges: [{ start: 4, end: 9 }],
+  }], 'The answer lives in the app module.'), [
+    'summary:',
+    'The answer lives in the app module.',
+    '',
+    '0.500  src/app.js:4-9',
+  ].join('\n'));
+  assert.equal(formatFileSearchResults(root, [{
+    score: 0.5,
+    relativePath: 'src/app.js',
+    ranges: [],
+  }], '  '), '0.500  src/app.js');
+  assert.match(formatFileSearchResults(root, [], 'Ignored summary.'), /Use rg/);
 } finally {
   rmSync(root, { recursive: true, force: true });
   rmSync(outside, { recursive: true, force: true });

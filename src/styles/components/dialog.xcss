@@ -1082,10 +1082,6 @@
   }
 }
 
-.long-text-backdrop {
-  z-index: 120;
-}
-
 .long-text-dialog {
   width: min(860px, 100%);
   height: min(640px, 86vh);
@@ -1098,6 +1094,22 @@
   border: 1px solid --border-color;
   border-radius: 14px;
   box-shadow: 0 28px 90px rgb(0 0 0 / 30%);
+  margin: auto;
+  animation: dialog-surface-in var(--duration-fast) var(--ease-smooth-out);
+
+  &::backdrop {
+    background: rgb(0 0 0 / 58%);
+    backdrop-filter: blur(10px);
+    animation: dialog-backdrop-in var(--duration-fast) var(--ease-smooth-out);
+  }
+
+  &[data-closing] {
+    animation: dialog-surface-out var(--duration-quick) var(--ease-smooth-out) forwards;
+
+    &::backdrop {
+      animation: dialog-backdrop-out var(--duration-quick) var(--ease-smooth-out) forwards;
+    }
+  }
 
   > .dialog-header {
     align-items: center;
@@ -1183,7 +1195,11 @@
   .workspace-dialog,
   .workspace-dialog::backdrop,
   .workspace-dialog[data-closing],
-  .workspace-dialog[data-closing]::backdrop {
+  .workspace-dialog[data-closing]::backdrop,
+  .long-text-dialog,
+  .long-text-dialog::backdrop,
+  .long-text-dialog[data-closing],
+  .long-text-dialog[data-closing]::backdrop {
     animation: none;
   }
 

@@ -239,6 +239,19 @@ try {
     ],
   }]), []);
 
+  // Identical before/after pairs must reuse the cached line range: thread
+  // remounts recompute edit summaries and diffLines dominates that cost.
+  const cachedEdit = { filePath: existingPath, before: 'one\ntwo\nthree', after: 'one\nchanged\nthree\nfour' };
+  const [firstRange] = consolidateFileEdits([{ edits: [cachedEdit] }]);
+  const [secondRange] = consolidateFileEdits([{ edits: [cachedEdit] }]);
+  assert.equal(secondRange.beforeLines, firstRange.beforeLines);
+  assert.equal(secondRange.additions, firstRange.additions);
+  assert.equal(secondRange.deletions, firstRange.deletions);
+  const [differentRange] = consolidateFileEdits([{
+    edits: [{ filePath: existingPath, before: 'one\ntwo\nthree', after: 'one\nother\nthree' }],
+  }]);
+  assert.notEqual(differentRange.beforeLines, firstRange.beforeLines);
+
   console.log('File edits tests passed.');
 } finally {
   await rm(testRoot, { recursive: true, force: true });

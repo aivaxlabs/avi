@@ -31,6 +31,26 @@ export function createFileEditDiff({ filePath, before, after }) {
 }
 
 export function changedLineRange(before, after) {
+  // 2026-12-26: diffLines is superlinear on heavily rewritten files (a
+  // 1,915-line rewrite took ~650ms), and thread remounts recompute the same
+  // before/after pairs. Cache by exact contents with a small bound; review
+  // the limit if edit summaries grow beyond a few dozen files per thread.
+  const cacheKey = `${before?.length ?? 0}\0${after.length}\0${before ?? ''}\0${after}`;
+  const cached = changedLineRangeCache.get(cacheKey);
+  if (cached) return cached;
+
+  const result = computeChangedLineRange(before, after);
+  changedLineRangeCache.set(cacheKey, result);
+  if (changedLineRangeCache.size > CHANGED_LINE_RANGE_CACHE_LIMIT) {
+    changedLineRangeCache.delete(changedLineRangeCache.keys().next().value);
+  }
+  return result;
+}
+
+const CHANGED_LINE_RANGE_CACHE_LIMIT = 32;
+const changedLineRangeCache = new Map();
+
+function computeChangedLineRange(before, after) {
   const beforeLines = before === null || before === '' ? [] : before.split(/\r?\n/);
   const afterLines = after === '' ? [] : after.split(/\r?\n/);
   const changes = diffLines(before ?? '', after, { stripTrailingCr: true });

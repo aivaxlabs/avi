@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { rankAivaxPricingModels } from './model-pricing.js';
+import { priceModelResponse } from './model-pricing.js';
 
 export function resolveOverviewRange(range = {}, now = Date.now()) {
   const defaultFrom = new Date(now);
@@ -22,9 +22,7 @@ export function buildOrchestrationOverview({
   range = {},
   now = Date.now(),
 } = {}) {
-  const configuredById = new Map(
-    Object.entries(configuredModels).map(([id, model]) => [id, model]),
-  );
+
   const conversations = allConversations
     .filter((conversation) => conversation.conversationType === 'thread' && conversation.createdBy === 'user');
   const { from, to } = resolveOverviewRange(range, now);
@@ -113,38 +111,14 @@ export function buildOrchestrationOverview({
     const outputTokens = Number(record.usage?.outputTokens) || 0;
     const reasoningTokens = Number(record.usage?.reasoningTokens) || 0;
     const totalTokens = Number(record.usage?.totalTokens) || inputTokens + outputTokens;
-    const configuredModel = configuredById.get(model);
-    const catalogModelId = configuredModel?.modelId ?? model;
-    if (!pricingModels.has(model)) {
-      pricingModels.set(model, rankAivaxPricingModels(
-        catalogModelId,
-        modelCatalog,
-        configuredModel?.providerId,
-      )[0] ?? null);
-    }
-    const pricedModel = pricingModels.get(model);
-    const pricingTiers = Array.isArray(pricedModel?.pricing)
-      ? [...pricedModel.pricing].sort(
-        (left, right) => Number(right.tokenThreshold || 0) - Number(left.tokenThreshold || 0),
-      )
-      : [];
-    const appliedPricing = pricingTiers.find(
-      (pricing) => inputTokens >= Number(pricing.tokenThreshold || 0),
-    ) ?? null;
-    const inputRate = Number(appliedPricing?.inputPerMillionTokens);
-    const cachedInputRate = Number(appliedPricing?.cachedInputPerMillionTokens);
-    const outputRate = Number(appliedPricing?.outputPerMillionTokens);
-    const hasPricing = Number.isFinite(inputRate)
-      && Number.isFinite(cachedInputRate)
-      && Number.isFinite(outputRate);
-    const recordCost = hasPricing
-      ? (
-        Math.max(0, inputTokens - cachedInputTokens) * inputRate
-        + cachedInputTokens * cachedInputRate
-        + outputTokens * outputRate
-      ) / 1_000_000
-      : 0;
-    const displayPricing = pricingTiers.at(-1) ?? null;
+    const { cost, hasPricing, displayPricing } = priceModelResponse({
+      model,
+      configuredModels,
+      modelCatalog,
+      usage: record.usage,
+      pricingModels,
+    });
+    const recordCost = cost ?? 0;
     const usage = modelUsage.get(model) ?? {
       id: model,
       messages: 0,

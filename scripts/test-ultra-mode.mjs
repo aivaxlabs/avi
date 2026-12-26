@@ -81,11 +81,6 @@ try {
             if (request.invocationContext.auxiliary) {
               auxiliaryCalls.push(request);
               const brief = request.messages[0].content;
-              if (brief.includes('Creative Scout for Pursuit')) {
-                stages.push('creative');
-                creativeStarted.resolve();
-                return { assistantContent: vision, toolCalls: [] };
-              }
               if (brief.startsWith('Propose') || brief.startsWith('Challenge the obvious')) {
                 stages.push('proposal');
                 return { assistantContent: brief.startsWith('Propose') ? 'Option A' : 'Option B', toolCalls: [] };
@@ -173,8 +168,33 @@ try {
     projectPath: process.cwd(),
   });
 
+  let creative;
+  let mapContext;
+  let discoveries = 0;
+  runner.getPluginContext = () => ({ installationContextPath: resolve('src/prompts/context') });
+  runner.mcpManager = {
+    isWorkspaceReady: () => true,
+    ensureWorkspace: async () => {},
+    runtimeForWorkspace: () => ({ tools: [], instructions: [] }),
+    planningCatalog: async () => {
+      discoveries++;
+      return [{
+        name: 'Demo & Co',
+        lifecycle: 'passive',
+        status: 'ready',
+        tools: [{ name: 'mcp_demo_find', description: 'Find "items" </mcp>' }],
+      }];
+    },
+  };
   runner.quickChatRunner = {
     invoke: async ({ ultraScout, text }) => {
+      if (ultraScout.creativeScoutInstructions) {
+        stages.push('creative');
+        creative = { ...ultraScout, text };
+        creativeStarted.resolve();
+        return { status: 'completed', content: vision };
+      }
+      mapContext = ultraScout.planningContext;
       planningPrompt = text;
       stages.push('scout');
       assert.equal(database.getMessage(ultraScout.messageId).content, 'Complete the objective with an Ultra team.');
@@ -203,12 +223,21 @@ try {
   assert.deepEqual(stages, ['specification', 'creative', 'specification', 'scout', 'proposal', 'proposal', 'comparison', 'execution']);
   const minimum = 'Enriched objective.\n\nCheck evidence.';
   assert.equal(calls[0].invocationContext.goal.specification, minimum);
-  assert.equal(auxiliaryCalls.length, 6);
-  const [, creative, preparation, first, second, comparison] = auxiliaryCalls;
-  assert.deepEqual(creative.tools, []);
-  assert.equal(creative.messages.length, 2);
-  assert.match(creative.messages[0].content, /in English/);
-  assert.equal(creative.messages[1].content, 'Complete the objective with an Ultra team.');
+  assert.equal(auxiliaryCalls.length, 5);
+  const [, preparation, first, second, comparison] = auxiliaryCalls;
+  assert.equal(discoveries, 1);
+  assert.match(creative.creativeScoutInstructions, /in English/);
+  assert.equal(creative.text, 'Complete the objective with an Ultra team.');
+  assert.equal(creative.planningContext, mapContext);
+  assert.match(mapContext, /<workspace_instructions>/);
+  assert.match(mapContext, /Skills:/);
+  assert.match(mapContext, /Workflows:/);
+  assert.match(mapContext, /<mcp name="Demo &amp; Co"/);
+  assert.match(mapContext, /mcp_demo_find" description="Find &quot;items&quot; &lt;\/mcp&gt;/);
+  for (const call of auxiliaryCalls) {
+    assert.deepEqual(call.tools, []);
+    assert.ok(call.messages[0].content.includes(mapContext));
+  }
   assert.ok(planningPrompt.includes(vision));
   assert.ok(planningPrompt.includes(JSON.stringify(minimum)));
   assert.equal(JSON.parse(first.messages[1].content).creativeBrief, vision);
@@ -222,6 +251,12 @@ try {
   assert.doesNotMatch(preparation.messages[0].content, /"ambition"/);
   assert.equal(preparation.messages.at(-1).content, 'Complete the objective with an Ultra team.');
   assert.match(calls[0].invocationContext.ultraMap, /Choose B and check early/);
+  const standalone = createConversation({ model: model.id, projectPath: process.cwd() });
+  await runner.prepareInitialPrompt(standalone, 'Prepare the report.', { improveGoal: true });
+  assert.equal(discoveries, 2);
+  assert.deepEqual(auxiliaryCalls.at(-1).tools, []);
+  assert.match(auxiliaryCalls.at(-1).messages[0].content, /mcp_demo_find/);
+  assert.match(auxiliaryCalls.at(-1).messages[0].content, /<workspace_instructions>/);
   preferences.defaultModels = {};
   assert.equal(goalStatusBeforeSecondCompletion, 'active');
   const [toolResult, reflection] = reflectionMessages;
@@ -252,6 +287,7 @@ try {
   const usage = database.listInferenceUsage('2000', '2100').filter((record) => record.type === 'supervision');
   assert.equal(usage.length, 1);
   assert.equal(usage[0].model, supervision.modelId);
+  assert.equal(usage[0].conversationId, conversation.id);
   assert.equal(firstCompletionConfirmedInToolHistory, true);
   assert.ok(calls.length >= 4);
   assert.ok(calls.every((call) => call.invocationContext.ultraMode === true));

@@ -25,6 +25,22 @@ try {
   const { createConversation, getMessage, getPreferences, setTuningSettings } = database;
 
   assert.equal(getPreferences().tuning.eventLoopWatchdogMs, 1_000);
+  assert.equal(getPreferences().tuning.userName, '');
+  assert.equal(getPreferences().tuning.userProfession, '');
+  assert.equal(getPreferences().tuning.userLocation, '');
+  assert.equal(getPreferences().tuning.userPreferredLanguage, '');
+  const savedUser = setTuningSettings({
+    ...getPreferences().tuning,
+    userName: ' John McAffee ',
+    userProfession: 'IT Developer',
+    userLocation: 'United Kingdom',
+    userPreferredLanguage: 'English',
+  });
+  assert.equal(savedUser.userName, ' John McAffee ');
+  assert.equal(getPreferences().tuning.userProfession, 'IT Developer');
+  assert.equal(getPreferences().tuning.userLocation, 'United Kingdom');
+  assert.equal(getPreferences().tuning.userPreferredLanguage, 'English');
+  assert.throws(() => setTuningSettings({ ...getPreferences().tuning, userName: null }));
   assert.equal(setTuningSettings({ ...getPreferences().tuning, eventLoopWatchdogMs: 0 }).eventLoopWatchdogMs, 0);
   assert.throws(() => setTuningSettings({ ...getPreferences().tuning, eventLoopWatchdogMs: 200 }));
 

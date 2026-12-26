@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { ModelProviderRegistry } from '../src/main/model-provider.js';
+import { ModelProvider, ModelProviderRegistry } from '../src/main/model-provider.js';
 import { defineProvider } from '../src/main/provider-api.js';
+import { StreamAccumulator } from '../src/main/streaming.js';
 import {
   chatCompletionsApi,
   openAiCompatibleProviderTypes,
@@ -558,6 +559,141 @@ try {
   );
 } finally {
   globalThis.fetch = originalFetch;
+}
+
+const chatCompletionsType = openAiCompatibleProviderTypes.find((type) => type.descriptor.id === 'chat-completions');
+assert.deepEqual(chatCompletionsType.descriptor.advancedSettings.map((setting) => setting.id), [
+  'singleReasoningField',
+  'recoverDuplicatedToolCallArguments',
+]);
+assert.equal(openAiCompatibleProviderTypes.find((type) => type.descriptor.id === 'responses').descriptor.advancedSettings, undefined);
+
+const singleFieldModel = { id: 'single-field-model', name: 'Single Field Model' };
+const normalizeSingleField = (providerSettings, modelSettings) => registry.normalizeConfig({
+  ...providerInput,
+  ...(providerSettings !== undefined ? { advancedSettings: providerSettings } : {}),
+  models: [{ ...singleFieldModel, ...(modelSettings !== undefined ? { advancedSettings: modelSettings } : {}) }],
+});
+const unsetSingleField = normalizeSingleField(undefined, undefined);
+assert.equal(Object.hasOwn(unsetSingleField, 'advancedSettings'), false);
+assert.equal(Object.hasOwn(unsetSingleField.models[0], 'advancedSettings'), false);
+assert.deepEqual(normalizeSingleField({ singleReasoningField: false }, undefined).advancedSettings, { singleReasoningField: false });
+assert.deepEqual(normalizeSingleField({ singleReasoningField: true }, { singleReasoningField: false }).models[0].advancedSettings, { singleReasoningField: false });
+assert.throws(() => normalizeSingleField({ singleReasoningField: 'yes' }, undefined), /Use a single reasoning field must be a boolean/);
+assert.throws(() => normalizeSingleField(undefined, []), /Advanced Settings must be an object/);
+const responsesSingleField = registry.normalizeConfig({
+  ...providerInput,
+  interface: 'responses',
+  advancedSettings: { singleReasoningField: true },
+  models: [{ ...singleFieldModel, advancedSettings: { singleReasoningField: true } }],
+});
+assert.equal(Object.hasOwn(responsesSingleField, 'advancedSettings'), false);
+assert.equal(Object.hasOwn(responsesSingleField.models[0], 'advancedSettings'), false);
+
+const reasoningTexts = (events) => events.filter((event) => event.type === 'reasoning').map((event) => event.text);
+const collectChatEvents = (state, payloads) => payloads.flatMap((payload) => chatCompletionsApi.eventsFrom(payload, state));
+const singleFieldState = () => ({ advancedSettings: { singleReasoningField: true } });
+const delayedAliasPayloads = [
+  { choices: [{ index: 0, delta: { reasoning_content: 'Hel', reasoning: 'Hel' } }] },
+  { choices: [{ index: 0, delta: { reasoning: 'lo' } }] },
+  { choices: [{ index: 0, delta: { reasoning_content: 'lo', reasoning: 'lo', content: 'Answer' } }] },
+];
+assert.deepEqual(reasoningTexts(collectChatEvents(singleFieldState(), delayedAliasPayloads)), ['Hel', 'lo']);
+assert.deepEqual(reasoningTexts(collectChatEvents({}, delayedAliasPayloads)), ['Hel', 'lo', 'lo']);
+assert.deepEqual(
+  reasoningTexts(collectChatEvents({ advancedSettings: { singleReasoningField: false } }, delayedAliasPayloads)),
+  ['Hel', 'lo', 'lo'],
+);
+
+const metadataEvents = collectChatEvents(singleFieldState(), [
+  { choices: [{ index: 0, delta: { reasoning_content: 'Hel' } }] },
+  { choices: [{ index: 0, delta: { reasoning_details: [{ type: 'reasoning.text', text: 'lo', index: 0 }], reasoning_content: 'lo' } }] },
+]);
+assert.deepEqual(reasoningTexts(metadataEvents), ['Hel', 'lo']);
+assert.deepEqual(
+  metadataEvents.filter((event) => event.type === 'continuation').at(-1).items,
+  [{ type: 'reasoning_details', details: [{ type: 'reasoning.text', text: 'lo', index: 0 }] }],
+);
+
+const choiceEvents = collectChatEvents(singleFieldState(), [
+  { choices: [{ index: 0, delta: { reasoning_content: 'A0' } }, { index: 1, delta: { reasoning: 'B1' } }] },
+  { choices: [{ index: 0, delta: { reasoning: 'x0' } }, { index: 1, delta: { reasoning_content: 'y1', reasoning: 'y1' } }] },
+]);
+assert.deepEqual(reasoningTexts(choiceEvents), ['A0', 'B1', 'y1']);
+
+const singleFieldSse = [
+  ...delayedAliasPayloads,
+  { choices: [{ index: 0, delta: { content: 'Answer', tool_calls: [{ index: 0, id: 'call_1', function: { name: 'lookup', arguments: '{"q":1}' } }] } }] },
+].map((payload) => `data: ${JSON.stringify(payload)}`).join('\n\n') + '\n\ndata: [DONE]\n\n';
+const streamWithPreferences = async (providerSettings, modelSettings, sse = singleFieldSse) => {
+  const preferenceProvider = registry.createProvider(normalizeSingleField(providerSettings, modelSettings));
+  const events = [];
+  const result = await new ModelProvider(preferenceProvider.config, {
+    descriptor: { ...chatCompletionsType.descriptor, harness: { retries: 'provider' } },
+    createBody: chatCompletionsApi.createBody,
+    eventsFrom: chatCompletionsApi.eventsFrom,
+    request: async () => new Response(sse, { status: 200 }),
+  }, {}).stream({
+    model: preferenceProvider.listModels()[0],
+    messages: [{ role: 'user', content: 'Hello' }],
+    tools: [],
+    toolHistory: [],
+    invocationContext: { auxiliary: true },
+    signal: new AbortController().signal,
+    onEvent: (event) => events.push(event),
+  });
+  return { events, result };
+};
+for (const [providerSettings, modelSettings, expected] of [
+  [{ singleReasoningField: true }, undefined, ['Hel', 'lo']],
+  [{ singleReasoningField: true }, { singleReasoningField: false }, ['Hel', 'lo', 'lo']],
+  [undefined, { singleReasoningField: true }, ['Hel', 'lo']],
+  [undefined, undefined, ['Hel', 'lo', 'lo']],
+]) {
+  const { events: streamedEvents } = await streamWithPreferences(providerSettings, modelSettings);
+  assert.deepEqual(reasoningTexts(streamedEvents), expected);
+  assert.deepEqual(streamedEvents.filter((event) => event.type === 'content').map((event) => event.text), ['Answer', 'Answer']);
+  assert.ok(streamedEvents.some((event) => event.type === 'tool-call' && event.name === 'lookup'));
+}
+
+const recoverArguments = { recoverDuplicatedToolCallArguments: true };
+const noRecovery = { recoverDuplicatedToolCallArguments: false };
+const fragment = (index, text) => ({
+  index,
+  id: `call_${index}`,
+  function: { name: 'lookup', arguments: text },
+});
+function toolStream(...groups) {
+  const frames = groups.map((tool_calls) => ({ choices: [{ index: 0, delta: { tool_calls } }] }));
+  frames.push({ choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }] });
+  return frames.map((frame) => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n';
+}
+const prefix = fragment(0, '{"q":');
+const suffix = fragment(0, '1}');
+const repeat = fragment(1, 'ha');
+const duplicateStream = toolStream(
+  [prefix, prefix, fragment(1, '{"text":"')],
+  [repeat, repeat],
+  [suffix, fragment(1, '"}')],
+);
+const recovered = await streamWithPreferences(recoverArguments, undefined, duplicateStream);
+const displayed = new StreamAccumulator();
+for (const event of recovered.events) displayed.apply(event);
+const expectedArguments = ['{"q":1}', '{"text":"haha"}'];
+assert.deepEqual(recovered.result.toolCalls.map((call) => call.argumentsText), expectedArguments);
+assert.deepEqual(displayed.segments.filter((s) => s.type === 'tool-call').map((s) => s.argumentsText), expectedArguments);
+assert.deepEqual(recovered.events.filter((e) => e.replaceArguments).map((e) => e.callId), ['call_0']);
+for (const [provider, model, stream] of [
+  [undefined, undefined, duplicateStream],
+  [recoverArguments, noRecovery, duplicateStream],
+  [undefined, recoverArguments, toolStream([prefix], [prefix], [suffix])],
+  [recoverArguments, undefined, toolStream([prefix, { ...prefix, type: 'function' }], [suffix])],
+  [recoverArguments, undefined, toolStream([prefix, prefix])],
+  [recoverArguments, undefined, toolStream([prefix], [fragment(0, {})], [suffix])],
+  [recoverArguments, undefined, duplicateStream.replace('"finish_reason":"tool_calls"', '"finish_reason":"length"')],
+  [recoverArguments, undefined, duplicateStream.replace('data: [DONE]', '')],
+]) {
+  await assert.rejects(streamWithPreferences(provider, model, stream), /incomplete tool call/);
 }
 
 console.log('model provider config tests passed');

@@ -8,6 +8,7 @@ import { attachmentToApiBlock } from '../database.js';
 import { filePathToAttachment, materializeAttachment } from '../files.js';
 import { detectImageMime } from '../json-request-body.js';
 import { diagnosticFetch } from '../request-diagnostics.js';
+import { MAX_REFERENCE_IMAGES, imageReferenceLimit, resolveGenerationModel } from './media-models.js';
 
 const MEDIA_DESCRIPTIONS_SIZE_LIMIT = 20 * 1024 * 1024;
 const REFERENCE_IMAGE_MIME_TYPES = {
@@ -314,7 +315,7 @@ export const mediaTools = [
   },
   {
     name: 'generate_image',
-    description: 'Generate images with the AIVAX image model selected in Settings. Optionally pass reference images as absolute local paths or public HTTP(S) URLs; the call fails when the selected model does not support reference images. Generated images are saved locally and shown in the chat.',
+    description: 'Generate images with AIVAX image models enabled in Settings. Optionally pass reference images as absolute local paths or public HTTP(S) URLs; the call fails when the selected model does not support reference images. Generated images are saved locally and shown in the chat.',
     canEditFile: true,
     canPerformDestructiveActions: false,
     inputSchema: {
@@ -331,32 +332,52 @@ export const mediaTools = [
           maximum: 4,
           description: 'Number of images to generate. Defaults to 1.',
         },
+        size: {
+          type: 'string',
+          description: 'Requested WIDTHxHEIGHT in pixels, e.g. 1024x768. Each side must be 64–4096. The model may adjust the size.',
+        },
         referenceImages: {
           type: 'array',
           items: { type: 'string', minLength: 1 },
-          maxItems: 4,
-          description: 'Optional reference images: absolute local paths (PNG, JPEG, WebP, or GIF) or public HTTP(S) URLs.',
+          maxItems: MAX_REFERENCE_IMAGES,
+          description: 'Optional reference images (up to 16): absolute local paths (PNG, JPEG, WebP, or GIF) or public HTTP(S) URLs.',
         },
       },
       required: ['prompt'],
       additionalProperties: false,
     },
-    execute: async ({ prompt, count = 1, referenceImages = [] }, {
+    execute: async ({ prompt, count = 1, size, referenceImages = [], model: requestedModel }, {
       aivax,
       requestAivax: requestImages = requestAivax,
       fetch = diagnosticFetch,
       signal,
       workspacePath,
     }) => {
-      if (!aivax?.connected || !aivax.imageGenerationEnabled || !aivax.imageGenerationModel) {
-        throw new Error('AIVAX image generation is not enabled. The user must enable it and select a model in Settings → AIVAX Features.');
-      }
-      const model = aivax.imageGenerationModel;
+      const model = resolveGenerationModel(aivax, 'image', requestedModel);
       if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('prompt is required.');
       if (!Number.isInteger(count) || count < 1 || count > 4) throw new Error('count must be an integer from 1 to 4.');
-      if (!Array.isArray(referenceImages) || referenceImages.length > 4) {
-        throw new Error('referenceImages must be an array with at most four items.');
+      if (size !== undefined) {
+        if (typeof size !== 'string') throw new Error('size must be a string in WIDTHxHEIGHT format.');
+        const sizeMatch = /^(\d{1,5})x(\d{1,5})$/i.exec(size.trim());
+        if (!sizeMatch || sizeMatch.slice(1).some((side) => Number(side) < 64 || Number(side) > 4096)) {
+          throw new Error('size must be WIDTHxHEIGHT with each side between 64 and 4096.');
+        }
       }
+      if (!Array.isArray(referenceImages) || referenceImages.length > MAX_REFERENCE_IMAGES) {
+        throw new Error(`referenceImages must be an array with at most ${MAX_REFERENCE_IMAGES} items.`);
+      }
+      const references = referenceImages.map((entry) => {
+        if (typeof entry !== 'string' || !entry.trim()) throw new Error('referenceImages entries must be non-empty strings.');
+        const reference = entry.trim();
+        if (/^https?:\/\//i.test(reference) && URL.canParse(reference)) return { url: reference };
+        if (!isAbsolute(reference)) {
+          throw new Error(`Reference image must be an absolute path or an HTTP(S) URL: ${reference}`);
+        }
+        const extension = extname(reference).toLowerCase();
+        const mime = REFERENCE_IMAGE_MIME_TYPES[extension];
+        if (!mime) throw new Error(`Unsupported reference image type: ${reference}`);
+        return { path: reference, extension, mime };
+      });
 
       const uploadedPaths = [];
       try {
@@ -367,21 +388,19 @@ export const mediaTools = [
             signal,
           });
           const catalogModel = catalog.find((item) => item.name?.toLowerCase() === model.toLowerCase());
-          if (!catalogModel?.flags?.includes('AllowReferenceImage')) {
+          const referenceLimit = imageReferenceLimit(catalogModel);
+          if (referenceLimit === 0) {
             throw new Error(`The selected image generation model "${model}" does not support reference images.`);
           }
+          if (referenceImages.length > referenceLimit) {
+            throw new Error(`The selected image generation model "${model}" supports at most ${referenceLimit} reference image(s); received ${referenceImages.length}.`);
+          }
 
-          for (const reference of referenceImages.map((value) => String(value).trim())) {
-            if (/^https?:\/\//i.test(reference)) {
-              referenceUrls.push(reference);
+          for (const { url, path: reference, extension, mime } of references) {
+            if (url) {
+              referenceUrls.push(url);
               continue;
             }
-            if (!isAbsolute(reference)) {
-              throw new Error(`Reference image must be an absolute path or an HTTP(S) URL: ${reference}`);
-            }
-            const extension = extname(reference).toLowerCase();
-            const mime = REFERENCE_IMAGE_MIME_TYPES[extension];
-            if (!mime) throw new Error(`Unsupported reference image type: ${reference}`);
 
             const sandboxPath = `image-references/${randomUUID()}${extension}`;
             await requestImages(`/api/v1/shell/io/file?path=${encodeURIComponent(sandboxPath)}`, {
@@ -408,6 +427,7 @@ export const mediaTools = [
             input: prompt.trim(),
             count,
             model,
+            ...(size !== undefined ? { size: size.trim() } : {}),
             ...(referenceUrls.length > 0 ? { referenceImages: referenceUrls } : {}),
           },
           responseType: 'array',
@@ -459,7 +479,7 @@ export const mediaTools = [
   },
   {
     name: 'generate_audio',
-    description: 'Synthesize speech (text-to-speech) with the AIVAX audio model selected in Settings and save the audio file locally.',
+    description: 'Synthesize speech (text-to-speech) with AIVAX audio models enabled in Settings and save the audio file locally.',
     canEditFile: true,
     canPerformDestructiveActions: false,
     inputSchema: {
@@ -472,7 +492,7 @@ export const mediaTools = [
         },
         voice: {
           type: 'string',
-          description: 'Optional voice name supported by the selected model, such as alloy, onyx, nova, or sage. Omit to use the model default.',
+          description: 'Optional voice name. Not all models support voice selection. Omit to use the model default.',
         },
         format: {
           type: 'string',
@@ -483,19 +503,16 @@ export const mediaTools = [
       required: ['text'],
       additionalProperties: false,
     },
-    execute: async ({ text, voice, format = 'mp3' }, {
+    execute: async ({ text, voice, format = 'mp3', model: requestedModel }, {
       aivax,
       requestAivax: requestSpeech = requestAivax,
       signal,
       workspacePath,
     }) => {
-      if (!aivax?.connected || !aivax.audioGenerationEnabled || !aivax.audioGenerationModel) {
-        throw new Error('AIVAX audio generation is not enabled. The user must enable it and select a model in Settings → AIVAX Features.');
-      }
+      const model = resolveGenerationModel(aivax, 'audio', requestedModel);
       if (typeof text !== 'string' || !text.trim()) throw new Error('text is required.');
       if (!['mp3', 'wav', 'ogg'].includes(format)) throw new Error('format must be mp3, wav, or ogg.');
-
-      const model = aivax.audioGenerationModel;
+      if (voice !== undefined && typeof voice !== 'string') throw new Error('voice must be a string.');
       const result = await requestSpeech('/api/v1/generations/speech', {
         baseUrl: AIVAX_LONG_INFERENCE_BASE_URL,
         body: {

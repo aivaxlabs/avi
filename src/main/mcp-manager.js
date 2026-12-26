@@ -191,8 +191,13 @@ export class McpManager {
       ...(rootPath === this.globalRoot ? [] : [this.initializeScope(rootPath, 'folder')]),
       ...(botId ? [this.initializeScope(rootPath, 'bot', this.botScopeOptions(rootPath, botId))] : []),
     ];
-    const initialization = Promise.all(pending);
+    await this.waitForConnections(Promise.all(pending), signal);
+    return botId
+      ? this.runtimeForBot(rootPath, botId)
+      : this.runtimeForWorkspace(rootPath);
+  }
 
+  async waitForConnections(initialization, signal) {
     if (!signal) {
       await initialization;
     } else {
@@ -215,10 +220,24 @@ export class McpManager {
         if (abortWait) signal.removeEventListener('abort', abortWait);
       }
     }
+  }
 
-    return botId
-      ? this.runtimeForBot(rootPath, botId)
-      : this.runtimeForWorkspace(rootPath);
+  async planningCatalog(workspacePath, signal, botId = null) {
+    signal?.throwIfAborted();
+    await this.ensureWorkspace(workspacePath, signal, botId);
+    signal?.throwIfAborted();
+    const botScope = botId ? this.scopes.get(this.botScopeOptions(workspacePath, botId).scopeKey) : null;
+    const records = this.recordsForScopes(workspacePath, botScope, true);
+    const passive = records.filter(({ config }) => config.enabled && config.lifecycle === 'passive');
+    await this.waitForConnections(Promise.allSettled(passive.map((record) => this.activatePassiveRecord(record))), signal);
+    return records.map(({ name, config, status, tools }) => ({
+      name,
+      lifecycle: config.lifecycle,
+      status: config.enabled ? status : 'disabled',
+      tools: config.enabled && status === 'ready'
+        ? tools.map((tool) => ({ name: tool.name, description: tool.description }))
+        : [],
+    }));
   }
 
   isWorkspaceReady(workspacePath, botId = null) {
@@ -462,7 +481,7 @@ export class McpManager {
     return this.runtimeForScopes(rootPath, botScope);
   }
 
-  runtimeForScopes(workspacePath, exclusiveScope = null) {
+  recordsForScopes(workspacePath, exclusiveScope, includeDisabled = false) {
     const rootPath = resolve(workspacePath || this.globalRoot);
     const globalScope = this.scopes.get(this.scopeKey(this.globalRoot));
     const folderScope = rootPath === this.globalRoot ? null : this.scopes.get(this.scopeKey(rootPath));
@@ -470,19 +489,25 @@ export class McpManager {
 
     for (const scope of [globalScope, folderScope, exclusiveScope]) {
       for (const record of scope?.records.values() ?? []) {
-        if (record.config.enabled) records.set(record.prefix, record);
+        if (record.config.enabled || (includeDisabled && !records.has(record.prefix))) {
+          records.set(record.prefix, record);
+        }
       }
     }
+    return [...records.values()];
+  }
 
+  runtimeForScopes(workspacePath, exclusiveScope = null) {
+    const records = this.recordsForScopes(workspacePath, exclusiveScope);
     return {
-      tools: [...records.values()].flatMap((record) => {
+      tools: records.flatMap((record) => {
         if (record.status === 'ready') return record.tools;
         if (record.config.lifecycle === 'passive' && record.status !== 'starting') {
           return [this.passiveEnableTool(record)];
         }
         return [];
       }),
-      instructions: [...records.values()]
+      instructions: records
         .filter((record) => record.status === 'ready' && record.instructions)
         .map((record) => ({ from: record.name, text: record.instructions })),
     };

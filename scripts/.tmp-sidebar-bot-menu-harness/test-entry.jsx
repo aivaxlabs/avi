@@ -4,8 +4,10 @@ import { Sidebar } from '../../src/renderer/components/Sidebar.jsx';
 
 function TestApp() {
   const activationCalls = useRef([]);
+  const newBotCalls = useRef([]);
+  const snoozeBotsCalls = useRef([]);
 
-  window.__harness = { activationCalls: activationCalls.current };
+  window.__harness = { activationCalls: activationCalls.current, newBotCalls: newBotCalls.current, snoozeBotsCalls: snoozeBotsCalls.current };
 
   return (
     <Sidebar
@@ -19,6 +21,16 @@ function TestApp() {
         running: false,
         scheduleState: 'active',
         routines: [{ id: 'triage', name: 'Triage failures', cron: '0 9 * * 1-5', prompt: 'Triage.', enabled: true }],
+        routinesErrors: [],
+      }, {
+        id: 'bot-2',
+        conversationId: 'bot-conversation-2',
+        name: 'Sleeping bot',
+        iconSeed: 'sleeping-bot',
+        enabled: false,
+        running: false,
+        scheduleState: 'disabled',
+        routines: [],
         routinesErrors: [],
       }]}
       models={[]}
@@ -38,6 +50,8 @@ function TestApp() {
       onQuickChat={() => {}}
       onSelect={() => {}}
       onSelectBot={() => {}}
+      onNewBot={() => newBotCalls.current.push({})}
+      onSnoozeBots={(options) => snoozeBotsCalls.current.push(options)}
       onBotSettings={() => {}}
       onDeleteBot={() => {}}
       onActivateBot={(botId) => activationCalls.current.push({ botId })}

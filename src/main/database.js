@@ -67,6 +67,10 @@ let providerCredentialsKey = null;
 
 const defaultTuningSettings = Object.freeze({
   personality: null,
+  userName: '',
+  userProfession: '',
+  userLocation: '',
+  userPreferredLanguage: '',
   verbosity: 'medium',
   chatReasoningTraces: 'visible',
   continuationRepliesEnabled: true,
@@ -101,9 +105,9 @@ const defaultAivaxSettings = Object.freeze({
   webSearchEnabled: false,
   mediaDescriptionsEnabled: false,
   imageGenerationEnabled: false,
-  imageGenerationModel: null,
+  imageGenerationModels: [],
   audioGenerationEnabled: false,
-  audioGenerationModel: null,
+  audioGenerationModels: [],
   threadSearchCollectionId: null,
   threadSearchCollectionName: null,
   semanticGrepCollectionId: null,
@@ -389,6 +393,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
     icon_seed TEXT NOT NULL,
     personality TEXT,
     working_folder TEXT,
@@ -470,6 +475,7 @@ db.exec(`
     type TEXT NOT NULL,
     model TEXT NOT NULL,
     project_path TEXT,
+    conversation_id TEXT,
     usage TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
   );
@@ -592,6 +598,12 @@ if (!goalColumns.includes('final_reflection_count')) {
     db.exec('ALTER TABLE goals ADD COLUMN final_reflection_count INTEGER NOT NULL DEFAULT 0');
   }
 }
+
+const inferenceUsageColumns = db.prepare("PRAGMA table_info('inference_usage')").all();
+if (!inferenceUsageColumns.some((column) => column.name === 'conversation_id')) {
+  db.exec('ALTER TABLE inference_usage ADD COLUMN conversation_id TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_inference_usage_conversation_id ON inference_usage(conversation_id)');
 
 const messageColumns = db.prepare("PRAGMA table_info('messages')").all();
 if (!messageColumns.some((column) => column.name === 'usage')) {
@@ -727,6 +739,9 @@ if (!botColumns.some((column) => column.name === 'last_activation_kind')) {
 }
 if (!botColumns.some((column) => column.name === 'last_activation_at')) {
   db.exec('ALTER TABLE bots ADD COLUMN last_activation_at TEXT');
+}
+if (!botColumns.some((column) => column.name === 'description')) {
+  db.exec("ALTER TABLE bots ADD COLUMN description TEXT NOT NULL DEFAULT ''");
 }
 if (!botColumns.some((column) => column.name === 'avatar_shape')) {
   db.exec('ALTER TABLE bots ADD COLUMN avatar_shape TEXT');
@@ -948,6 +963,17 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS attached_secret_message ON attached_secrets(message_id);
 `);
 
+const latestMessageColumns = `latest.role AS last_message_role,
+      latest.status AS last_message_status,
+      latest.updated_at AS last_message_updated_at,
+      latest.stopped_by_user AS last_message_stopped_by_user`;
+const latestVisibleMessageJoin = `LEFT JOIN messages latest INDEXED BY idx_messages_latest_state ON latest.id = (
+      SELECT id FROM messages
+      WHERE conversation_id = c.id AND hidden = 0
+        AND status NOT IN ('queued', 'steered')
+      ORDER BY created_at DESC, rowid DESC LIMIT 1
+    )`;
+
 const statements = {
   attachSecret: db.prepare('INSERT INTO attached_secrets VALUES (?, ?, ?, ?, ?, ?)'),
   reattachSecret: db.prepare(`
@@ -1111,17 +1137,9 @@ const statements = {
         WHERE conversation_id = c.id AND role = 'user' AND hidden = 0
         ORDER BY created_at LIMIT 1
       ), '') AS first_prompt,
-      latest.role AS last_message_role,
-      latest.status AS last_message_status,
-      latest.updated_at AS last_message_updated_at,
-      latest.stopped_by_user AS last_message_stopped_by_user
+      ${latestMessageColumns}
     FROM conversations c
-    LEFT JOIN messages latest INDEXED BY idx_messages_latest_state ON latest.id = (
-      SELECT id FROM messages
-      WHERE conversation_id = c.id AND hidden = 0
-        AND status NOT IN ('queued', 'steered')
-      ORDER BY created_at DESC, rowid DESC LIMIT 1
-    )
+    ${latestVisibleMessageJoin}
     WHERE c.deleted_at IS NULL
       AND c.archived_at IS NULL
       AND c.conversation_type = 'thread'
@@ -1133,32 +1151,34 @@ const statements = {
     LIMIT ?
   `),
   listSideChats: db.prepare(`
-    SELECT c.*,
+    SELECT c.*, ${latestMessageColumns},
       COALESCE((
         SELECT content FROM messages
         WHERE conversation_id = c.id AND role = 'user' AND hidden = 0
         ORDER BY created_at LIMIT 1
       ), '') AS first_prompt
     FROM conversations c
-    WHERE deleted_at IS NULL
-      AND archived_at IS NULL
-      AND conversation_type = 'side'
-      AND parent_conversation_id = ?
-    ORDER BY created_at ASC
+    ${latestVisibleMessageJoin}
+    WHERE c.deleted_at IS NULL
+      AND c.archived_at IS NULL
+      AND c.conversation_type = 'side'
+      AND c.parent_conversation_id = ?
+    ORDER BY c.created_at ASC
   `),
   listSubagents: db.prepare(`
-    SELECT c.*,
+    SELECT c.*, ${latestMessageColumns},
       COALESCE(c.initial_prompt, (
         SELECT content FROM messages
         WHERE conversation_id = c.id AND role = 'user' AND hidden = 0
         ORDER BY created_at DESC LIMIT 1
       ), '') AS first_prompt
     FROM conversations c
-    WHERE deleted_at IS NULL
-      AND archived_at IS NULL
-      AND conversation_type = 'subagent'
-      AND parent_conversation_id = ?
-    ORDER BY created_at ASC
+    ${latestVisibleMessageJoin}
+    WHERE c.deleted_at IS NULL
+      AND c.archived_at IS NULL
+      AND c.conversation_type = 'subagent'
+      AND c.parent_conversation_id = ?
+    ORDER BY c.created_at ASC
   `),
   listRubberDucks: db.prepare(`
     WITH RECURSIVE rubber_duck_threads AS (
@@ -1169,9 +1189,10 @@ const statements = {
       JOIN rubber_duck_threads parent ON c.parent_conversation_id = parent.id
       WHERE c.conversation_type IN ('rubber_duck', 'rubber_duck_subject')
     )
-    SELECT c.*,
+    SELECT c.*, ${latestMessageColumns},
       COALESCE(c.initial_prompt, '') AS first_prompt
     FROM rubber_duck_threads c
+    ${latestVisibleMessageJoin}
     WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
     ORDER BY c.created_at ASC
   `),
@@ -1257,17 +1278,9 @@ const statements = {
   `),
   getConversation: db.prepare(`
     SELECT c.*,
-      latest.role AS last_message_role,
-      latest.status AS last_message_status,
-      latest.updated_at AS last_message_updated_at,
-      latest.stopped_by_user AS last_message_stopped_by_user
+      ${latestMessageColumns}
     FROM conversations c
-    LEFT JOIN messages latest INDEXED BY idx_messages_latest_state ON latest.id = (
-      SELECT id FROM messages
-      WHERE conversation_id = c.id AND hidden = 0
-        AND status NOT IN ('queued', 'steered')
-      ORDER BY created_at DESC, rowid DESC LIMIT 1
-    )
+    ${latestVisibleMessageJoin}
     WHERE c.id = ? AND c.deleted_at IS NULL AND c.archived_at IS NULL
   `),
   getComposerState: db.prepare(`
@@ -1367,14 +1380,14 @@ const statements = {
   `),
   insertBot: db.prepare(`
     INSERT INTO bots (
-      id, conversation_id, name, icon_seed, avatar_shape, avatar_color, personality, working_folder, model,
+      id, conversation_id, name, description, icon_seed, avatar_shape, avatar_color, personality, working_folder, model,
       reasoning_effort, context_size, activation_window, execution_mode, permission_mode,
       priority_auto_continue, enabled, status,
       next_activation_at, idle_until, activation_count,
       active_assistant_message_id, snooze_until, routine_runs, created_at, updated_at
     )
     VALUES (
-      @id, @conversationId, @name, @iconSeed, @avatarShape, @avatarColor, @personality, @workingFolder, @model,
+      @id, @conversationId, @name, @description, @iconSeed, @avatarShape, @avatarColor, @personality, @workingFolder, @model,
       @reasoningEffort, @contextSize, @activationWindow, @executionMode, @permissionMode,
       @priorityAutoContinue, @enabled, @status,
       @nextActivationAt, @idleUntil, @activationCount,
@@ -1384,6 +1397,7 @@ const statements = {
   updateBot: db.prepare(`
     UPDATE bots
     SET name = COALESCE(@name, name),
+        description = COALESCE(@description, description),
         icon_seed = COALESCE(@iconSeed, icon_seed),
         avatar_shape = CASE WHEN @avatarShapeChanged = 1 THEN @avatarShape ELSE avatar_shape END,
         avatar_color = CASE WHEN @avatarColorChanged = 1 THEN @avatarColor ELSE avatar_color END,
@@ -1825,8 +1839,8 @@ const statements = {
       )
   `),
   insertInferenceUsage: db.prepare(`
-    INSERT INTO inference_usage (id, type, model, project_path, usage, created_at)
-    VALUES (@id, @type, @model, @projectPath, @usage, @createdAt)
+    INSERT INTO inference_usage (id, type, model, project_path, conversation_id, usage, created_at)
+    VALUES (@id, @type, @model, @projectPath, @conversationId, @usage, @createdAt)
   `),
   listInferenceUsage: db.prepare(`
     SELECT * FROM inference_usage
@@ -2794,6 +2808,7 @@ function mapBot(row) {
     id: row.id,
     conversationId: row.conversation_id,
     name: row.name,
+    description: row.description,
     iconSeed: row.icon_seed,
     avatarShape: row.avatar_shape || null,
     avatarColor: row.avatar_color || null,
@@ -2822,6 +2837,7 @@ function mapBot(row) {
 export function createBot({
   conversationId,
   name,
+  description = '',
   iconSeed,
   avatarShape = null,
   avatarColor = null,
@@ -2845,6 +2861,7 @@ export function createBot({
     id: crypto.randomUUID(),
     conversationId,
     name,
+    description,
     iconSeed,
     avatarShape: avatarShape || null,
     avatarColor: avatarColor || null,
@@ -2883,6 +2900,7 @@ export function updateBot(id, changes = {}) {
   statements.updateBot.run({
     id,
     name: changes.name ?? null,
+    description: changes.description ?? null,
     iconSeed: changes.iconSeed ?? null,
     avatarShape: changes.avatarShape || null,
     avatarShapeChanged: changed('avatarShape'),
@@ -3398,12 +3416,13 @@ export function getArchiveStats() {
   };
 }
 
-export function insertInferenceUsage({ type, model, projectPath = null, usage, createdAt = timestamp() }) {
+export function insertInferenceUsage({ type, model, projectPath = null, conversationId = null, usage, createdAt = timestamp() }) {
   statements.insertInferenceUsage.run({
     id: crypto.randomUUID(),
     type,
     model,
     projectPath: projectPath ? resolve(projectPath) : null,
+    conversationId: conversationId ?? null,
     usage: stringify(usage ?? {}),
     createdAt,
   });
@@ -3415,6 +3434,7 @@ export function listInferenceUsage(from, to) {
     type: row.type,
     model: row.model,
     projectPath: row.project_path ? resolve(row.project_path) : null,
+    conversationId: row.conversation_id ?? null,
     usage: parse(row.usage, {}),
     createdAt: row.created_at,
   }));
@@ -3903,6 +3923,9 @@ export function forkConversation(id, {
       copiedMessageIds.set(messages[index].id, messageId);
       insertMessage({
         ...messages[index],
+        usage: messages[index].role === 'assistant'
+          ? { ...messages[index].usage, inherited: true }
+          : messages[index].usage,
         attachments: messages[index].attachments.filter((item) => item.kind !== 'secret'),
         id: messageId,
         conversationId: target.id,
@@ -4645,6 +4668,24 @@ function normalizeRemoteSettings(value, strict = false) {
   return normalized;
 }
 
+function isValidAivaxModelList(value) {
+  return Array.isArray(value)
+    && new Set(value).size === value.length
+    && value.every((modelId) => (
+      typeof modelId === 'string' && modelId !== '' && modelId === modelId.trim()
+    ));
+}
+
+function normalizeAivaxModelList(value, legacyValue) {
+  const modelIds = value === undefined ? [legacyValue] : value;
+  if (!Array.isArray(modelIds)) return [];
+  const normalized = new Set();
+  for (const id of modelIds) {
+    if (typeof id === 'string' && id.trim()) normalized.add(id.trim());
+  }
+  return [...normalized];
+}
+
 function normalizeAivaxSettings(value, strict = false) {
   const settings = value && typeof value === 'object' ? value : {};
   const normalized = {
@@ -4659,13 +4700,9 @@ function normalizeAivaxSettings(value, strict = false) {
     webSearchEnabled: settings.webSearchEnabled === true,
     mediaDescriptionsEnabled: settings.mediaDescriptionsEnabled === true,
     imageGenerationEnabled: settings.imageGenerationEnabled === true,
-    imageGenerationModel: typeof settings.imageGenerationModel === 'string' && settings.imageGenerationModel.trim()
-      ? settings.imageGenerationModel.trim()
-      : null,
+    imageGenerationModels: normalizeAivaxModelList(settings.imageGenerationModels, settings.imageGenerationModel),
     audioGenerationEnabled: settings.audioGenerationEnabled === true,
-    audioGenerationModel: typeof settings.audioGenerationModel === 'string' && settings.audioGenerationModel.trim()
-      ? settings.audioGenerationModel.trim()
-      : null,
+    audioGenerationModels: normalizeAivaxModelList(settings.audioGenerationModels, settings.audioGenerationModel),
     threadSearchCollectionId: typeof settings.threadSearchCollectionId === 'string' && settings.threadSearchCollectionId.trim()
       ? settings.threadSearchCollectionId.trim()
       : null,
@@ -4699,11 +4736,11 @@ function normalizeAivaxSettings(value, strict = false) {
     || typeof settings.webSearchEnabled !== 'boolean'
     || typeof settings.mediaDescriptionsEnabled !== 'boolean'
     || typeof settings.imageGenerationEnabled !== 'boolean'
-    || ![null, 'string'].includes(settings.imageGenerationModel === null ? null : typeof settings.imageGenerationModel)
+    || !isValidAivaxModelList(settings.imageGenerationModels)
+    || (normalized.imageGenerationEnabled && normalized.imageGenerationModels.length === 0)
     || typeof settings.audioGenerationEnabled !== 'boolean'
-    || ![null, 'string'].includes(settings.audioGenerationModel === null ? null : typeof settings.audioGenerationModel)
-    || (normalized.imageGenerationEnabled && !normalized.imageGenerationModel)
-    || (normalized.audioGenerationEnabled && !normalized.audioGenerationModel)
+    || !isValidAivaxModelList(settings.audioGenerationModels)
+    || (normalized.audioGenerationEnabled && normalized.audioGenerationModels.length === 0)
     || ![null, 'string'].includes(settings.threadSearchCollectionId === null ? null : typeof settings.threadSearchCollectionId)
     || ![null, 'string'].includes(settings.threadSearchCollectionName === null ? null : typeof settings.threadSearchCollectionName)
     || (normalized.memoryEnabled && !normalized.memoryCollectionId)
@@ -4774,6 +4811,18 @@ function normalizeTuningSettings(value, strict = false) {
       && /^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/i.test(tuning.personality)
       ? tuning.personality
       : defaultTuningSettings.personality,
+    userName: typeof tuning.userName === 'string'
+      ? tuning.userName
+      : defaultTuningSettings.userName,
+    userProfession: typeof tuning.userProfession === 'string'
+      ? tuning.userProfession
+      : defaultTuningSettings.userProfession,
+    userLocation: typeof tuning.userLocation === 'string'
+      ? tuning.userLocation
+      : defaultTuningSettings.userLocation,
+    userPreferredLanguage: typeof tuning.userPreferredLanguage === 'string'
+      ? tuning.userPreferredLanguage
+      : defaultTuningSettings.userPreferredLanguage,
     verbosity: ['low', 'medium', 'high'].includes(tuning.verbosity)
       ? tuning.verbosity
       : defaultTuningSettings.verbosity,

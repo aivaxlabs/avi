@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { upsertMessage } from '../src/renderer/lib/message-history.js';
 import { StreamAccumulator } from '../src/main/streaming.js';
 import { projectMessageForClient } from '../src/main/client-message-projection.js';
-import { describeChatError, timelineMarkers } from '../src/renderer/lib/chat-error.js';
+import { describeChatError, errorAlreadyInChat, timelineMarkers } from '../src/renderer/lib/chat-error.js';
 import {
   buildFocusedChatItems,
   groupAssistantTurns,
@@ -422,6 +422,19 @@ assert.deepEqual(describeChatError(failure), {
 });
 assert.equal(describeChatError({ message: '{"message":"Offline","code":"network"}' }).type, 'network');
 assert.equal(describeChatError({ message: '{broken' }).details.message, '{broken');
+assert.equal(errorAlreadyInChat(providerPayload.error.message, [failedMessage]), true);
+assert.equal(errorAlreadyInChat(JSON.stringify(providerPayload), [failedMessage]), true);
+assert.equal(errorAlreadyInChat("Invalid value: 'reasoning_details'.", [failedMessage]), false);
+assert.equal(errorAlreadyInChat('Automatic context compaction failed: boom', [failedMessage]), false);
+assert.equal(errorAlreadyInChat('', [failedMessage]), false);
+assert.equal(errorAlreadyInChat('Legacy failed.', [{
+  role: 'assistant',
+  content: 'Partial answer\n\n**Streaming error:** Legacy failed.',
+}]), true);
+assert.equal(errorAlreadyInChat('Legacy failed.', [{
+  role: 'user',
+  content: 'Legacy failed.',
+}]), false);
 const directFailure = new StreamAccumulator();
 directFailure.apply({ ...providerFailure, retryAttempt: 3, maxAttempts: 5 });
 assert.equal(directFailure.segments[0].retryAttempt, 3);

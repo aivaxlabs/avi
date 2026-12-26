@@ -330,6 +330,8 @@ Percentile objects are `{ p50, p95, p99, samples }`; each percentile is a neares
 | `latency.connection` | percentiles | Milliseconds until the provider accepted the request and returned response headers. |
 | `tokensPerSecond` | percentiles | Output tokens (including hidden reasoning) divided by the streaming time after the connection is accepted, for successful requests. |
 | `tokens` | object | Cumulative `input`, `cached`, `output`, `reasoning`, and `total` tokens, plus `cachedRatio` (cached / input) and `reasoningRatio` (reasoning / output), each from 0 to 1 or `null`. |
+| `cost` | object | `{ total, pricedResponses, responses, categories }` across the thread and its children. `total` is estimated USD using Overview model rates, `null` if no response could be priced, or a subtotal if `pricedResponses` is less than `responses`. |
+| `cost.categories` | object | Each of `mainThread` (selected thread), `subAgents` (including specialized agents, sidekicks, Rubber Duck and side chats), and `harness` (linked auxiliary calls, supervision and memory hints) contains `{ total, pricedResponses, responses }`. Historical auxiliary usage without a conversation ID is not attributed. |
 | `requests` | object | `count` of model request attempts and `errors` among them. |
 | `tools` | object | `calls`, `invocationErrors` (unknown tool, invalid JSON, missing required arguments, or schema validation), and `otherErrors`. Interrupted calls are excluded from errors. |
 

@@ -52,33 +52,37 @@ export async function searchSemanticGrep({
     : null;
   const indexedRoot = canonical && directoryKey(canonical) !== directoryKey(repository.path) ? canonical : null;
   const searched = indexedRoot ? join(indexedRoot, relative(repository.path, current)) : current;
-  const results = await requestAivax('/api/v1/query', {
+  const response = await requestAivax('/api/v2/query', {
     body: {
       collections: [settings.semanticGrepCollectionId],
       terms,
-      top: Math.min(Math.max(1, top) * 4, 200),
+      // Overfetch chunks (up to the v2 page limit) so several chunks per file can aggregate into one hit.
+      limit: Math.min(Math.max(1, top) * 4, 128),
       minScore: SEARCH_MIN_SCORE,
       reranker: settings.semanticGrepReranker || 'rrf',
       filter: semanticPathFilter(searched),
-      includeReferences: false,
+      include: ['metadata'],
+      includeSummary: true,
     },
-    responseType: 'array',
+    responseType: 'object',
     signal,
   });
   const files = new Map();
-  for (const result of results) {
-    const indexedPath = result.metadata?.real_path;
+  for (const entry of response?.results ?? []) {
+    const metadata = entry.document?.metadata;
+    const score = entry.scores?.final ?? entry.scores?.similarity ?? 0;
+    const indexedPath = metadata?.real_path;
     const path = indexedRoot && indexedPath ? join(repository.path, relative(indexedRoot, indexedPath)) : indexedPath;
     if (!path || !existsSync(path)) continue;
-    const range = sourceLineRange(result.metadata);
+    const range = sourceLineRange(metadata);
     const hit = files.get(path);
     if (hit) {
-      if (result.score > hit.score) hit.score = result.score;
+      if (score > hit.score) hit.score = score;
       if (range) hit.ranges.push(range);
     } else {
       files.set(path, {
         path,
-        score: result.score,
+        score,
         ranges: range ? [range] : [],
         relativePath: relative(current, path) || '.',
       });
@@ -87,7 +91,7 @@ export async function searchSemanticGrep({
   const hits = [...files.values()]
     .sort((left, right) => right.score - left.score)
     .slice(0, top);
-  return formatFileSearchResults(current, hits);
+  return formatFileSearchResults(current, hits, response?.summary);
 }
 
 export async function recommendSemanticGrepDirectories(limit = 8) {

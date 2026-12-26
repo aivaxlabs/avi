@@ -20,7 +20,8 @@ import {
   updateConversation,
 } from './database.js';
 import { CLIENT_TOOLS, decorateToolsForInvocation, normalizeQuestions } from './client-tools.js';
-import { redactSecrets, resolveSecretPlaceholders } from './tools/secret-vault.js';
+import { configureGenerationTools } from './tools/media-models.js';
+import { redactSecrets, redactSupervisionText, resolveSecretPlaceholders } from './tools/secret-vault.js';
 import { formatQuestionAnswers } from '../shared/questions.js';
 import { applySubagentModelSchema } from './default-models.js';
 import { normalizeAttachmentsForModel } from './files.js';
@@ -109,7 +110,7 @@ export class QuickChatRunner {
     botId,
     attachments = [],
     model = null,
-  } = {}, { ultraScout = false } = {}) {
+  } = {}, { ultraScout = false, creativeScoutInstructions, planningContext } = {}) {
     if (!ultraScout && !QUICK_QUESTION_SOURCES.has(source)) throw new Error('Unsupported Quick question source.');
     const workspaceStat = isAbsolute(String(workspacePath ?? ''))
       ? await stat(workspacePath).catch(() => null)
@@ -244,6 +245,8 @@ export class QuickChatRunner {
       sourceMessageId: history.length > 0 ? messageId : null,
       toolsDisabled: source === 'goal',
       ultraScout,
+      creativeScoutInstructions,
+      planningContext,
       attachments: [{
         id: randomUUID(),
         kind: 'context_marker',
@@ -253,9 +256,11 @@ export class QuickChatRunner {
         text: ultraScout
           ? [
             `<ultra_scout_context workspace="${escapeXml(workspace)}"${contextAttributes}>`,
-            history.length > 0
-              ? 'The messages before this one are the source thread history through the request that started Ultra mode. Explore read-only and produce the Ultra map for that request. Do not continue the source thread\'s task. Earlier tool calls belong to the source thread, not to this session.'
-              : 'The source thread history is unavailable. Inspect the source thread with chat_inspect_thread, then explore read-only and produce the Ultra map for its latest request.',
+            creativeScoutInstructions
+              ? 'Explore read-only for the creative appendix. Use earlier messages only as context. Do not continue the task or repeat earlier tool calls.'
+              : history.length > 0
+                ? 'The messages before this one are the source thread history through the request that started Ultra mode. Explore read-only and produce the Ultra map for that request. Do not continue the source thread\'s task. Earlier tool calls belong to the source thread, not to this session.'
+                : 'The source thread history is unavailable. Inspect the source thread with chat_inspect_thread, then explore read-only and produce the Ultra map for its latest request.',
             '</ultra_scout_context>',
           ].join('\n')
           : history.length > 0
@@ -384,7 +389,11 @@ export class QuickChatRunner {
 
   async invoke({ text, model, reasoningEffort, ultraScout = null, signal = null, onProgress = null }) {
     const { id } = ultraScout
-      ? await this.createQuestionSession({ ...ultraScout, model }, { ultraScout: true })
+      ? await this.createQuestionSession({ ...ultraScout, model }, {
+          ultraScout: true,
+          creativeScoutInstructions: ultraScout.creativeScoutInstructions,
+          planningContext: ultraScout.planningContext,
+        })
       : this.createSession();
     const session = this.sessions.get(id);
     session.headless = true;
@@ -485,7 +494,7 @@ export class QuickChatRunner {
         ...(this.registry.listGlobalTools?.(providerContributionContext) ?? [])
           .filter((tool) => !selectedProviderToolNames.has(tool.name)),
       ];
-      const coreTools = CLIENT_TOOLS
+      const coreTools = configureGenerationTools(CLIENT_TOOLS, aivax)
           .filter(() => !session.question?.toolsDisabled)
           .filter((tool) => !question || QUICK_QUESTION_TOOL_NAMES.has(tool.name))
           .filter((tool) => !session.headless || tool.name !== 'ask_question')
@@ -520,12 +529,6 @@ export class QuickChatRunner {
             aivax?.connected
             && aivax.semanticGrepCollectionId
             && aivax.semanticGrepDirectories?.length > 0
-          ))
-          .filter((tool) => tool.name !== 'generate_image' || (
-            aivax?.connected && aivax.imageGenerationEnabled && aivax.imageGenerationModel
-          ))
-          .filter((tool) => tool.name !== 'generate_audio' || (
-            aivax?.connected && aivax.audioGenerationEnabled && aivax.audioGenerationModel
           ))
           .map((tool) => {
             if (tool.name === 'read_media_file') {
@@ -567,9 +570,14 @@ export class QuickChatRunner {
           ),
         permissionMode,
       );
-      const messages = [...(session.question?.history ?? []), ...session.messages]
+      const blocks = [...(session.question?.history ?? []), ...session.messages]
         .filter((message) => message.id !== assistantMessage.id)
         .flatMap((message) => messageToApiBlocks(message, selection.model.capabilities));
+      const messages = session.question?.creativeScoutInstructions && session.question.sourceThreadId
+        ? JSON.parse(JSON.stringify(blocks, (_key, value) => (
+          typeof value === 'string' ? redactSupervisionText(value, session.question.sourceThreadId) : value
+        )))
+        : blocks;
       const toolHistory = [];
       const turnStartedAt = Date.now();
 
@@ -595,6 +603,8 @@ export class QuickChatRunner {
             quickChat: true,
             quickQuestion: question,
             ultraScout,
+            creativeScoutInstructions: session.question?.creativeScoutInstructions,
+            planningContext: session.question?.planningContext,
             tuning: preferences.tuning,
             aivax,
           },
@@ -643,9 +653,11 @@ export class QuickChatRunner {
           let output;
           let mediaContent;
           let isError = false;
+          let toolInput;
           try {
             const args = JSON.parse(toolCall.argumentsText || '{}');
             const { invocationGoal, requiresHumanApproval, approvalAlias, input } = parseToolInvocation(args, tool);
+            toolInput = input;
             if (!tool) throw new Error(`Unknown tool: ${toolCall.name}.`);
             const metaNames = resolveToolInvocationMeta(tool);
             if (!invocationGoal) throw new Error(`Tool arguments must include ${metaNames.invocationGoal}.`);
@@ -715,6 +727,7 @@ export class QuickChatRunner {
           const outputLimit = toolOutputLimitForTool(
             tool,
             preferences.tuning.toolOutputLimit,
+            toolInput,
           );
           output = truncateToolOutput(
             minifyToolOutputJson(output, outputLimit),

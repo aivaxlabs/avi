@@ -63,6 +63,10 @@ try {
     questionAfkTimeoutSeconds: 120,
     maxConcurrentSubagents: 16,
     rubberDuckMaxTurns: 20,
+    userName: '',
+    userProfession: '',
+    userLocation: '',
+    userPreferredLanguage: '',
     quickChatInstructions: '',
     logLevel: 'minimal',
     maxParallelThreads: 32,
@@ -70,6 +74,10 @@ try {
   });
   assert.deepEqual(setTuningSettings({
     personality: 'friendly',
+    userName: '',
+    userProfession: '',
+    userLocation: '',
+    userPreferredLanguage: '',
     verbosity: 'high',
     chatReasoningTraces: 'hidden',
     continuationRepliesEnabled: false,
@@ -93,6 +101,10 @@ try {
     eventLoopWatchdogMs: 3_000,
   }), {
     personality: 'friendly',
+    userName: '',
+    userProfession: '',
+    userLocation: '',
+    userPreferredLanguage: '',
     verbosity: 'high',
     chatReasoningTraces: 'hidden',
     continuationRepliesEnabled: false,
@@ -937,6 +949,15 @@ try {
     createdAt: new Date(failedPromptAt + 1).toISOString(),
   });
 
+  const reopenedAgents = listSubagents(parent.id);
+  for (const agent of [subagent, failedSubagent]) {
+    const listed = reopenedAgents.find((item) => item.id === agent.conversation.id);
+    const opened = getConversation(agent.conversation.id);
+    assert.equal(listed.lastMessageRole, 'assistant');
+    assert.equal(listed.lastMessageStatus, opened.lastMessageStatus);
+    assert.equal(listed.lastMessageUpdatedAt, opened.lastMessageUpdatedAt);
+  }
+
   const subagentContexts = [];
   const threadContexts = [];
   const runtimeModel = {
@@ -1507,6 +1528,11 @@ try {
   assert.equal(forwardingCalls.at(-1).workMode, 'plan');
 
   const dispatchTool = CLIENT_TOOLS.find((tool) => tool.name === 'dispatch_sidekick');
+  const { withFusionOptions } = await import('../src/main/tools/threads.js');
+  const singleEffort = withFusionOptions(dispatchTool, { reasoning: ['minimal'] });
+  assert.deepEqual(singleEffort.inputSchema.properties.reasoning_effort.enum, ['minimal']);
+  const noEffort = withFusionOptions(dispatchTool, { reasoning: [] });
+  assert.equal(noEffort.inputSchema.properties.reasoning_effort, undefined);
   const fusionPair = {
     lead: { modelId: 'lead/model', reasoningEffort: 'max' },
     sidekick: { modelId: 'sidekick/model', reasoningEffort: 'high' },
@@ -1529,6 +1555,17 @@ try {
     }),
     /Only a Fusion lead thread/,
   );
+  const leadContext = {
+    conversationId: fusionLead.id,
+    fusion: { role: 'lead', ...fusionPair },
+    chatRunner: { runs: new Map() },
+  };
+  for (const seconds of [0, -1, 1.5, 86_401, null, '30']) {
+    await assert.rejects(
+      dispatchTool.execute({ brief: 'Validate.', time_budget_seconds: seconds }, leadContext),
+      /time_budget_seconds/,
+    );
+  }
   const dispatchCalls = [];
   const dispatched = await dispatchTool.execute(
     { brief: 'Rename the helper and run the focused test.' },
@@ -1555,7 +1592,15 @@ try {
     },
   );
   assert.match(dispatched, /^Sidekick dispatched\./);
+  assert.match(dispatched, /Time budget: 300s/);
   const sidekickId = dispatchCalls[0].conversationId;
+  const followUp = { threadId: sidekickId, prompt: 'Continue.', time_budget_seconds: 60 };
+  await assert.rejects(
+    sendPromptTool.execute(followUp, { ...leadContext, conversationId: parent.id }),
+    /own sidekick/,
+  );
+  leadContext.chatRunner.runs.set(sidekickId, {});
+  await assert.rejects(sendPromptTool.execute(followUp, leadContext), /still running/);
   assert.equal(getConversation(sidekickId).isSubagent, true);
   assert.equal(getConversation(sidekickId).model, 'sidekick/model');
   assert.equal(getConversation(sidekickId).orchestrationMode, null);

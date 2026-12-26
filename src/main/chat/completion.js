@@ -124,6 +124,7 @@ export const completionMethods = {
           type: 'auxiliary',
           model: selection.model.id,
           projectPath: conversation.projectPath,
+          conversationId,
           usage: auxiliaryUsage,
         });
       }
@@ -227,6 +228,7 @@ export const completionMethods = {
         userMessageId: next.userMessageId,
         userMessageIds: dispatchedItems.map((item) => item.userMessageId),
         queue: pendingQueue,
+        sidekickBudget: current.sidekickBudget,
         retryMessages: current.steerContinuation.messages,
         initialToolHistory: current.steerContinuation.toolHistory,
         reasoningEffort: next.reasoningEffort,
@@ -321,6 +323,7 @@ export const completionMethods = {
       userMessageId: next.userMessageId,
       userMessageIds: dispatchedItems.map((item) => item.userMessageId),
       queue: pendingQueue,
+      sidekickBudget: current?.sidekickBudget,
       reasoningEffort: next.reasoningEffort,
       permissionMode: next.permissionMode,
       workMode: next.workMode,

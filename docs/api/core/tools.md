@@ -8,6 +8,18 @@ The bundled Computer Use tools preserve the `actions` format on Windows, macOS a
 
 Chat and Quick Chat require a nonempty `invocation_goal` string and a boolean `requires_human_approval`. Avi rejects conflicting metadata before requesting approval or executing the tool. When a tool already declares a property with one of those names, Avi assigns that tool an alternate metadata name from an ordered pool, so the tool keeps its declared property. Normalization strips Avi's metadata fields and validates the remaining tool input against the tool's declared input schema, preserving any properties declared by the tool itself.
 
+## Fusion assignments
+
+The lead prompt defaults to `dispatch_sidekick` before the first edit for new, nontrivial implementation work. This is guidance, not a tool restriction. For corrections and follow-ups, use `chat_send_prompt` on the existing thread.
+
+`dispatch_sidekick({ brief, time_budget_seconds?, reasoning_effort? })` starts an independent worker and returns its thread ID, reasoning effort, budget and status. Only a Fusion lead can dispatch. The optional `reasoning_effort` string enum lists the configured sidekick model's supported levels. Models without selectable levels omit this field. Invalid values are rejected before thread creation. Omission uses the router's sidekick default. Follow-ups retain the selected effort without changing the router.
+
+The budget is an integer from 1 to 86400 seconds (24 hours; default 300 seconds), measured in elapsed time including tool and approval waits. Expiry interrupts that run, pauses its queue and sends the lead a `subagent_report` with `status="time_budget_exhausted"`, not a successful result. Changes are not rolled back. External processes may outlive cancellation.
+
+Only the lead's Core `chat_send_prompt` schema adds `time_budget_seconds`. A prompt to its own idle sidekick starts a new assignment with the specified or default budget. To steer a running sidekick, omit both the budget and `low_priority: true`; steering keeps the original deadline. Sidekicks cannot suspend their budget via `sleep_semaphore`. Ordinary threads and remote MCP clients keep their existing schemas. See [Fusion](../../Fusion.md).
+
+A Fusion lead also keeps `invoke_specialized_agent`. A specialized agent it spawns runs its own model and instructions, is not a sidekick, and receives no sidekick time budget; a prompt to that child does not accept `time_budget_seconds`.
+
 ## Computer Use scripts
 
 Start a visible session with `computer_toggle_session({action: 'start'})`. The owning conversation can submit `computer_use({session_id, code})` instead of `computer_use({session_id, actions})`. The same approval, cancellation, Escape and manual pause rules apply. End with `computer_toggle_session({action: 'end', session_id})` even on failure.
@@ -33,6 +45,8 @@ Goal completion evidence should match the requested outcome. For a review-only G
 
 `start_goal` accepts optional `token_limit` and `time_limit_seconds` positive integers. Omit either field for no limit; agents set a budget only when the user explicitly requests one. `set_goal_budget` accepts the same optional positive-integer fields and agents use it only for budget changes the user explicitly requests.
 
+Goal specification, Ultra scouting, Pursuit creative scouting and approach proposals and comparison receive tool names and descriptions as planning context, not executable schemas. Discovery connects enabled passive MCP servers and lists their tools without calling them. Only the scouts receive callable tools, restricted to the Quick question read-only set. The specification and approach requests remain tool-free.
+
 In Pursuit (an active Goal with Ultra), the Goal defines the minimum commitment. The optional Creative Scout brief is separate from `get_goal_status` and `ultra_set_context`. It guides planning and direct team members without changing acceptance terms or permissions. The orchestrator is instructed to use the shared team context to retain the strongest candidate, observations and open experiments. Direct Ultra team members receive guidance to distinguish improvement opportunities from defects without inheriting the parent Goal. When confirming completion, the agent should cite the observation that justified keeping or changing the primary result in `summary`. This is model guidance, not a semantic check on the evidence or an additional required field.
 
 `update_goal_status` accepts an optional boolean `confirmed`. With Ultra enabled, the first valid `status: "completed"` attempt for an active Goal returns only `The Goal is still active.` instead of completion metrics, even with `confirmed: true`. After all results from that round are available, Avi adds a separate internal `user`-role prompt asking the agent to investigate and compare a better candidate, not defend the current one. It is not a visible message or new human input.
@@ -42,6 +56,11 @@ The configured Supervision model can propose one to three questions per reflecti
 In a later round, `confirmed: true` completes the Goal. Otherwise Avi keeps the Goal active for up to five reflections. The next valid completion after five reflections succeeds without confirmation. A nonempty summary remains required. Ultra accepts only one status update per round. `blocked`, non-Ultra runs and direct `goals:change` RPC calls do not trigger reflection.
 
 `read_media_file` accepts optional `read_mode: "native" | "fast" | "high-quality"`. Omit it for the existing native-first behavior. Explicit AIVAX modes require a connected account with Media Descriptions enabled; see [AIVAX Features](../../AIVAX%20Features.md).
+
+`generate_image` and `generate_audio` are available in Chat and Quick Chat when connected to AIVAX with the respective tool enabled and at least one model selected. With one model, the schema omits `model` and Avi uses the configured ID. With multiple models, `model` is a required string enum containing only the IDs selected for that tool. A missing required model or an unauthorized ID fails before generation.
+
+- `generate_image({ prompt, count?, size?, referenceImages?, model? })`: `count` is 1–4 (default 1). `size` is a `WIDTHxHEIGHT` string with each side 64–4096 pixels. `referenceImages` is an array of absolute local image paths or public HTTP(S) URLs, subject to the selected model's reference limit and a maximum of 16. See [local uploads and storage](../../AIVAX%20Features.md#media-generation).
+- `generate_audio({ text, voice?, format?, model? })`: speech synthesis with optional model-specific `voice` and `format` (`mp3` by default, `wav` or `ogg`). Omit `voice` to use the default.
 
 `multi_replace_file` remains the default for focused edits. `replace_file({ filePath, oldString, newString })` is a single-edit alternative. It requires one exact match in an existing UTF-8 file and leaves the file untouched if the text is missing or ambiguous. Use an empty `newString` to delete the match.
 
@@ -87,7 +106,7 @@ const registration = avi.tools.register({
 
 Dispose the registration to remove it immediately. Avi also removes it on plugin deactivation.
 
-`forcedTruncationLength` is an optional positive integer measured in estimated tokens. Avi converts it to the existing output-character budget at four characters per token and uses it instead of the global **Tool output length**, including when global truncation is disabled. The field controls host-side result truncation only; it is not part of `inputSchema` or sent to the model as a tool argument.
+`forcedTruncationLength` is an optional positive integer measured in estimated tokens. Avi converts it to the existing output-character budget at four characters per token and uses it instead of the global **Tool output length**, including when global truncation is disabled. The field controls host-side result truncation only; it is not part of `inputSchema` or sent to the model as a tool argument. Built-in tools may also define `forcedTruncationLengthForInput(input)` to return a per-call limit instead; plugin registrations cannot use that hook and keep the static `forcedTruncationLength` only.
 
 ## Scope and precedence
 

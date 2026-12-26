@@ -64,6 +64,8 @@ Every server accepts an optional `lifecycle` field:
 - `active` (default): the server connects when its scope initializes and its tools stay available for every conversation.
 - `passive`: the server stays disconnected and exposes a single activation tool, `mcp_<normalized-server>_enable_mcp`. Calling it connects the server, removes the activation tool, and makes the real tools available. The server then stays connected for 30 minutes of inactivity, renewed by every tool call. When the lease expires, Avi disconnects the server and it returns to the activation-tool state.
 
+When an auxiliary model prepares a Goal or scouts for Ultra or Pursuit, Avi automatically connects enabled passive servers in scope to list their real tools. Discovery starts or renews the same 30-minute lease. Planners see the server status and tool names and descriptions, not connection settings. They cannot call MCP tools. Disabled servers stay disconnected.
+
 Saving or editing a passive server, or running `/reset-context`, returns it to the inactive state. Manually restarting a passive server from Settings connects it immediately and starts the lease.
 
 ## Configure a server in Settings

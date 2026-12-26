@@ -56,7 +56,11 @@ try {
     capabilities: {},
     context: { input: 100_000, output: 1_000 },
   });
-  const models = [model('test:main-model', ['low']), model('test:reviewer-model', ['high', 'xhigh'])];
+  const models = [
+    model('test:main-model', ['low']),
+    model('test:reviewer-model', ['high', 'xhigh']),
+    model('test:sidekick-model', ['low']),
+  ];
   const requests = [];
   const invoked = new Set();
   const toolCall = (callId, name, input) => ({ callId, name, argumentsText: JSON.stringify({
@@ -74,6 +78,16 @@ try {
     requests.push({ conversation, system, toolNames, reasoningEffort });
     const firstTurn = !invoked.has(conversation.id);
     invoked.add(conversation.id);
+    if (conversation.conversationType === 'thread' && conversation.model === '@fusion-test' && firstTurn) {
+      return {
+        assistantContent: '',
+        continuation: [],
+        toolCalls: [
+          toolCall('call-fusion-specialized', 'invoke_specialized_agent', { agent: 'Reviewer', prompt: 'Review the Fusion change.' }),
+          toolCall('call-fusion-sidekick', 'dispatch_sidekick', { brief: 'Run the checks.' }),
+        ],
+      };
+    }
     if (conversation.conversationType === 'thread' && firstTurn) {
       return {
         assistantContent: '',
@@ -90,14 +104,27 @@ try {
     }
     return { assistantContent: `Done by ${conversation.title}`, continuation: [], toolCalls: [] };
   };
-  const runner = new ChatRunner({
-    registry: {
-      resolve: (id) => {
-        const selected = models.find((item) => item.id === id);
-        return selected ? { model: selected, provider: { getContributions: () => ({ tools: [] }), stream } } : null;
-      },
-      listModels: () => models,
+  const routerService = {
+    resolveFusion: (routerId) => routerId === '@fusion-test'
+      ? {
+          lead: { modelId: 'test:main-model', reasoningEffort: 'low' },
+          sidekick: { modelId: 'test:sidekick-model', reasoningEffort: 'low' },
+        }
+      : null,
+    resolve: (id) => registry.resolve(id),
+  };
+  const registry = {
+    routerService,
+    resolve: (id) => {
+      const selected = id === '@fusion-test'
+        ? { ...model('test:main-model', ['low']), id: '@fusion-test', modelId: '@fusion-test', routerMode: 'fusion', reasoning: [] }
+        : models.find((item) => item.id === id);
+      return selected ? { model: selected, provider: { getContributions: () => ({ tools: [] }), stream } } : null;
     },
+    listModels: () => models,
+  };
+  const runner = new ChatRunner({
+    registry,
     getPreferences: () => database.getPreferences(),
     sendEvent: () => {},
   });
@@ -153,6 +180,38 @@ try {
 
   const plain = database.forkConversation(root.id, { subagent: true, subagentPrompt: 'x' }).conversation;
   assert.equal(database.forkConversation(plain.id, { subagent: true, subagentPrompt: 'y' }), null);
+
+  // A Fusion lead keeps invoke_specialized_agent alongside dispatch_sidekick, and the
+  // specialized child it spawns is not treated as a sidekick.
+  const fusionRoot = createConversation({ model: '@fusion-test', projectPath: workspace });
+  await runner.send({
+    conversationId: fusionRoot.id,
+    model: '@fusion-test',
+    permissionMode: 'full_access',
+    text: 'Review with a specialized agent and run checks.',
+  });
+  await waitFor(() => listSubagents(fusionRoot.id).length === 2, 'the Fusion lead children');
+  const fusionChildren = listSubagents(fusionRoot.id);
+  const fusionReviewer = fusionChildren.find((child) => child.specializedAgent?.id === 'reviewer');
+  const fusionSidekick = fusionChildren.find((child) => child.specializedAgent === null && child.model === 'test:sidekick-model');
+  assert.ok(fusionReviewer, 'Fusion lead should spawn the specialized agent');
+  assert.ok(fusionSidekick, 'Fusion lead should still dispatch its sidekick');
+  await waitFor(() => [fusionRoot.id, fusionReviewer.id, fusionSidekick.id].every((id) => !runner.runs.has(id)), 'Fusion idle runs');
+
+  const fusionLeadRequest = requests.find((request) => request.conversation.id === fusionRoot.id);
+  assert.ok(fusionLeadRequest.toolNames.includes('invoke_specialized_agent'));
+  assert.ok(fusionLeadRequest.toolNames.includes('dispatch_sidekick'));
+  assert.ok(!fusionLeadRequest.toolNames.includes('chat_spawn_subagent'));
+  assert.ok(fusionLeadRequest.system.includes('<fusion_mode role="lead">'));
+
+  const fusionReviewerRequest = requests.find((request) => request.conversation.id === fusionReviewer.id);
+  assert.ok(fusionReviewerRequest.system.includes('You are a review agent.'));
+  assert.ok(!fusionReviewerRequest.system.includes('<fusion_mode role="sidekick">'));
+  assert.ok(fusionReviewerRequest.toolNames.includes('invoke_specialized_agent'));
+
+  const fusionReport = getMessages(fusionRoot.id).find((message) => message.content.includes(`thread_id="${fusionReviewer.id}"`));
+  assert.ok(fusionReport, 'specialized report should reach the Fusion lead');
+  assert.match(fusionReport.content, /specialized_agent="reviewer"/);
 
   console.log('Specialized agent runtime passed.');
 } finally {

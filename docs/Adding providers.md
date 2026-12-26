@@ -54,7 +54,15 @@ Choose **OpenAI Compatible · Responses API** or **OpenAI Compatible · Chat com
 - optional **Custom JSON**;
 - **Enabled**.
 
+In the provider and model editors, use the button to the right of **Custom JSON** or **Advanced Settings** to open its dialog.
+
 **Custom JSON** must be a JSON object. Avi merges it recursively into every request body after building it, so it can add fields or override fields that Avi generates. Nested objects are merged key by key; arrays and other values replace the existing value. A model's own **Custom JSON** is merged after the provider's, so model values win. The Responses, Chat completions, and Messages request formats all apply both.
+
+**Advanced Settings → Use a single reasoning field** is available for Chat completions and is off by default. Enable it if reasoning repeats because the same text arrives in multiple fields. Avi reads the first non-empty reasoning field for the rest of that response. Leave it off if the provider splits different parts of the reasoning across fields, or some text may be missing. This setting does not change tool arguments or add anything to the request body.
+
+**Advanced Settings → Recover duplicated tool call arguments** is a separate Chat completions option, also off by default. Use it if the endpoint repeats identical tool call entries in the same streaming event. After `[DONE]`, Avi tries removing adjacent copies only when the original arguments are invalid JSON. It accepts the result only if it parses as a JSON object. Valid arguments and repetitions across events stay untouched. Recovery does not change permissions or guarantee that the values are correct. Review the arguments before approving a tool call.
+
+Open **Advanced Settings** in the provider editor, set each default, select **Apply**, and save. Models inherit each option unless you switch it on or off under **Advanced Settings** in the model editor. Select **Use provider default** and apply to restore inheritance.
 
 Avi appends `/v1/responses` or `/v1/chat/completions` when the endpoint path is not already present.
 

@@ -107,6 +107,21 @@ export const interactionMethods = {
       }));
   },
 
+  cancelPendingApprovals(conversationId) {
+    let cancelled = false;
+    for (const [approvalId, pending] of [...this.pendingApprovals.entries()]) {
+      if (pending.conversationId !== conversationId) continue;
+      this.pendingApprovals.delete(approvalId);
+      this.emit(conversationId, {
+        type: 'permission-cancelled',
+        approvalId,
+      });
+      pending.finish('cancelled');
+      cancelled = true;
+    }
+    return cancelled;
+  },
+
   questionActivity({ questionId, conversationId = null }) {
     const pending = this.pendingQuestions.get(questionId);
     if (!pending || (conversationId && pending.conversationId !== conversationId)) return false;

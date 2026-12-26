@@ -67,6 +67,44 @@ function menuItem(text, root) {
   check('bot menu lists settings, activation and Snooze', ['Bot settings', 'Activate now', 'Snooze'].every((label) => labels.includes(label)), JSON.stringify(labels));
   check('retired work queue submenu is gone', !q('.bot-work-queue-menu'));
 
+  const botsMenuButton = await waitFor(() => q('.bots-label-actions .recent-filter-button'), 'bots section menu button');
+  check('inactive bots are hidden by default', qa('.bot-item').length === 1, qa('.bot-item').length + ' row(s)');
+
+  click(botsMenuButton);
+  const botsMenu = await waitFor(() => q('.bots-menu'), 'bots section menu');
+  const botsMenuLabels = qa(':scope > .dropdown-menu-item, :scope > .bot-submenu-holder > .dropdown-menu-item', botsMenu)
+    .map((item) => item.textContent.trim());
+  check(
+    'bots menu lists New bot, Snooze and Show inactive bots',
+    ['New bot', 'Snooze', 'Show inactive bots'].every((label) => botsMenuLabels.includes(label)),
+    JSON.stringify(botsMenuLabels),
+  );
+  check('bots menu replaced the standalone action buttons', !q('.bots-label-actions button[aria-label="New bot"]') && !q('.bots-label-actions button[aria-label="Snooze bots"]'));
+
+  const snoozeTrigger = qa(':scope > .bot-submenu-holder > .dropdown-menu-item', botsMenu)[0];
+  click(snoozeTrigger);
+  const snoozeSubmenu = await waitFor(() => q('.bots-menu .bot-submenu'), 'bots Snooze submenu');
+  const snoozeLabels = qa('.dropdown-menu-item', snoozeSubmenu).map((item) => item.textContent.trim());
+  check(
+    'Snooze submenu keeps the duration options',
+    ['Snooze for 1h', 'Snooze for 6h', 'Snooze for 24h', 'Snooze until restart'].every((label) => snoozeLabels.includes(label)),
+    JSON.stringify(snoozeLabels),
+  );
+
+  const inactiveToggle = qa(':scope > .dropdown-menu-item', botsMenu)
+    .find((item) => item.textContent.trim() === 'Show inactive bots');
+  click(inactiveToggle);
+  await sleep(50);
+  check('Show inactive bots reveals the inactive bot', qa('.bot-item').length === 2 && Boolean(q('.bot-item.disabled')), qa('.bot-item').length + ' row(s)');
+  check(
+    'Show inactive bots is announced as a checkbox',
+    inactiveToggle.getAttribute('role') === 'menuitemcheckbox' && inactiveToggle.getAttribute('aria-checked') === 'true',
+  );
+
+  click(inactiveToggle);
+  await sleep(50);
+  check('Show inactive bots hides the inactive bot again', qa('.bot-item').length === 1, qa('.bot-item').length + ' row(s)');
+
   return results;
 })()
 `;

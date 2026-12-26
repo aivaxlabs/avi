@@ -120,7 +120,7 @@ export const BLOB_SHAPES = [
   return { ...shape, path: `M${round(points[0].x)} ${round(points[0].y)}${segments.join('')}Z` };
 });
 
-export const BLOB_COLORS = [
+const baseColors = [
   { id: 'ink', name: 'Ink', value: 'var(--text-1)' },
   { id: 'brown', name: 'Brown', value: '#8b5e3c' },
   { id: 'red', name: 'Red', value: '#e8483f' },
@@ -134,7 +134,18 @@ export const BLOB_COLORS = [
   { id: 'gray', name: 'Gray', value: '#a3a3a3' },
 ];
 
-const automaticColors = BLOB_COLORS.filter((color) => !['ink', 'gray'].includes(color.id));
+// 2026-12-26: Keep the hash palette stable so new choices don't recolor existing avatars.
+const automaticColors = baseColors.filter((color) => !['ink', 'gray'].includes(color.id));
+export const BLOB_COLORS = [
+  ...baseColors,
+  { id: 'coral', name: 'Coral', value: '#ff7966' },
+  { id: 'lime', name: 'Lime', value: '#96be37' },
+  { id: 'forest', name: 'Forest', value: '#279561' },
+  { id: 'cyan', name: 'Cyan', value: '#12bcd4' },
+  { id: 'indigo', name: 'Indigo', value: '#616ce8' },
+  { id: 'lavender', name: 'Lavender', value: '#b599f3' },
+  { id: 'rose', name: 'Rose', value: '#ed476e' },
+];
 
 export function blobLook(name, shapeId, colorId) {
   let hash = 0x811c9dc5;

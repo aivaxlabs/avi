@@ -18,6 +18,7 @@ import {
   getGoalForConversation,
   getMessage,
   getMessagesSinceCheckpoint,
+  getPursuitScout,
   getUserAttachments,
   hydratePersistedMediaContent,
   insertInferenceUsage,
@@ -36,6 +37,8 @@ import {
   CLIENT_TOOLS,
   decorateToolsForInvocation,
 } from '../client-tools.js';
+import { configureGenerationTools, generationKind } from '../tools/media-models.js';
+import { withFusionOptions } from '../tools/threads.js';
 import { requestAivax } from '../aivax-client.js';
 import { applySubagentModelSchema } from '../default-models.js';
 import { StreamAccumulator } from '../streaming.js';
@@ -92,6 +95,7 @@ export const runLoopMethods = {
     workMode = null,
     ultraMode = false,
     goalId = null,
+    sidekickBudget = null,
   }) {
     workMode = ['plan', 'goal'].includes(workMode) ? workMode : null;
     ultraMode = Boolean(ultraMode);
@@ -139,6 +143,7 @@ export const runLoopMethods = {
       controller,
       queue,
       queuePaused,
+      sidekickBudget,
       startedAt: Date.now(),
       assistantMessageId: assistantMessage.id,
       accumulator,
@@ -226,7 +231,22 @@ export const runLoopMethods = {
 
     let waitingForMcp = false;
     let traceSelection = null;
+    let budgetTimer;
+    const expireSidekick = () => {
+      if (this.runs.get(conversationId) !== run || controller.signal.aborted || this.shuttingDown) return;
+      run.queuePaused = true;
+      controller.abort('sidekick-time-budget');
+      this.stopBackgroundTasks?.(conversationId);
+    };
     try {
+      if (sidekickBudget) {
+        const remainingMs = sidekickBudget.deadline - Date.now();
+        if (remainingMs <= 0) {
+          expireSidekick();
+          controller.signal.throwIfAborted();
+        }
+        budgetTimer = setTimeout(expireSidekick, remainingMs);
+      }
       const conversationAtStart = getConversation(conversationId);
       if (goalId && this.enforceGoalBudget(getGoal(goalId))) {
         throw new Error('Goal budget reached.');
@@ -265,10 +285,19 @@ export const runLoopMethods = {
       const auxiliaryModel = this.getPreferences().defaultModels?.auxiliary;
       const canScout = ultraMode && !retryMessages && !resumeAssistantMessageId
         && scoutConversation?.conversationType === 'thread' && auxiliaryModel?.modelId;
-      const pursuit = canScout && scoutConversation.goal?.status === 'active'
-        ? await this.preparePursuit(scoutConversation, auxiliaryModel, controller.signal)
+      const pursuitGoal = canScout && scoutConversation.goal?.status === 'active' ? scoutConversation.goal : null;
+      const needsMap = canScout && !scoutConversation.ultraScoutedAt && this.quickChatRunner;
+      const needsBrief = pursuitGoal && !getPursuitScout(pursuitGoal);
+      const scoutOptions = needsMap || needsBrief ? {
+        workspacePath,
+        threadId: conversationId,
+        messageId: run.userMessageIds.at(-1) ?? null,
+        planningContext: await this.planningContext(scoutConversation, controller.signal, { workMode, ultraMode, model }),
+      } : null;
+      const pursuit = pursuitGoal
+        ? await this.preparePursuit(scoutConversation, auxiliaryModel, controller.signal, scoutOptions)
         : null;
-      if (canScout && !scoutConversation.ultraScoutedAt && this.quickChatRunner) {
+      if (needsMap) {
         const scoutStartedAt = Date.now();
         accumulator.apply({ type: 'reasoning', text: '**Mapping the task**' });
         accumulator.apply({ type: 'item-complete' });
@@ -288,11 +317,7 @@ export const runLoopMethods = {
               : 'Produce the Ultra map for the latest request.',
             model: auxiliaryModel.modelId,
             reasoningEffort: auxiliaryModel.reasoningEffort,
-            ultraScout: {
-              workspacePath,
-              threadId: conversationId,
-              messageId: run.userMessageIds.at(-1) ?? null,
-            },
+            ultraScout: scoutOptions,
             signal: scoutSignal,
             onProgress: (message) => {
               const step = String(
@@ -313,6 +338,7 @@ export const runLoopMethods = {
               type: 'auxiliary',
               model: scout.model,
               projectPath: workspacePath,
+              conversationId,
               usage: scout.usage,
             });
           }
@@ -333,6 +359,7 @@ export const runLoopMethods = {
               request,
               map,
               pursuit,
+              planningContext: scoutOptions.planningContext,
               signal: scoutSignal,
               onStage: (label) => {
                 scoutStatus.text = `**${label}**`;
@@ -407,6 +434,9 @@ export const runLoopMethods = {
       const goalContinues = currentGoal && CONTINUING_GOAL_STATUSES.has(currentGoal.status);
       const rubberDuckMode = currentConversation?.conversationType === 'rubber_duck';
       const fusion = this.resolveFusion(currentConversation);
+      const sidekickModel = fusion?.role === 'lead'
+        ? models.find((item) => item.id === fusion.sidekick.modelId)
+        : null;
       const pluginTools = workMode === 'plan' || rubberDuckMode ? [] : this.getPluginTools(conversationId);
       const specializedAgentsAvailable = workMode !== 'plan' && !rubberDuckMode && await hasSpecializedAgents({
         workspacePath,
@@ -428,7 +458,7 @@ export const runLoopMethods = {
             ...(this.registry.listGlobalTools?.(providerContributionContext) ?? [])
               .filter((tool) => !selectedProviderToolNames.has(tool.name)),
           ];
-      const coreTools = CLIENT_TOOLS
+      const coreTools = configureGenerationTools(CLIENT_TOOLS, aivax)
           .filter((tool) => rubberDuckMode
             ? [
                 'invoke_rubber_duck',
@@ -466,12 +496,6 @@ export const runLoopMethods = {
             && aivax.semanticGrepCollectionId
             && aivax.semanticGrepDirectories?.length > 0
           ))
-          .filter((tool) => tool.name !== 'generate_image' || (
-            aivax?.connected && aivax.imageGenerationEnabled && aivax.imageGenerationModel
-          ))
-          .filter((tool) => tool.name !== 'generate_audio' || (
-            aivax?.connected && aivax.audioGenerationEnabled && aivax.audioGenerationModel
-          ))
           .filter((tool) => tool.name !== 'notify_me' || (
             currentConversation?.conversationType === 'thread'
             && ['approve_for_me', 'full_access'].includes(permissionMode)
@@ -507,12 +531,11 @@ export const runLoopMethods = {
               specializedAgentsAvailable
               && (!currentConversation?.isSubagent || currentConversation.specializedAgent)
               && !currentConversation?.isSideChat
-              && !fusion
             )
           ))
           .filter((tool) => tool.name !== 'chat_create_thread' || !fusion)
           .filter((tool) => tool.name !== 'dispatch_sidekick' || fusion?.role === 'lead')
-          .filter((tool) => tool.name !== 'ask_question' || fusion?.role !== 'sidekick')
+          .filter((tool) => fusion?.role !== 'sidekick' || !['ask_question', 'sleep_semaphore'].includes(tool.name))
           .filter((tool) => tool.name !== 'ultra_set_context' || (
             ultraMode && !fusion && currentConversation?.conversationType === 'thread'
           ))
@@ -532,6 +555,9 @@ export const runLoopMethods = {
             'update_tasks',
           ].includes(tool.name))
           .map((tool) => {
+            if (fusion?.role === 'lead' && ['dispatch_sidekick', 'chat_send_prompt'].includes(tool.name)) {
+              return withFusionOptions(tool, sidekickModel);
+            }
             if (tool.name === 'read_media_file') {
               const supportedMedia = [
                 selection.model.capabilities?.images && 'images',
@@ -1324,6 +1350,9 @@ export const runLoopMethods = {
                   input,
                 });
               });
+              if (approved === 'cancelled') {
+                throw new Error('The pending tool approval was cancelled because the user sent a new message. The tool was not run.');
+              }
               if (!approved) {
                 throw new Error('The user disallowed this tool call.');
               }
@@ -1392,7 +1421,7 @@ export const runLoopMethods = {
                       fusion,
                       goal: goalContext,
                       tuning,
-                      aivax,
+                      aivax: generationKind(tool) ? this.getPreferences().aivax : aivax,
                       defaultModels: preferences.defaultModels,
                       capabilities: selection.model.capabilities,
                       mediaSizeLimit: effectiveMediaSizeLimit(selection.model, tuning),
@@ -1532,6 +1561,7 @@ export const runLoopMethods = {
           const outputLimit = toolOutputLimitForTool(
             tool,
             tuning.toolOutputLimit,
+            input,
           );
           output = truncateToolOutput(
             minifyToolOutputJson(output, outputLimit),
@@ -1645,6 +1675,9 @@ export const runLoopMethods = {
         }
       }
 
+      clearTimeout(budgetTimer);
+      if (sidekickBudget && Date.now() >= sidekickBudget.deadline) expireSidekick();
+      if (controller.signal.reason === 'sidekick-time-budget') controller.signal.throwIfAborted();
       accumulator.finish();
       if (run.steerContinuation) {
         persistAssistant({ status: 'completed', force: true });
@@ -1757,6 +1790,8 @@ export const runLoopMethods = {
         }
       }
     } catch (error) {
+      clearTimeout(budgetTimer);
+      const expired = controller.signal.reason === 'sidekick-time-budget';
       const aborted = controller.signal.aborted && !run.watchdogError;
       const message = run.watchdogError ?? (error instanceof Error ? error.message : String(error));
       if (waitingForMcp) {
@@ -1777,7 +1812,21 @@ export const runLoopMethods = {
         status: aborted ? 'aborted' : 'error',
         force: true,
       });
-      await this.forwardSubagentResult(failedAssistantMessage, run.permissionMode);
+      if (expired && !run.stoppedByUser && !this.shuttingDown) {
+        const paths = run.fileEdits.slice(0, 5).map((edit) => edit.filePath.slice(-160));
+        await this.forwardSubagentResult({
+          ...failedAssistantMessage,
+          status: 'time_budget_exhausted',
+          content: [
+            `Sidekick interrupted after ${sidekickBudget.seconds}s. Work may be partial; edits remain.`,
+            `Tracked files this run: ${run.fileEdits.length}.`,
+            ...paths.map((path) => JSON.stringify(path)),
+            'Inspect progress, stop here or resume this thread with chat_send_prompt and a fresh time_budget_seconds.',
+          ].join('\n'),
+        }, run.permissionMode);
+      } else {
+        await this.forwardSubagentResult(failedAssistantMessage, run.permissionMode);
+      }
       for (const failedUserMessageId of run.userMessageIds) {
         if (aborted && getMessage(failedUserMessageId)?.status !== 'waiting_mcp') continue;
         const failedUserMessage = updateMessage(failedUserMessageId, {

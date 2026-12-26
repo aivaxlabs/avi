@@ -3213,6 +3213,7 @@ export function Composer({
         </div>
       </div>
       <ContextUsageDialog
+        key={conversationId}
         conversationId={conversationId}
         model={currentModel}
         contextUsage={contextUsage}

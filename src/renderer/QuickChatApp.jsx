@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChatView } from './components/ChatView.jsx';
 import { animateConfirmedSend } from './lib/chat-motion.js';
 import { upsertMessage } from './lib/message-history.js';
-import { chatErrorMessage } from './lib/chat-error.js';
+import { chatErrorMessage, errorAlreadyInChat } from './lib/chat-error.js';
 import { ComposerFloatButton, ComposerFloatButtonStrip } from './components/ComposerFloatButtons.jsx';
 import { applyTheme, onSystemSchemeChange, readAppearance } from './lib/apply-theme.js';
 import { setPluginThemes } from './lib/themes.js';
@@ -219,7 +219,7 @@ export default function QuickChatApp() {
 
   return (
     <main className="quick-chat-shell">
-      {error && <div className="quick-chat-error" role="alert">{error}</div>}
+      {error && !errorAlreadyInChat(error, messages) && <div className="quick-chat-error" role="alert">{error}</div>}
       <div className="chat-view-slot">
         <ChatView
           currentConversation={conversation}

@@ -131,9 +131,18 @@ const TOOL_ICONS = Object.freeze({
   update_tasks: ListChecks,
   write_file: FilePenLine,
 });
-const TOOL_LABELS = Object.freeze({
-  invoke_specialized_agent: 'Specialized Agent',
-});
+function formatToolLabel(name) {
+  const identifier = String(name || 'tool').trim();
+  if (identifier === 'invoke_specialized_agent') return 'Specialized Agent';
+
+  const readableName = identifier
+    .replace(/[_:-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return readableName
+    ? readableName[0].toUpperCase() + readableName.slice(1)
+    : 'Tool';
+}
 
 export function Message({
   message,
@@ -704,9 +713,13 @@ function AssistantMessage({
     ? message.usage.cachedInputTokens / message.usage.inputTokens
     : null;
   const canResumeFromFailure = canResume && !activelyStreaming;
+  // 2026-12-26: consolidateFileEdits runs a full line diff per file, so only
+  // compute it when the edit summary will actually render. Review when the
+  // summary gains other consumers.
+  const showEditSummary = !activelyStreaming && message.status === 'completed';
   const edits = useMemo(
-    () => consolidateFileEdits([...workedMessages, message]),
-    [message, workedMessages],
+    () => (showEditSummary ? consolidateFileEdits([...workedMessages, message]) : []),
+    [message, showEditSummary, workedMessages],
   );
 
   useEffect(() => () => clearTimeout(copyResetTimerRef.current), []);
@@ -825,7 +838,7 @@ function AssistantMessage({
             <ThinkingElapsed startedAt={workedStartedAt ?? message.createdAt} />
           </div>
         )}
-        {!activelyStreaming && message.status === 'completed' && edits.length > 0 && (
+        {showEditSummary && edits.length > 0 && (
           <EditSummary
             edits={edits}
             expanded={showAllEdits}
@@ -1839,7 +1852,7 @@ function MutedSegment({ segment }) {
           </span>
           <ToolIcon size={13} aria-hidden="true" />
           <span>
-            <strong>{TOOL_LABELS[name] ?? name}</strong>
+            <strong>{formatToolLabel(name)}</strong>
             {reason && (
               <span className={!hasResult ? 'tool-line-pending-text' : undefined}>
                 {' '}{reason}
@@ -2235,7 +2248,7 @@ function groupLabel(items) {
   for (const [index, tool] of tools.entries()) {
     const name = tool.mcpServerName
       ? `${tool.mcpServerName.replace(/\s+MCP$/i, '')} MCP`
-      : TOOL_LABELS[tool.name] ?? (tool.name || tool.toolType || 'tool');
+      : formatToolLabel(tool.name || tool.toolType);
     const key = tool.mcpServerName ? `mcp:${tool.mcpServerName}` : `tool:${name}`;
     const existing = toolCounts.get(key);
     if (existing) existing.count += 1;

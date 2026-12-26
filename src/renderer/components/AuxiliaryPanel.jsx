@@ -674,7 +674,10 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
                       )}
                     </span>
                     <span className="subagent-list-copy">
-                      <strong>{subagent.title}</strong>
+                      <span className="subagent-list-heading">
+                        <strong title={subagent.title}>{subagent.title}</strong>
+                        <span className="subagent-role">{subagent.roleLabel}</span>
+                      </span>
                       <span>{subagent.isRubberDuck
                         ? subagent.firstPrompt || 'General execution review'
                         : assignment || subagent.firstPrompt || 'Waiting for an assignment'}</span>

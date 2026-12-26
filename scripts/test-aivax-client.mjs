@@ -686,23 +686,30 @@ try {
   );
 
   const memorySearch = CLIENT_TOOLS.find((tool) => tool.name === 'memory_search');
+  assert.deepEqual(memorySearch.inputSchema.properties.detailed.enum, ['off', 'on']);
+  assert.equal(memorySearch.inputSchema.properties.detailed.default, 'off');
+  const memorySearchResult = {
+    rank: 1,
+    document: {
+      id: 'document-id',
+      collectionId: 'collection-id',
+      name: 'decisao-de-arquitetura',
+      content: 'Stored memory',
+      metadata: { thread_role: 'orchestrator' },
+      createdAt: '2026-10-01T10:00:00',
+      updatedAt: '2026-10-02T11:00:00',
+    },
+    scores: { similarity: 0.7, rerank: 0.8, final: 0.8 },
+    references: [{ id: 'reference-id', content: 'Referenced memory' }],
+  };
   reply({
     message: null,
-    data: [{
-      documentId: 'document-id',
-      collectionId: 'collection-id',
-      documentName: 'decisao-de-arquitetura',
-      documentContent: 'Stored memory',
-      metadata: { thread_role: 'orchestrator' },
-      timestamps: { createdAt: '2026-10-01T10:00:00', updatedAt: '2026-10-02T11:00:00' },
-      score: 0.8,
-      referencedDocuments: [],
-    }],
+    data: { results: [memorySearchResult], page: { cursor: null, hasMore: false, candidates: 1 }, reranker: 'rrf', summary: null },
   });
   assert.deepEqual(JSON.parse(await memorySearch.execute({
     search_terms: ['architecture'],
     filter: 'metadata.thread_role = "orchestrator"',
-    detailed: true,
+    detailed: 'on',
   }, {
     aivax: { memoryCollectionId: 'collection-id' },
     signal: new AbortController().signal,
@@ -715,12 +722,96 @@ try {
     metadata: { thread_role: 'orchestrator' },
     content: 'Stored memory',
   }]);
-  assert.equal(JSON.parse(requests.at(-1).options.body).filter, 'metadata.thread_role = "orchestrator"');
-  reply({ message: null, data: [] });
-  assert.equal(await memorySearch.execute({ search_terms: ['nothing'], detailed: true }, {
+  assert.equal(requests.at(-1).url, 'https://inference.aivax.net/api/v2/query');
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), {
+    terms: ['architecture'],
+    collections: ['collection-id'],
+    limit: 20,
+    include: ['content', 'metadata'],
+    includeSummary: false,
+    reranker: 'rrf',
+    minScore: 0.2,
+    filter: 'metadata.thread_role = "orchestrator"',
+  });
+  reply({
+    message: null,
+    data: { results: [memorySearchResult], page: { cursor: null, hasMore: false, candidates: 1 }, reranker: 'rrf', summary: 'Architecture summary.' },
+  });
+  assert.equal(await memorySearch.execute({ search_terms: ['architecture'] }, {
+    aivax: { memoryCollectionId: 'collection-id' },
+    signal: new AbortController().signal,
+  }), [
+    'Memory results:',
+    'summary:',
+    'Architecture summary.',
+    'title: decisao-de-arquitetura\nreferences:\nReferenced memory',
+  ].join('\n'));
+  assert.deepEqual(JSON.parse(requests.at(-1).options.body), {
+    terms: ['architecture'],
+    collections: ['collection-id'],
+    limit: 50,
+    include: ['content', 'metadata', 'references'],
+    includeSummary: true,
+    reranker: 'rrf',
+    minScore: 0.2,
+  });
+  reply({ message: null, data: { results: [], page: { cursor: null, hasMore: false, candidates: 0 }, reranker: 'rrf', summary: null } });
+  assert.equal(await memorySearch.execute({ search_terms: ['nothing'], detailed: 'on' }, {
     aivax: { memoryCollectionId: 'collection-id' },
     signal: new AbortController().signal,
   }), '[]');
+  reply({ message: null, data: { results: [], page: { cursor: null, hasMore: false, candidates: 0 }, reranker: 'rrf', summary: null } });
+  assert.equal(await memorySearch.execute({ search_terms: ['nothing'] }, {
+    aivax: { memoryCollectionId: 'collection-id' },
+    signal: new AbortController().signal,
+  }), 'No memory results found.');
+
+  const fileSearch = CLIENT_TOOLS.find((tool) => tool.name === 'file_search');
+  assert.equal(fileSearch.forcedTruncationLength, 1_500);
+  const semanticFile = join(testProfile, 'semantic-app.js');
+  writeFileSync(semanticFile, 'export const answer = 42;\n');
+  reply({
+    message: null,
+    data: {
+      results: [{
+        rank: 1,
+        document: {
+          id: 'chunk-id',
+          collectionId: 'collection-id',
+          name: 'semantic-app.js',
+          metadata: { real_path: semanticFile, source_line_start: 4, source_line_end: 9 },
+        },
+        scores: { similarity: 0.4, rerank: 0.5, final: 0.5 },
+      }],
+      page: { cursor: null, hasMore: false, candidates: 1 },
+      reranker: 'rrf',
+      summary: 'The answer is computed in the app module.',
+    },
+  });
+  assert.equal(await fileSearch.execute({ query: 'architecture' }, {
+    aivax: {
+      connected: true,
+      semanticGrepCollectionId: 'collection-id',
+      semanticGrepDirectories: [],
+    },
+    signal: new AbortController().signal,
+    workspacePath: testProfile,
+  }), [
+    'summary:',
+    'The answer is computed in the app module.',
+    '',
+    '0.500  semantic-app.js:4-9',
+  ].join('\n'));
+  assert.equal(requests.at(-1).url, 'https://inference.aivax.net/api/v2/query');
+  const fileSearchBody = JSON.parse(requests.at(-1).options.body);
+  assert.equal(fileSearchBody.limit, 80);
+  assert.equal(fileSearchBody.minScore, 0.2);
+  assert.equal(fileSearchBody.reranker, 'rrf');
+  assert.equal(fileSearchBody.includeSummary, true);
+  assert.deepEqual(fileSearchBody.include, ['metadata']);
+  assert.deepEqual(fileSearchBody.collections, ['collection-id']);
+  assert.equal(fileSearchBody.terms, 'architecture');
+  assert.match(fileSearchBody.filter, /^metadata\.real_path startswith "/);
 
   const memoryWrite = CLIENT_TOOLS.find((tool) => tool.name === 'memory_write');
   assert.deepEqual(memoryWrite.inputSchema.required, ['title', 'contents']);
@@ -807,21 +898,75 @@ try {
   const generateImage = CLIENT_TOOLS.find((tool) => tool.name === 'generate_image');
   const generateAudio = CLIENT_TOOLS.find((tool) => tool.name === 'generate_audio');
   assert.ok(generateImage && generateAudio);
+  // Model comes from the injected schema (Chat / Quick Chat), never from the base schema.
+  assert.equal('model' in generateImage.inputSchema.properties, false);
+  assert.equal('model' in generateAudio.inputSchema.properties, false);
+  assert.equal(generateImage.inputSchema.properties.referenceImages.maxItems, 16);
+  assert.ok('size' in generateImage.inputSchema.properties);
   const generationWorkspace = join(resolvedProfile, 'generation-workspace');
   const pngBytes = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const imageAivaxSingle = { connected: true, imageGenerationEnabled: true, imageGenerationModels: ['flare'] };
+  const imageAivaxMulti = { connected: true, imageGenerationEnabled: true, imageGenerationModels: ['flare', 'flare-mini'] };
+  const audioAivaxSingle = { connected: true, audioGenerationEnabled: true, audioGenerationModels: ['GrokVoice'] };
+  const audioAivaxMulti = { connected: true, audioGenerationEnabled: true, audioGenerationModels: ['GrokVoice', 'SecondVoice'] };
+
+  // Disabled generation must not touch the network.
   await assert.rejects(
     generateImage.execute({ prompt: 'A cat' }, {
-      aivax: { connected: true, imageGenerationEnabled: false, imageGenerationModel: 'model' },
+      aivax: { connected: true, imageGenerationEnabled: false, imageGenerationModels: [] },
       requestAivax: async () => assert.fail('Disabled image generation must not call AIVAX.'),
     }),
     /image generation is not enabled/,
   );
+  await assert.rejects(
+    generateImage.execute({ prompt: 'A cat' }, {
+      aivax: { connected: false, imageGenerationEnabled: true, imageGenerationModels: ['flare'] },
+      requestAivax: async () => assert.fail('Disconnected image generation must not call AIVAX.'),
+    }),
+    /image generation is not enabled/,
+  );
+  await assert.rejects(
+    generateAudio.execute({ text: 'Hello' }, {
+      aivax: { connected: true, audioGenerationEnabled: false, audioGenerationModels: [] },
+      requestAivax: async () => assert.fail('Disabled audio generation must not call AIVAX.'),
+    }),
+    /audio generation is not enabled/,
+  );
+
+  // Missing or disallowed model must fail before any side effect.
+  await assert.rejects(
+    generateImage.execute({ prompt: 'A cat' }, {
+      aivax: imageAivaxMulti,
+      requestAivax: async () => assert.fail('Missing model must not call AIVAX.'),
+    }),
+    /model is required/,
+  );
+  await assert.rejects(
+    generateImage.execute({ prompt: 'A cat', model: 'not-allowed' }, {
+      aivax: imageAivaxSingle,
+      requestAivax: async () => assert.fail('Disallowed model must not call AIVAX.'),
+    }),
+    /model is not allowed/,
+  );
+  await assert.rejects(
+    generateAudio.execute({ text: 'Hello' }, {
+      aivax: audioAivaxMulti,
+      requestAivax: async () => assert.fail('Missing audio model must not call AIVAX.'),
+    }),
+    /model is required/,
+  );
+  await assert.rejects(
+    generateAudio.execute({ text: 'Hello', model: 'unknown' }, {
+      aivax: audioAivaxSingle,
+      requestAivax: async () => assert.fail('Disallowed audio model must not call AIVAX.'),
+    }),
+    /model is not allowed/,
+  );
 
   const imageRequests = [];
-  const imageAivax = { connected: true, imageGenerationEnabled: true, imageGenerationModel: 'flare' };
-  const imageRequest = (flags) => async (path, options) => {
+  const imageRequest = (flags, catalogEntry = {}) => async (path, options) => {
     imageRequests.push({ path, options });
-    if (path === '/api/v1/information/image-models.json') return [{ name: 'flare', flags }];
+    if (path === '/api/v1/information/image-models.json') return [{ name: 'flare', flags, ...catalogEntry }];
     if (path.startsWith('/api/v1/shell/io/file/public-address')) return { publicUrl: 'https://aivax.example/ref.png' };
     if (path.startsWith('/api/v1/shell/io/file')) return null;
     return [{ input: options.body.input, images: ['https://aivax.example/out-1', 'https://aivax.example/out-2'] }];
@@ -829,9 +974,10 @@ try {
   const imageResult = await generateImage.execute({
     prompt: ' A cat ',
     count: 2,
+    model: 'flare',
     referenceImages: [mediaFixtures[0].path, 'https://example.com/ref.jpg'],
   }, {
-    aivax: imageAivax,
+    aivax: imageAivaxMulti,
     requestAivax: imageRequest(['AllowReferenceImage']),
     fetch: async () => new Response(pngBytes),
     signal: new AbortController().signal,
@@ -859,25 +1005,106 @@ try {
     assert.deepEqual(readFileSync(attachment.path), pngBytes);
   }
 
+  // Single-model config resolves implicitly when model is omitted.
+  imageRequests.length = 0;
+  const implicitResult = await generateImage.execute({ prompt: 'A dog' }, {
+    aivax: imageAivaxSingle,
+    requestAivax: imageRequest(['AllowReferenceImage']),
+    fetch: async () => new Response(pngBytes),
+    signal: new AbortController().signal,
+    workspacePath: generationWorkspace,
+  });
+  assert.equal(implicitResult.attachments.length, 2);
+  assert.equal(imageRequests.find((request) => request.path === '/api/v1/generations/images').options.body.model, 'flare');
+
+  // Optional size is trimmed and forwarded only when specified.
+  imageRequests.length = 0;
+  await generateImage.execute({ prompt: 'A cat', size: ' 1024x768 ' }, {
+    aivax: imageAivaxSingle,
+    requestAivax: imageRequest(['AllowReferenceImage']),
+    fetch: async () => new Response(pngBytes),
+    signal: new AbortController().signal,
+    workspacePath: generationWorkspace,
+  });
+  assert.equal(imageRequests.find((request) => request.path === '/api/v1/generations/images').options.body.size, '1024x768');
+  for (const size of ['1024', '0x512', '63x64', '64x4097', '64x64x64', 1024]) {
+    imageRequests.length = 0;
+    await assert.rejects(
+      generateImage.execute({ prompt: 'A cat', size }, {
+        aivax: imageAivaxSingle,
+        requestAivax: async () => assert.fail(`Invalid size must not call AIVAX: ${String(size)}`),
+        workspacePath: generationWorkspace,
+      }),
+      /size must be/,
+    );
+    assert.deepEqual(imageRequests, []);
+  }
+
+  // Reference validation happens before any upload.
+  for (const referenceImages of [['relative/path.png'], [''], [42], ['/ok.png', '  ']]) {
+    await assert.rejects(
+      generateImage.execute({ prompt: 'A cat', referenceImages }, {
+        aivax: imageAivaxSingle,
+        requestAivax: async () => assert.fail('Invalid reference must not call AIVAX.'),
+        workspacePath: generationWorkspace,
+      }),
+      /referenceImages|Reference image/,
+    );
+  }
+  await assert.rejects(
+    generateImage.execute({ prompt: 'A cat', referenceImages: Array.from({ length: 17 }, () => 'https://example.com/ref.jpg') }, {
+      aivax: imageAivaxSingle,
+      requestAivax: async () => assert.fail('Over-cap references must not call AIVAX.'),
+      workspacePath: generationWorkspace,
+    }),
+    /at most 16/,
+  );
+
+  // Unsupported and over-limit catalog models reject before uploads.
   imageRequests.length = 0;
   await assert.rejects(
     generateImage.execute({ prompt: 'A cat', referenceImages: ['https://example.com/ref.jpg'] }, {
-      aivax: imageAivax,
+      aivax: imageAivaxSingle,
       requestAivax: imageRequest([]),
       workspacePath: generationWorkspace,
     }),
     /does not support reference images/,
   );
   assert.deepEqual(imageRequests.map((request) => request.path), ['/api/v1/information/image-models.json']);
-
+  imageRequests.length = 0;
   await assert.rejects(
-    generateAudio.execute({ text: 'Hello' }, {
-      aivax: { connected: true, audioGenerationEnabled: false, audioGenerationModel: null },
+    generateImage.execute({ prompt: 'A cat', referenceImages: ['https://example.com/a.jpg', 'https://example.com/b.jpg'] }, {
+      aivax: imageAivaxSingle,
+      requestAivax: imageRequest(['AllowReferenceImage'], { maxReferenceImages: 1 }),
+      workspacePath: generationWorkspace,
     }),
-    /audio generation is not enabled/,
+    /supports at most 1 reference/,
   );
-  const audioOutput = await generateAudio.execute({ text: 'Hello', voice: 'onyx' }, {
-    aivax: { connected: true, audioGenerationEnabled: true, audioGenerationModel: 'GrokVoice' },
+  assert.deepEqual(imageRequests.map((request) => request.path), ['/api/v1/information/image-models.json']);
+
+  // Voice is optional; omission uses the model default and non-strings reject.
+  await assert.rejects(
+    generateAudio.execute({ text: 'Hello', voice: 42 }, {
+      aivax: audioAivaxSingle,
+      requestAivax: async () => assert.fail('Non-string voice must not call AIVAX.'),
+    }),
+    /voice must be a string/,
+  );
+  const audioDefault = await generateAudio.execute({ text: 'Hello', model: 'GrokVoice' }, {
+    aivax: audioAivaxMulti,
+    requestAivax: async (path, options) => {
+      assert.equal(path, '/api/v1/generations/speech');
+      assert.equal(options.baseUrl, AIVAX_LONG_INFERENCE_BASE_URL);
+      assert.deepEqual(options.body, { model: 'GrokVoice', input: 'Hello', format: 'mp3' });
+      return { format: 'mp3', mimeType: 'audio/mpeg', data: Buffer.from('audio').toString('base64') };
+    },
+    workspacePath: generationWorkspace,
+  });
+  const audioDefaultPath = audioDefault.match(/Saved to: (.+)$/)[1];
+  assert.ok(audioDefaultPath.startsWith(join(generationWorkspace, '.aivax', 'generated-audio')));
+  assert.equal(readFileSync(audioDefaultPath, 'utf8'), 'audio');
+  const audioOutput = await generateAudio.execute({ text: 'Hello', voice: ' onyx ', model: 'GrokVoice' }, {
+    aivax: audioAivaxMulti,
     requestAivax: async (path, options) => {
       assert.equal(path, '/api/v1/generations/speech');
       assert.equal(options.baseUrl, AIVAX_LONG_INFERENCE_BASE_URL);
@@ -889,6 +1116,16 @@ try {
   const audioPath = audioOutput.match(/Saved to: (.+)$/)[1];
   assert.ok(audioPath.startsWith(join(generationWorkspace, '.aivax', 'generated-audio')));
   assert.equal(readFileSync(audioPath, 'utf8'), 'audio');
+  // Single-model audio also resolves when model is omitted.
+  const audioImplicit = await generateAudio.execute({ text: 'Hello' }, {
+    aivax: audioAivaxSingle,
+    requestAivax: async (path, options) => {
+      assert.equal(options.body.model, 'GrokVoice');
+      return { format: 'mp3', mimeType: 'audio/mpeg', data: Buffer.from('audio').toString('base64') };
+    },
+    workspacePath: generationWorkspace,
+  });
+  assert.match(audioImplicit, /GrokVoice/);
 
   reply({ message: 'The permission "All" cannot be requested.', data: null }, { status: 400, statusText: 'Bad Request' });
   await assert.rejects(

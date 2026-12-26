@@ -38,10 +38,11 @@ import { getTheme, setPluginThemes, themes } from './lib/themes.js';
 import {
   deriveAuxiliaryThreadStatuses,
   deriveAuxiliaryThreadStatusList,
+  subagentRoleLabel,
   updateAuxiliaryMessageStates,
 } from './lib/auxiliary-thread-status.js';
 import { botAvatarState } from './lib/blob-avatar.js';
-import { chatErrorMessage } from './lib/chat-error.js';
+import { chatErrorMessage, errorAlreadyInChat } from './lib/chat-error.js';
 import { Overlay, Presence, usePresence } from './components/Overlay.jsx';
 
 const api = window.chatApp;
@@ -478,10 +479,16 @@ export default function App() {
   useEffect(() => {
     previousAuxiliaryStatusesRef.current = auxiliaryStatuses;
   }, [auxiliaryStatuses]);
-  const subagentsWithStatus = useMemo(() => visibleSubagents.map((subagent) => ({
-    ...subagent,
-    status: auxiliaryStatuses[subagent.id] ?? 'waiting',
-  })), [auxiliaryStatuses, visibleSubagents]);
+  const subagentsWithStatus = useMemo(() => {
+    const fusionParent = !currentConversation?.isBot && models.some((model) => (
+      model.id === currentConversation?.model && model.routerMode === 'fusion'
+    ));
+    return visibleSubagents.map((subagent) => ({
+      ...subagent,
+      roleLabel: subagentRoleLabel(subagent, fusionParent),
+      status: auxiliaryStatuses[subagent.id] ?? 'waiting',
+    }));
+  }, [auxiliaryStatuses, currentConversation?.isBot, currentConversation?.model, models, visibleSubagents]);
   const previousSubagentStatusListRef = useRef(emptyList);
   const subagentStatusList = useMemo(() => deriveAuxiliaryThreadStatusList(
     previousSubagentStatusListRef.current,
@@ -1051,6 +1058,10 @@ export default function App() {
     questionRequests.map((request) => [request.conversationId, true]),
   ), [questionRequests]);
   const currentConversationError = selectedId ? conversationErrors[selectedId] ?? '' : '';
+  const visibleError = errorAlreadyInChat(error, currentMessages) ? '' : error;
+  const visibleCurrentConversationError = (
+    errorAlreadyInChat(currentConversationError, currentMessages) ? '' : currentConversationError
+  );
 
   useEffect(() => (
     api.onMcpEvent((event) => {
@@ -1126,6 +1137,7 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    setAuxiliaryMessageStates({});
     setSideChats([]);
     setSubagents([]);
     setRubberDucks([]);
@@ -1308,14 +1320,10 @@ export default function App() {
   async function fullResetBot(botId) {
     const bot = bots.find((item) => item.id === botId);
     if (!bot) return;
-    try {
-      await api.bots.fullReset(botId);
-      setConversations(await api.conversations.list());
-      deleteMessageCache([bot.conversationId]);
-      await refreshBots();
-    } catch (nextError) {
-      setError(nextError instanceof Error ? nextError.message : String(nextError));
-    }
+    await api.bots.fullReset(botId);
+    setConversations(await api.conversations.list());
+    deleteMessageCache([bot.conversationId]);
+    await refreshBots();
   }
 
   async function activateBot(botId) {
@@ -3213,17 +3221,7 @@ export default function App() {
             await api.bots.saveRoutines({ botId, routines, expectedRoutines });
             await refreshBots();
           }}
-          onChooseFolder={() => api.bots.chooseFolder()}
-          onOpenFile={(filePath) => {
-            if (!filePath) return;
-            const separator = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
-            if (separator < 0) return;
-            void api.files.open({
-              folderPath: filePath.slice(0, separator),
-              filePath: filePath.slice(separator + 1),
-              allowExternalReference: true,
-            }).catch(() => {});
-          }}
+          onOpenDirectory={(folderPath) => api.files.open({ folderPath, filePath: '.' })}
           onClearThread={async (botId) => {
             const bot = bots.find((item) => item.id === botId);
             await api.bots.clearThread(botId);
@@ -3242,13 +3240,13 @@ export default function App() {
           }}
         />
       )}</Presence>
-      <Presence when={error || currentConversationError} duration={350}>{(message) => (
+      <Presence when={visibleError || visibleCurrentConversationError} duration={350}>{(message) => (
         <Overlay
           as="button"
           className="toast"
           type="button"
           onClick={() => {
-            if (error) {
+            if (visibleError) {
               setError('');
               return;
             }

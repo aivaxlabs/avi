@@ -108,6 +108,12 @@ Credentials are write-only and stored through Avi's secure credential service. T
 
 Provider creation and updates use ModelProviderRegistry normalization, including interface existence, endpoint rules, model IDs, persistent model instance IDs, and descriptor fields. Multiple model configurations can share the same `id`; Avi generates and preserves each model’s opaque `instanceId`. Secure credentials are merged only when Avi instantiates the provider.
 
+For provider types advertising `advancedSettings`, the provider and each model can store boolean values keyed by setting ID. Model values override the provider, including explicit `false`. Omit the key on the model to inherit. An empty settings object clears overrides. Only declared keys are retained.
+
+Chat completions supports `advancedSettings.singleReasoningField` (default `false`). When enabled, each choice in each stream attempt uses its first non-empty reasoning source, preferring `reasoning_content`, then `reasoning`, textual `reasoning_details`, then `thinking` content parts. Missing chunks do not switch the source. Structured continuation details are retained. The option is local to stream parsing; it is not sent in the request body.
+
+`advancedSettings.recoverDuplicatedToolCallArguments` (Chat completions, default `false`) is independent of reasoning. If a completed stream includes `[DONE]` and a call has invalid JSON arguments, Avi can try an alternative that skips consecutive, structurally identical entries in the same `delta.tool_calls` array. It never removes copies across events. The alternative must parse as a JSON object; otherwise normal error and retry handling applies. Valid JSON takes precedence. Tool permissions and approval policies are unchanged.
+
 ## Provider usages
 
 Usage providers are application-managed contributions. Users can view them in the composer but cannot add, edit, or remove them. A plugin can register a standalone usage provider during activation:

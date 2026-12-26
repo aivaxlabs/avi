@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   deriveAuxiliaryThreadStatuses,
   deriveAuxiliaryThreadStatusList,
+  subagentRoleLabel,
   updateAuxiliaryMessageStates,
 } from '../src/renderer/lib/auxiliary-thread-status.js';
 
@@ -17,6 +18,15 @@ const subagent = {
   lastMessageStatus: 'completed',
 };
 const threads = [sideChat, subagent];
+
+assert.equal(subagentRoleLabel(subagent, false), 'Sub-agent');
+assert.equal(subagentRoleLabel(subagent, true), 'Sidekick');
+const specialist = { ...subagent, specializedAgent: { id: 'review', name: 'Review' } };
+assert.equal(subagentRoleLabel(specialist, true), 'Specialized Agent');
+const review = { isRubberDuck: true, conversationType: 'rubber_duck' };
+const interview = { isRubberDuck: true, conversationType: 'rubber_duck_subject' };
+assert.equal(subagentRoleLabel(review, true), 'Rubber-Duck Analyzer');
+assert.equal(subagentRoleLabel(interview, true), 'Rubber-Duck Subject');
 
 const completedStates = [sideChat, subagent].reduce((states, thread) => (
   updateAuxiliaryMessageStates(states, {
@@ -84,6 +94,19 @@ const workingStatuses = deriveAuxiliaryThreadStatuses(
 );
 assert.notEqual(workingStatuses, statuses);
 assert.equal(workingStatuses[subagent.id], 'working');
+
+const restored = deriveAuxiliaryThreadStatuses(workingStatuses, threads, {}, [], streamingStates);
+assert.equal(restored[subagent.id], 'finished', 'A cached stream must not hide a saved completion.');
+for (const [lastMessageStatus, expected] of [
+  ['completed', 'finished'],
+  ['error', 'failed'],
+  ['aborted', 'failed'],
+  ['streaming', 'waiting'],
+]) {
+  const reopened = { ...subagent, lastMessageStatus };
+  const result = deriveAuxiliaryThreadStatuses({}, [reopened], {}, [], {});
+  assert.equal(result[subagent.id], expected, `Reopened thread with ${lastMessageStatus}`);
+}
 
 const sleepingStatuses = deriveAuxiliaryThreadStatuses(
   workingStatuses,

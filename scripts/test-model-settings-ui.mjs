@@ -30,6 +30,7 @@ import '/src/renderer/styles.css';
 window.__calls = [];
 window.__tuningCalls = [];
 window.__themeCalls = [];
+window.__providerSaveCalls = [];
 const models = [
   { id: 'openai:gpt-5', name: 'GPT-5', providerId: 'openai', providerName: 'OpenAI', reasoning: ['low', 'medium', 'high'] },
   { id: 'anthropic:claude', name: 'Claude', providerId: 'anthropic', providerName: 'Anthropic', reasoning: [] },
@@ -51,8 +52,42 @@ const seedSettings = {
     { id: 'l3', modelId: 'openai:gpt-5', reasoningEffort: 'high' },
   ] },
 };
+const seedProviderTypes = [{
+  id: 'chat-completions', name: 'OpenAI Compatible', description: 'Chat completions API',
+  endpoint: '/v1/chat/completions', icon: 'server', connection: 'custom', models: 'custom',
+  supportsModelListing: true, fields: [], modelFields: [],
+  advancedSettings: [{
+    id: 'singleReasoningField',
+    label: 'Use a single reasoning field',
+    description: 'Read only the first non-empty reasoning field for each response.',
+  }, {
+    id: 'recoverDuplicatedToolCallArguments',
+    label: 'Recover duplicated tool call arguments',
+    description: 'If tool arguments are invalid JSON, try removing consecutive identical entries within the same streaming event. Valid JSON is never changed. Review recovered arguments before approval.',
+  }],
+}];
+const seedProviders = [{
+  id: 'provider-advanced', name: 'Advanced Fixture Provider', interface: 'chat-completions',
+  baseUrl: 'https://example.invalid/v1', apiKey: 'fixture-key', enabled: true,
+  advancedSettings: { singleReasoningField: true, recoverDuplicatedToolCallArguments: false },
+  models: [
+    {
+      id: 'fixture/inherited', instanceId: 'model-inherited', name: 'Inherited model', enabled: true,
+      capabilities: { images: false, video: false, audio: false, pdfFiles: false },
+      context: { input: '128000', output: '16384' }, reasoning: [],
+    },
+    {
+      id: 'fixture/override', instanceId: 'model-override', name: 'Override model', enabled: true,
+      advancedSettings: { singleReasoningField: false, recoverDuplicatedToolCallArguments: true },
+      capabilities: { images: false, video: false, audio: false, pdfFiles: false },
+      context: { input: '128000', output: '16384' }, reasoning: [],
+    },
+  ],
+}];
 const tuning = {
-  personality: null, verbosity: 'medium', chatReasoningTraces: 'visible',
+  personality: null, verbosity: 'medium',
+  userName: '', userProfession: '', userLocation: '', userPreferredLanguage: '',
+  chatReasoningTraces: 'visible',
   continuationRepliesEnabled: true, automaticCompactionThreshold: 0.9,
   toolOutputLimit: 8192, defaultPermissionMode: 'approve_for_me',
   messageDeliveryMode: 'queue', terminalShell: 'auto', terminalTimeoutSeconds: 30,
@@ -64,14 +99,16 @@ window.chatApp = {
   context: { folders: async () => [] },
   tuning: { shells: async () => [{ id: 'auto', label: 'Automatic' }] },
   providers: { state: async () => ({}) },
+  models: { metadata: async () => null },
 };
 const root = createRoot(document.getElementById('root'));
 function Fixture() {
+  const [providers, setProviders] = React.useState(() => seedProviders);
   const [appearance, setAppearance] = React.useState(() => ({
     ...readAppearance(), scheme: 'dark', themeId: 'axion', backgroundBlendMode: 'normal', backgroundOpacity: 0.3,
   }));
   return <SettingsPage
-  providers={[]} providerTypes={[]} tuning={tuning} models={models}
+  providers={providers} providerTypes={seedProviderTypes} tuning={tuning} models={models}
   defaultModels={seedSettings} initialView="default-models"
   appearance={appearance}
   backgroundUrl="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" pluginCatalog={{ themes }} desktop={{ sidebarTransparency: false }}
@@ -81,7 +118,15 @@ function Fixture() {
     window.__themeCalls.push(JSON.parse(JSON.stringify(draft)));
     if (window.__themeCalls.length === 1) throw new Error('Could not save theme');
   }}
-  onSave={async () => []} onRemove={async () => []} onModelsChange={async () => {}}
+    onSave={async (provider) => {
+    window.__providerSaveCalls.push(JSON.parse(JSON.stringify(provider)));
+    const savedProvider = JSON.parse(JSON.stringify(provider));
+    const nextProviders = providers.some((item) => item.id === savedProvider.id)
+      ? providers.map((item) => item.id === savedProvider.id ? savedProvider : item)
+      : [...providers, savedProvider];
+    setProviders(nextProviders);
+    return nextProviders;
+  }} onRemove={async () => []} onModelsChange={async () => {}}
   onRoutersChange={async () => {}}
   onSaveDefaultModels={async (settings) => {
     window.__calls.push(['saveDefaultModels', JSON.parse(JSON.stringify(settings))]);
@@ -301,9 +346,14 @@ const personalizationChecks = `(async () => {
   const tablist = () => document.querySelector('[role="tablist"][aria-label="Personalization"]');
   const field = (scope, label) => qa('label', scope).find((element) => qa('span, strong', element).some((text) => text.textContent.trim() === label));
   const select = (scope, label) => field(scope, label)?.querySelector('select');
+  const input = (scope, label) => field(scope, label)?.querySelector('input');
   const setSelect = (element, value) => {
     Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set.call(element, value);
     element.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  const setInput = (element, value) => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
   };
   const key = (element, name) => element.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
   const isVisible = (element) => Boolean(element && element.getClientRects().length);
@@ -319,11 +369,19 @@ const personalizationChecks = `(async () => {
   check('tabs and panels are linked', ['personality', 'theme', 'background'].every((id) => tab(id).getAttribute('aria-controls') === panel(id).id && panel(id).getAttribute('aria-labelledby') === tab(id).id));
   await selected('personality');
   check('personality and verbosity controls are visible in Personality', isVisible(select(panel('personality'), 'Personality')) && isVisible(select(panel('personality'), 'Verbosity')));
+  const userInputs = ['User name', 'User profession', 'User location', 'User preferred language'].map((label) => input(panel('personality'), label));
+  check('User has four optional free-text fields', userInputs.every((element) => isVisible(element) && element.type === 'text' && !element.required));
+  check('User recommends open values and no sensitive data', panel('personality').textContent.includes('open values') && panel('personality').textContent.includes('do not enter sensitive data'));
   const save = document.querySelector('.settings-actions .button.primary');
   check('one page-level Save', qa('.settings-actions .button.primary').length === 1 && save.textContent.trim() === 'Save changes');
   setSelect(select(panel('personality'), 'Personality'), 'friendly');
   setSelect(select(panel('personality'), 'Verbosity'), 'high');
   await wait(() => select(panel('personality'), 'Personality').value === 'friendly' && select(panel('personality'), 'Verbosity').value === 'high', 'tuning draft edited');
+  setInput(input(panel('personality'), 'User name'), 'John McAffee');
+  setInput(input(panel('personality'), 'User profession'), 'IT Developer');
+  setInput(input(panel('personality'), 'User location'), 'United Kingdom');
+  setInput(input(panel('personality'), 'User preferred language'), 'English');
+  await wait(() => userInputs.every((element) => element.value), 'user profile draft edited');
 
   tab('personality').focus();
   key(tab('personality'), 'ArrowRight');
@@ -392,7 +450,7 @@ const personalizationChecks = `(async () => {
   key(tab('background'), 'Home');
   await selected('personality');
   check('Home moves focus', document.activeElement === tab('personality'));
-  check('draft survives tab switches', select(panel('personality'), 'Personality').value === 'friendly' && select(panel('personality'), 'Verbosity').value === 'high');
+  check('draft survives tab switches', select(panel('personality'), 'Personality').value === 'friendly' && select(panel('personality'), 'Verbosity').value === 'high' && userInputs.every((element) => element.value));
   check('tab changes do not save', window.__tuningCalls.length === 0);
   tab('theme').click();
   await selected('theme');
@@ -402,6 +460,7 @@ const personalizationChecks = `(async () => {
   save.click();
   await wait(() => window.__tuningCalls.length === 1, 'explicit tuning save');
   check('Save persists retained draft', window.__tuningCalls[0].personality === 'friendly' && window.__tuningCalls[0].verbosity === 'high');
+  check('Save persists optional User fields', window.__tuningCalls[0].userName === 'John McAffee' && window.__tuningCalls[0].userProfession === 'IT Developer' && window.__tuningCalls[0].userLocation === 'United Kingdom' && window.__tuningCalls[0].userPreferredLanguage === 'English');
   if (fails.length) throw new Error('Personalization settings defects:\\n- ' + fails.join('\\n- '));
   return true;
 })()`;
@@ -545,6 +604,139 @@ const captureGate = `(async () => {
   return state;
 })()`;
 
+const advancedSettingsChecks = `(async () => {
+  const wait = async (predicate, label) => { for (let i = 0; i < 200; i++) { try { if (predicate()) return; } catch (e) {} await new Promise((r) => setTimeout(r, 20)); } throw new Error('UI timeout: ' + label); };
+  const qa = (sel, scope) => Array.from((scope || document).querySelectorAll(sel));
+  const fails = [];
+  const check = (name, cond, extra) => { if (!cond) fails.push(name + (extra ? ' :: ' + extra : '')); };
+  const toggle = () => document.querySelector('input.toggle[name="singleReasoningField"]');
+  const recoverToggle = () => document.querySelector('input.toggle[name="recoverDuplicatedToolCallArguments"]');
+  const trigger = () => document.getElementById('advanced-settings');
+  const dialog = () => document.querySelector('.advanced-settings-dialog');
+  const heading = () => qa('h2', dialog()).find((element) => element.textContent.trim() === 'Advanced Settings');
+  const helpText = () => document.getElementById(toggle()?.getAttribute('aria-describedby'))?.textContent || '';
+  const recoverHelpText = () => document.getElementById(recoverToggle()?.getAttribute('aria-describedby'))?.textContent || '';
+  const openDialog = async (label) => { if (!dialog()) must(trigger(), 'advanced settings trigger').click(); await wait(() => dialog() && toggle(), label || 'advanced settings dialog'); };
+  const applyDialog = async () => { const button = qa('button', dialog()).find((element) => element.textContent.trim() === 'Apply'); must(button, 'advanced settings Apply').click(); await wait(() => !dialog(), 'advanced settings dialog closed'); };
+  const closeDialog = async () => { const button = qa('button', dialog()).find((element) => element.textContent.trim() === 'Cancel'); must(button, 'advanced settings Cancel').click(); await wait(() => !dialog(), 'advanced settings dialog closed'); };
+  const useDefaultButton = (id) => { const row = document.getElementById('advanced-setting-' + (id || 'singleReasoningField'))?.closest('.settings-toggle-row'); return row ? qa('button', row).find((button) => button.textContent.trim() === 'Use provider default') : undefined; };
+  const saveButton = (label) => qa('.settings-actions .button.primary').find((button) => button.textContent.trim().includes(label));
+  const entityButton = (text) => qa('button.settings-entity-main').find((button) => button.textContent.includes(text));
+  const savedModel = (id) => window.__providerSaveCalls.at(-1)?.models?.find((model) => model.id === id);
+  const must = (element, label) => { if (!element) throw new Error('Missing element: ' + label); return element; };
+  const hasOverride = (model, id) => Boolean(model && Object.hasOwn(model.advancedSettings || {}, id || 'singleReasoningField'));
+  const providersNav = qa('button').find((button) => button.textContent.trim() === 'Providers');
+  check('providers navigation present', Boolean(providersNav));
+  must(providersNav, 'providers nav').click();
+  await wait(() => entityButton('Advanced Fixture Provider'), 'provider row');
+  must(entityButton('Advanced Fixture Provider'), 'provider row').click();
+  await wait(() => trigger(), 'provider advanced trigger');
+  check('provider: trigger summary shows one enabled', trigger().textContent.includes('1 enabled'), trigger().textContent);
+  await openDialog('provider advanced toggle');
+  check('provider: Advanced Settings heading', Boolean(heading()));
+  check('provider: toggle seeded on', toggle().checked === true);
+  check('provider: Apply disabled without changes', qa('button', dialog()).find((element) => element.textContent.trim() === 'Apply')?.disabled === true);
+  check('provider: label associated', document.querySelector('label[for="advanced-setting-singleReasoningField"]')?.textContent.includes('Use a single reasoning field') === true);
+  check('provider: no Use provider default button', !useDefaultButton());
+  check('provider: recover toggle seeded off', recoverToggle()?.checked === false);
+  check('provider: recover label associated', document.querySelector('label[for="advanced-setting-recoverDuplicatedToolCallArguments"]')?.textContent.includes('Recover duplicated tool call arguments') === true);
+  check('provider: recover description shown', recoverHelpText().includes('If tool arguments are invalid JSON, try removing consecutive identical entries within the same streaming event. Valid JSON is never changed. Review recovered arguments before approval.'), recoverHelpText());
+  check('provider: recover rendered beside single reasoning field', toggle().closest('.settings-toggle-row')?.nextElementSibling === recoverToggle()?.closest('.settings-toggle-row'));
+  must(toggle(), 'singleReasoningField toggle').click();
+  await wait(() => toggle().checked === false, 'provider toggle off');
+  await applyDialog();
+  await wait(() => saveButton('Save provider'), 'save provider button'); must(saveButton('Save provider'), 'save provider button').click();
+  await wait(() => window.__providerSaveCalls.length === 1, 'provider save off');
+  check('provider: save persists false', window.__providerSaveCalls[0].advancedSettings?.singleReasoningField === false, JSON.stringify(window.__providerSaveCalls[0].advancedSettings));
+  check('provider: toggling single off keeps recover off', window.__providerSaveCalls[0].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[0].advancedSettings));
+  await wait(() => trigger()?.textContent.includes('Off'), 'provider trigger off after save');
+  await openDialog('provider reopened after save');
+  check('provider: toggle stays off after save', toggle().checked === false);
+  check('provider: recover stays off after save', recoverToggle().checked === false);
+  must(toggle(), 'singleReasoningField toggle').click();
+  await wait(() => toggle().checked === true, 'provider toggle on');
+  await applyDialog();
+  await wait(() => saveButton('Save provider'), 'save provider button'); must(saveButton('Save provider'), 'save provider button').click();
+  await wait(() => window.__providerSaveCalls.length === 2, 'provider save on');
+  check('provider: save persists true', window.__providerSaveCalls[1].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[1].advancedSettings));
+  check('provider: restoring single keeps recover off', window.__providerSaveCalls[1].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[1].advancedSettings));
+  await wait(() => trigger()?.textContent.includes('1 enabled'), 'provider trigger one enabled after save');
+  await openDialog('provider reopened for recover');
+  must(recoverToggle(), 'recoverDuplicatedToolCallArguments toggle').click();
+  await wait(() => recoverToggle().checked === true && toggle().checked === true, 'provider recover on');
+  await applyDialog();
+  await wait(() => saveButton('Save provider'), 'save provider button'); must(saveButton('Save provider'), 'save provider button').click();
+  await wait(() => window.__providerSaveCalls.length === 3, 'provider recover save on');
+  check('provider: save persists recover true', window.__providerSaveCalls[2].advancedSettings?.recoverDuplicatedToolCallArguments === true, JSON.stringify(window.__providerSaveCalls[2].advancedSettings));
+  check('provider: toggling recover on keeps single on', window.__providerSaveCalls[2].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[2].advancedSettings));
+  await wait(() => trigger()?.textContent.includes('2 enabled'), 'provider trigger two enabled after save');
+  await openDialog('provider reopened for recover off');
+  must(recoverToggle(), 'recoverDuplicatedToolCallArguments toggle').click();
+  await wait(() => recoverToggle().checked === false && toggle().checked === true, 'provider recover back off');
+  await applyDialog();
+  await wait(() => saveButton('Save provider'), 'save provider button'); must(saveButton('Save provider'), 'save provider button').click();
+  await wait(() => window.__providerSaveCalls.length === 4, 'provider recover save off');
+  check('provider: save persists recover false', window.__providerSaveCalls[3].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[3].advancedSettings));
+  check('provider: restoring recover keeps single on', window.__providerSaveCalls[3].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[3].advancedSettings));
+  await wait(() => trigger()?.textContent.includes('1 enabled'), 'provider trigger back to one enabled after save');
+  must(entityButton('Inherited model'), 'inherited model row').click();
+  await wait(() => qa('h3').some((element) => element.textContent.trim() === 'Model details'), 'model details heading');
+  await wait(() => trigger(), 'model editor advanced trigger');
+  await openDialog('model editor toggle');
+  check('model inherited: Advanced Settings heading', Boolean(heading()));
+  check('model inherited: toggle inherits provider on', toggle().checked === true);
+  check('model inherited: help reports provider default on', helpText().includes('Using provider default (on)'), helpText());
+  check('model inherited: no Use provider default button', !useDefaultButton());
+  check('model inherited: recover inherits provider off', recoverToggle()?.checked === false && recoverHelpText().includes('Using provider default (off)'), recoverHelpText());
+  check('model inherited: no recover Use provider default button', !useDefaultButton('recoverDuplicatedToolCallArguments'));
+  must(toggle(), 'singleReasoningField toggle').click();
+  await wait(() => toggle().checked === false && useDefaultButton(), 'model inherited override off');
+  check('model override: help no longer reports provider default', !helpText().includes('Using provider default'), helpText());
+  must(toggle(), 'singleReasoningField toggle').click();
+  await wait(() => toggle().checked === true, 'model override back on');
+  check('model override: button remains while key is present', Boolean(useDefaultButton()));
+  must(useDefaultButton(), 'use provider default button').click();
+  await wait(() => !useDefaultButton() && toggle().checked === true, 'model cleared to provider default');
+  check('model cleared: help reports provider default on', helpText().includes('Using provider default (on)'), helpText());
+  check('model cleared single: recover still inherits provider off', recoverToggle().checked === false && !useDefaultButton('recoverDuplicatedToolCallArguments'), recoverHelpText());
+  must(recoverToggle(), 'recoverDuplicatedToolCallArguments toggle').click();
+  await wait(() => recoverToggle().checked === true && useDefaultButton('recoverDuplicatedToolCallArguments') && toggle().checked === true && !useDefaultButton(), 'model recover override on');
+  check('model recover override: help omits provider default', !recoverHelpText().includes('Using provider default'), recoverHelpText());
+  await applyDialog();
+  await wait(() => saveButton('Save model'), 'save model button'); must(saveButton('Save model'), 'save model button').click();
+  await wait(() => window.__providerSaveCalls.length === 5, 'inherited model save');
+  check('model inherited: saved without override key', !hasOverride(savedModel('fixture/inherited')), JSON.stringify(savedModel('fixture/inherited')?.advancedSettings));
+  check('model inherited: clearing single keeps recover override', savedModel('fixture/inherited')?.advancedSettings?.recoverDuplicatedToolCallArguments === true, JSON.stringify(savedModel('fixture/inherited')?.advancedSettings));
+  await wait(() => entityButton('Override model'), 'provider view after inherited save');
+  must(entityButton('Override model'), 'override model row').click();
+  await wait(() => qa('h3').some((element) => element.textContent.trim() === 'Model details'), 'override model details heading');
+  await wait(() => trigger(), 'override model advanced trigger');
+  await openDialog('override model advanced dialog');
+  check('model override seeded: toggle off', toggle().checked === false);
+  check('model override seeded: Use provider default present', Boolean(useDefaultButton()));
+  check('model override seeded: help omits provider default', !helpText().includes('Using provider default'), helpText());
+  check('model override seeded: recover toggle on', recoverToggle().checked === true);
+  check('model override seeded: recover Use provider default present', Boolean(useDefaultButton('recoverDuplicatedToolCallArguments')));
+  check('model override seeded: recover help omits provider default', !recoverHelpText().includes('Using provider default'), recoverHelpText());
+  must(useDefaultButton('recoverDuplicatedToolCallArguments'), 'recover use provider default button').click();
+  await wait(() => recoverToggle().checked === false && !useDefaultButton('recoverDuplicatedToolCallArguments') && toggle().checked === false && useDefaultButton(), 'recover cleared to provider default');
+  check('model recover cleared: help reports provider default off', recoverHelpText().includes('Using provider default (off)'), recoverHelpText());
+  check('model recover cleared: single override still off', toggle().checked === false && !helpText().includes('Using provider default'), helpText());
+  await applyDialog();
+  await wait(() => saveButton('Save model'), 'save model button'); must(saveButton('Save model'), 'save model button').click();
+  await wait(() => window.__providerSaveCalls.length === 6, 'override model save');
+  check('model override: saved without recover override key', !hasOverride(savedModel('fixture/override'), 'recoverDuplicatedToolCallArguments'), JSON.stringify(savedModel('fixture/override')?.advancedSettings));
+  check('model override: clearing recover keeps single override', hasOverride(savedModel('fixture/override')) && savedModel('fixture/override')?.advancedSettings?.singleReasoningField === false, JSON.stringify(savedModel('fixture/override')?.advancedSettings));
+  await wait(() => entityButton('Inherited model') && trigger(), 'provider view after override save');
+  check('provider: trigger summary at end', trigger().textContent.includes('1 enabled'), trigger().textContent);
+  await openDialog('provider dialog at end');
+  check('provider: toggle still on at end', toggle().checked === true);
+  check('provider: recover still off at end', recoverToggle()?.checked === false);
+  await closeDialog();
+  if (fails.length) throw new Error('Provider advanced settings defects:\\n- ' + fails.join('\\n- '));
+  return true;
+})()`;
+
 let server;
 const backgroundPickerLayout = `(() => {
   const card = document.querySelector('.appearance-background-card');
@@ -663,6 +855,48 @@ app.whenReady().then(async () => {
       ], `Image picker actions fit inside the card at ${width} px`);
     }
     console.log('Background image picker layout tests passed.');
+    testWindow.setContentSize(1000, 800);
+    await testWindow.webContents.executeJavaScript("document.getElementById('personalization-tab-personality').click()");
+    for (const [theme, scheme] of [['axion', 'light'], ['code', 'dark']]) {
+      await testWindow.webContents.executeJavaScript(`(async () => {
+        document.documentElement.setAttribute('data-theme', '${theme}');
+        document.documentElement.setAttribute('data-color-scheme', '${scheme}');
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      })()`);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      writeFileSync(join(artifacts, `settings-personality-user-${theme}-${scheme}.png`), (await testWindow.capturePage()).toPNG());
+    }
+    console.log('Running provider advanced settings checks.');
+    testWindow.setContentSize(1280, 900);
+    await testWindow.webContents.executeJavaScript(`(async () => {
+      document.documentElement.setAttribute('data-theme', 'axion');
+      document.documentElement.setAttribute('data-color-scheme', 'light');
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    assert.equal(await testWindow.webContents.executeJavaScript(advancedSettingsChecks), true);
+    console.log('Provider advanced settings UI tests passed.');
+    for (const [theme, scheme] of [['axion', 'light'], ['code', 'dark']]) {
+      const themeState = await testWindow.webContents.executeJavaScript(`(async () => {
+        document.documentElement.setAttribute('data-theme', '${theme}');
+        document.documentElement.setAttribute('data-color-scheme', '${scheme}');
+        const wait = async (predicate, label) => { for (let i = 0; i < 200; i++) { try { if (predicate()) return; } catch (e) {} await new Promise((r) => setTimeout(r, 20)); } throw new Error('UI timeout: ' + label); };
+        if (!document.querySelector('.advanced-settings-dialog')) document.getElementById('advanced-settings')?.click();
+        await wait(() => document.querySelector('.advanced-settings-dialog'), 'advanced settings dialog');
+        const dialog = document.querySelector('.advanced-settings-dialog');
+        const toggle = dialog.querySelector('input.toggle[name="singleReasoningField"]');
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return {
+          theme: document.documentElement.getAttribute('data-theme'),
+          scheme: document.documentElement.getAttribute('data-color-scheme'),
+          checked: toggle?.checked ?? null,
+          heading: dialog.querySelector('h2')?.textContent.trim() === 'Advanced Settings',
+        };
+      })()`);
+      assert.deepEqual(themeState, { theme, scheme, checked: true, heading: true }, `Advanced Settings dialog visible in ${theme}/${scheme}`);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      writeFileSync(join(artifacts, `settings-provider-advanced-${theme}-${scheme}.png`), (await testWindow.capturePage()).toPNG());
+    }
+    console.log('Provider advanced settings theme captures passed.');
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

@@ -28,6 +28,31 @@ export function chatErrorMessage(message) {
   return describeChatError({ message }).message;
 }
 
+// 2026-12-26: A failed run persists the provider error as a chat segment and
+// also emits a separate error event for the toast. Match on the described
+// message so failures that never reach the transcript (such as automatic
+// context compaction) still surface in the toast.
+export function errorAlreadyInChat(errorMessage, messages = []) {
+  const toastText = text(errorMessage);
+  if (!toastText) return false;
+  const describedToastText = chatErrorMessage(toastText);
+  return messages.some((message) => (
+    (message?.segments ?? []).some((segment) => (
+      (segment.type === 'error' || segment.type === 'retry')
+      && (
+        text(segment.message) === toastText
+        || describeChatError(segment).message === describedToastText
+        || describeChatError(segment).message === toastText
+      )
+    ))
+    || (
+      message?.role === 'assistant'
+      && typeof message.content === 'string'
+      && message.content.includes(toastText)
+    )
+  ));
+}
+
 export function timelineMarkers({ segments = [], content = '' }) {
   const markers = [];
   let end = content.length;

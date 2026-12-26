@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { fileBase64JsonValue, sendJsonRequest } from '../main/json-request-body.js';
 import { applyCustomJson, defineProvider, isContextLengthCode, prepareProviderInvocation } from '../main/provider-api.js';
 import { PERSISTENT_DEADLINE } from '../shared/model-reasoning.js';
@@ -417,6 +418,20 @@ export const responsesApi = {
   },
 };
 
+function singleFieldReasoning(state, index, delta, detailsText, partsReasoning) {
+  // 2026-12-25: Equivalent streams can split the same text at different offsets.
+  // Once selected, a missing field means no new text, not a switch to another copy.
+  const fields = state.reasoningFields ??= new Map();
+  const sources = [delta.reasoning_content, delta.reasoning, detailsText, partsReasoning];
+  if (!fields.has(index)) {
+    const source = sources.findIndex((text) => typeof text === 'string' && text.length > 0);
+    if (source < 0) return '';
+    fields.set(index, source);
+  }
+  const text = sources[fields.get(index)];
+  return typeof text === 'string' ? text : '';
+}
+
 export const chatCompletionsApi = {
   async createBody({
     provider,
@@ -534,10 +549,9 @@ export const chatCompletionsApi = {
         .flatMap((part) => Array.isArray(part.thinking) ? part.thinking : [part.thinking])
         .map((item) => typeof item === 'string' ? item : item?.text ?? '')
         .join('');
-      const reasoning = detailsText
-        || delta.reasoning
-        || delta.reasoning_content
-        || partsReasoning;
+      const reasoning = state.advancedSettings?.singleReasoningField === true
+        ? singleFieldReasoning(state, choice.index ?? 0, delta, detailsText, partsReasoning)
+        : detailsText || delta.reasoning || delta.reasoning_content || partsReasoning;
       const content = typeof delta.content === 'string'
         ? delta.content
         : contentParts
@@ -551,7 +565,12 @@ export const chatCompletionsApi = {
       if (content) {
         events.push({ type: 'content', text: content });
       }
-      for (const toolCall of delta.tool_calls ?? []) {
+      const recoverArguments = state.advancedSettings?.recoverDuplicatedToolCallArguments === true;
+      if (recoverArguments && choice.finish_reason && !['tool_calls', 'stop'].includes(choice.finish_reason)) {
+        state.toolArgumentCandidates = null;
+      }
+      const calls = delta.tool_calls ?? [];
+      for (const [position, toolCall] of calls.entries()) {
         if (!Number.isInteger(toolCall.index) || toolCall.index < 0) {
           events.push({
             type: 'error',
@@ -560,14 +579,24 @@ export const chatCompletionsApi = {
           });
           continue;
         }
+        const key = `chat:${choice.index ?? 0}:${toolCall.index}`;
+        const argumentsDelta = toolCall.function?.arguments ?? '';
+        if (recoverArguments && typeof argumentsDelta !== 'string') state.toolArgumentCandidates = null;
+        if (recoverArguments && state.toolArgumentCandidates !== null && argumentsDelta) {
+          // 2026-12-25: Some gateways repeat entire entries. Until fixed upstream, only
+          // consider adjacent copies in one array; repeated text across events can be intentional.
+          const candidates = state.toolArgumentCandidates ??= new Map();
+          const duplicate = position > 0 && isDeepStrictEqual(calls[position - 1], toolCall);
+          if (!duplicate) candidates.set(key, (candidates.get(key) ?? '') + argumentsDelta);
+        }
         events.push({
           type: 'tool-call',
-          key: `chat:${choice.index ?? 0}:${toolCall.index}`,
+          key,
           callId: typeof toolCall.id === 'string' && toolCall.id.trim() ? toolCall.id : null,
           name: typeof toolCall.function?.name === 'string' && toolCall.function.name.trim()
             ? toolCall.function.name
             : null,
-          argumentsDelta: toolCall.function?.arguments ?? '',
+          argumentsDelta,
         });
       }
       if (choice.finish_reason === 'error') {
@@ -617,6 +646,18 @@ export const openAiCompatibleProviderTypes = [
       supportsModelListing: true,
       fields: [reasoningFormatField, reasoningReuseField, customJsonField],
       modelFields: inferenceParameterFields,
+      advancedSettings: [
+        {
+          id: 'singleReasoningField',
+          label: 'Use a single reasoning field',
+          description: 'Read only the first non-empty reasoning field for each response. This prevents repeats when multiple fields carry the same text. Leave off if fields contain different parts of the reasoning.',
+        },
+        {
+          id: 'recoverDuplicatedToolCallArguments',
+          label: 'Recover duplicated tool call arguments',
+          description: 'If tool arguments are invalid JSON, try removing consecutive identical entries within the same streaming event. Valid JSON is never changed. Review recovered arguments before approval.',
+        },
+      ],
     },
     ...chatCompletionsApi,
     request: (context) => requestOpenAiCompatible(context, '/v1/chat/completions'),

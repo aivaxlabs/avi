@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CLIENT_TOOLS, decorateToolsForInvocation } from '../src/main/client-tools.js';
 import { registerPluginTool } from '../src/main/plugin-domain-api.js';
+import { resolveDynamicContext } from '../src/main/context-injection.js';
 import { QuickChatRunner } from '../src/main/quick-chat-runner.js';
 import { answerTextFromTextualBlocks } from '../src/shared/textual-blocks.js';
 import {
@@ -15,11 +16,27 @@ const memorySearchTool = CLIENT_TOOLS.find((tool) => tool.name === 'memory_searc
 assert.equal(memorySearchTool.forcedTruncationLength, 5_000);
 assert.equal(toolOutputLimitForTool(memorySearchTool, 8_192), 20_000);
 assert.equal(toolOutputLimitForTool(memorySearchTool, null), 20_000);
+assert.equal(toolOutputLimitForTool(memorySearchTool, null, { detailed: 'off' }), 20_000);
+assert.equal(toolOutputLimitForTool(memorySearchTool, null, { detailed: 'on' }), 32_000);
+assert.equal(toolOutputLimitForTool(memorySearchTool, null, { detailed: true }), 32_000);
+const fileSearchTool = CLIENT_TOOLS.find((tool) => tool.name === 'file_search');
+assert.equal(fileSearchTool.forcedTruncationLength, 1_500);
+assert.equal(toolOutputLimitForTool(fileSearchTool, 8_192), 6_000);
+assert.equal(toolOutputLimitForTool(fileSearchTool, null), 6_000);
 const limitedMemoryHistory = limitToolHistoryResults([{
   toolCalls: [{ callId: 'memory-search-call', name: 'memory_search' }],
   results: [{ callId: 'memory-search-call', output: 'm'.repeat(20_001) }],
 }], CLIENT_TOOLS, 8_192);
 assert.match(limitedMemoryHistory[0].results[0].output, /\[\.\.\. 1 chars truncated,/);
+const limitedDetailedMemoryHistory = limitToolHistoryResults([{
+  toolCalls: [{
+    callId: 'memory-search-call',
+    name: 'memory_search',
+    argumentsText: JSON.stringify({ search_terms: ['architecture'], detailed: 'on' }),
+  }],
+  results: [{ callId: 'memory-search-call', output: 'm'.repeat(32_001) }],
+}], CLIENT_TOOLS, 8_192);
+assert.match(limitedDetailedMemoryHistory[0].results[0].output, /\[\.\.\. 1 chars truncated,/);
 assert.throws(() => decorateToolsForInvocation([{
   name: 'invalid_limit',
   description: 'Invalid limit.',
@@ -112,6 +129,52 @@ assert.equal(events.some((event) => event.type === 'run-state' && event.running)
 assert.equal(events.some((event) => event.type === 'run-state' && !event.running), true);
 runner.close(session.id);
 assert.throws(() => runner.state(session.id), /no longer available/);
+
+async function mediaSchemas(aivax) {
+  preferences.aivax = aivax;
+  let schemas;
+  provider.stream = async ({ tools }) => {
+    schemas = Object.fromEntries(tools
+      .filter(({ name }) => name === 'generate_image' || name === 'generate_audio')
+      .map(({ name, inputSchema }) => [name, inputSchema]));
+    return { assistantContent: 'OK', continuation: [], toolCalls: [] };
+  };
+  const mediaSession = runner.createSession();
+  await runner.send({ sessionId: mediaSession.id, text: 'Media', attachments: [], model: model.id });
+  while (runner.state(mediaSession.id).running) {
+    await new Promise((resolve) => setTimeout(resolve, 1));
+  }
+  runner.close(mediaSession.id);
+  delete preferences.aivax;
+  return schemas;
+}
+
+const mediaSettings = {
+  connected: true,
+  imageGenerationEnabled: true,
+  audioGenerationEnabled: true,
+  imageGenerationModels: ['@test/image-a', '@test/image-b'],
+  audioGenerationModels: ['@test/audio-a', '@test/audio-b'],
+};
+const multiple = await mediaSchemas(mediaSettings);
+for (const kind of ['image', 'audio']) {
+  const schema = multiple[`generate_${kind}`];
+  assert.equal(schema.properties.model.type, 'string');
+  assert.deepEqual(schema.properties.model.enum, mediaSettings[`${kind}GenerationModels`]);
+  assert.ok(schema.required.includes('model'));
+}
+const single = await mediaSchemas({
+  ...mediaSettings,
+  imageGenerationModels: ['@test/image-a'],
+  audioGenerationModels: ['@test/audio-b'],
+});
+for (const kind of ['image', 'audio']) {
+  const schema = single[`generate_${kind}`];
+  assert.equal(schema.properties.model, undefined);
+  assert.ok(!schema.required.includes('model'));
+}
+assert.deepEqual(await mediaSchemas({ ...mediaSettings, connected: false }), {});
+assert.deepEqual(await mediaSchemas({ ...mediaSettings, imageGenerationModels: [], audioGenerationEnabled: false }), {});
 
 let tasksRound = 0;
 let tasksOutput = null;
@@ -384,6 +447,44 @@ assert.equal(
   JSON.stringify(questionMessages).match(/Quick question file body/g).length,
   1,
 );
+preferences.aivax = { connected: true, webSearchEnabled: true, memoryEnabled: true, memoryCollectionId: 'test' };
+const scoutTools = [];
+provider.stream = async ({ tools, invocationContext, toolHistory }) => {
+  const context = await resolveDynamicContext(invocationContext);
+  assert.equal(invocationContext.permissionMode, 'read_only');
+  assert.match(context, /mcp_test_write/);
+  assert.equal(context.includes('Creative test instructions'), Boolean(invocationContext.creativeScoutInstructions));
+  assert.notEqual(context.includes('You are the Ultra scout.'), Boolean(invocationContext.creativeScoutInstructions));
+  if (toolHistory.length) {
+    assert.match(toolHistory[0].results[0].output, /Quick question file body/);
+    return { assistantContent: 'Read completed.', continuation: [], toolCalls: [] };
+  }
+  scoutTools.push(tools.map(({ name }) => name));
+  return {
+    assistantContent: '',
+    continuation: [],
+    toolCalls: [{
+      key: 'read-notes',
+      callId: 'read-notes',
+      name: 'read_file',
+      argumentsText: JSON.stringify({
+        invocation_goal: 'Read notes', requires_human_approval: false, filePath: questionFile, startLine: 1, endLine: 1,
+      }),
+    }],
+  };
+};
+for (const creativeScoutInstructions of [undefined, 'Creative test instructions']) {
+  const scout = await runner.invoke({
+    text: 'Read the notes.',
+    model: model.id,
+    ultraScout: { workspacePath: questionDirectory, planningContext: 'mcp_test_write', creativeScoutInstructions },
+  });
+  assert.equal(scout.status, 'completed', JSON.stringify(scout.segments));
+}
+assert.deepEqual(scoutTools[0], scoutTools[1]);
+for (const name of ['read_file', 'memory_search', 'web_search']) assert.ok(scoutTools[0].includes(name));
+for (const name of ['write_file', 'mcp_test_write', 'run_in_terminal']) assert.ok(!scoutTools[0].includes(name));
+delete preferences.aivax;
 rmSync(questionDirectory, { recursive: true, force: true });
 
 let invokeRound = 0;

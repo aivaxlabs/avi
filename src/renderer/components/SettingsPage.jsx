@@ -64,6 +64,7 @@ import { PluginsSettings } from './PluginsSettings.jsx';
 import { ProfilesSettings } from './ProfilesSettings.jsx';
 import { KeyboardShortcutSettings } from './KeyboardShortcuts.jsx';
 import { LongTextField } from './LongTextField.jsx';
+import { ProviderAdvancedSettings } from './ProviderAdvancedSettings.jsx';
 import { RemoteSettings } from './RemoteSettings.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
 
@@ -99,6 +100,12 @@ const verbosityOptions = Object.freeze([
   { value: 'low', label: 'Low', description: 'Terse UX with minimal prose and only the context needed to act.' },
   { value: 'medium', label: 'Medium', description: 'Balanced detail for clear, actionable answers without unnecessary expansion.' },
   { value: 'high', label: 'High', description: 'Thorough responses for audits, teaching, and hand-offs without repetition or filler.' },
+]);
+const userFields = Object.freeze([
+  { key: 'userName', label: 'User name', example: 'John McAffee' },
+  { key: 'userProfession', label: 'User profession', example: 'IT Developer' },
+  { key: 'userLocation', label: 'User location', example: 'United Kingdom' },
+  { key: 'userPreferredLanguage', label: 'User preferred language', example: 'English' },
 ]);
 
 function isInvalidJsonObject(value) {
@@ -252,7 +259,7 @@ function sliderIssue(levels, models) {
   return '';
 }
 
-function DefaultModelField({
+export function DefaultModelField({
   description,
   slider = false,
   label,
@@ -297,7 +304,7 @@ function DefaultModelField({
           }}
         >
           <option value="">{required ? 'Select a model' : 'None'}</option>
-          {slider && value?.modelId && !selectedModel && (
+          {(slider || required) && value?.modelId && !selectedModel && (
             <option value={value.modelId}>{value.modelId} (unavailable)</option>
           )}
           {[...modelsByProvider].map(([providerId, group]) => (
@@ -323,7 +330,7 @@ function DefaultModelField({
     <div className="settings-field settings-field-wide default-model-field">
       <span>{label}</span>
       {controls}
-      <small>{description}</small>
+      {description && <small>{description}</small>}
     </div>
   );
 }
@@ -345,6 +352,34 @@ function ReasoningSelect({ label, slider, disabled, efforts, value, onChange }) 
         <option key={effort} value={effort}>{slider ? titleCaseEffort(effort) : effort}</option>
       ))}
     </select>
+  );
+}
+
+export function SettingsTabs({ id, label, tabs, value, onChange }) {
+  function navigate(event, index) {
+    const targets = {
+      Home: 0,
+      End: tabs.length - 1,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+    };
+    if (!Object.hasOwn(targets, event.key)) return;
+    event.preventDefault();
+    const next = tabs[targets[event.key]][0];
+    onChange(next);
+    document.getElementById(`${id}-tab-${next}`)?.focus();
+  }
+
+  return (
+    <div className="maintenance-tabs" role="tablist" aria-label={label}>
+      {tabs.map(([tab, title], index) => (
+        <button key={tab} id={`${id}-tab-${tab}`} type="button" role="tab"
+          aria-selected={value === tab} aria-controls={`${id}-panel-${tab}`}
+          tabIndex={value === tab ? 0 : -1}
+          onClick={() => onChange(tab)} onKeyDown={(event) => navigate(event, index)}
+        >{title}</button>
+      ))}
+    </div>
   );
 }
 
@@ -1150,7 +1185,7 @@ export function SettingsPage({
               Tuning
             </button>
           )}
-          {(!settingsQuery || 'personalization personality verbosity response detail low medium high terse balanced verbose audit teaching hand-off theme themes color mode color scheme sidebar transparency light dark monokai absolute code goblin axion github catppuccin latte mocha solarized nord tokyo night darcula intellij jetbrains preview chat background image image fit image position cover fit pattern centered right left blend mode opacity'.includes(settingsQuery)) && (
+          {(!settingsQuery || 'personalization personality user name profession location preferred language open values sensitive data verbosity response detail low medium high terse balanced verbose audit teaching hand-off theme themes color mode color scheme sidebar transparency light dark monokai absolute code goblin axion github catppuccin latte mocha solarized nord tokyo night darcula intellij jetbrains preview chat background image image fit image position cover fit pattern centered right left blend mode opacity'.includes(settingsQuery)) && (
             <button
               className={view === 'personalization' ? 'active' : undefined}
               type="button"
@@ -2183,23 +2218,7 @@ export function SettingsPage({
 
             {view === 'default-models' && defaultModelsDraft && (
               <div className="settings-tuning settings-models">
-                <div className="maintenance-tabs" role="tablist" aria-label="Model settings">
-                  {modelTabs.map(([tab, label], index) => (
-                    <button key={tab} id={`models-tab-${tab}`} type="button" role="tab"
-                      aria-selected={modelsTab === tab} aria-controls={`models-panel-${tab}`}
-                      tabIndex={modelsTab === tab ? 0 : -1}
-                      onClick={() => setModelsTab(tab)}
-                      onKeyDown={(event) => {
-                        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-                        event.preventDefault();
-                        const next = event.key === 'Home' ? 0 : event.key === 'End' ? modelTabs.length - 1
-                          : (index + (event.key === 'ArrowRight' ? 1 : -1) + modelTabs.length) % modelTabs.length;
-                        setModelsTab(modelTabs[next][0]);
-                        document.getElementById(`models-tab-${modelTabs[next][0]}`)?.focus();
-                      }}
-                    >{label}</button>
-                  ))}
-                </div>
+                <SettingsTabs id="models" label="Model settings" tabs={modelTabs} value={modelsTab} onChange={setModelsTab} />
                 <section className="settings-section" role="tabpanel" id="models-panel-auxiliary"
                   aria-labelledby="models-tab-auxiliary" hidden={modelsTab !== 'auxiliary'}>
                   <div className="settings-section-heading">
@@ -3096,7 +3115,7 @@ export function SettingsPage({
                 >
                   <div className="settings-section-heading">
                     <h3>Personality</h3>
-                    <p>Choose Avi’s communication style and response detail. Use Save changes to apply both.</p>
+                    <p>Choose Avi’s communication style, response detail, and optional user context. Use Save changes to apply them.</p>
                   </div>
                   <div className="settings-section-card settings-form">
                     <label className="settings-field settings-field-wide">
@@ -3137,6 +3156,30 @@ export function SettingsPage({
                       </select>
                       <small>{activeVerbosity.description}</small>
                     </label>
+                  </div>
+                  <div className="settings-section-heading">
+                    <h3>User</h3>
+                    <p>Optional details that help Avi understand you. Use open values you are comfortable sharing with model providers; do not enter sensitive data. Empty fields are omitted from the system context.</p>
+                  </div>
+                  <div className="settings-section-card settings-form">
+                    {userFields.map(({ key, label, example }) => (
+                      <label className="settings-field settings-field-wide" key={key}>
+                        <span>{label}</span>
+                        <input className="input"
+                          type="text"
+                          value={tuningDraft[key] ?? ''}
+                          placeholder={`e.g. ${example}`}
+                          autoComplete="off"
+                          onChange={(event) => {
+                            setTuningSaved(false);
+                            setTuningDraft((current) => ({
+                              ...current,
+                              [key]: event.target.value,
+                            }));
+                          }}
+                        />
+                      </label>
+                    ))}
                   </div>
                 </section>
                 <div
@@ -3431,6 +3474,11 @@ export function SettingsPage({
                           ))}
                         </>
                       )}
+                      <ProviderAdvancedSettings
+                        fields={selectedType?.advancedSettings}
+                        values={providerDraft.advancedSettings}
+                        onChange={(advancedSettings) => setProviderDraft({ ...providerDraft, advancedSettings })}
+                      />
                     </div>
                   </div>
                 </section>
@@ -3736,6 +3784,12 @@ export function SettingsPage({
                     />
                     <small id="model-custom-json-help">Object recursively merged into the request body after the provider custom JSON.</small>
                   </label>
+                  <ProviderAdvancedSettings
+                    fields={selectedType?.advancedSettings}
+                    values={modelDraft.advancedSettings}
+                    providerDefaults={selectedProvider.advancedSettings ?? {}}
+                    onChange={(advancedSettings) => updateModelDraft({ advancedSettings })}
+                  />
                 </div>
                 <div className="models-editor-header">
                   <div>

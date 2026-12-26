@@ -12,7 +12,7 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { formatMetricDuration } from '../lib/format.js';
+import { formatMetricDuration, formatPrice } from '../lib/format.js';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
 
@@ -28,6 +28,34 @@ function formatRatio(value) {
 
 function formatRate(value) {
   return Number.isFinite(value) ? `${value.toFixed(1)} tok/s` : '—';
+}
+
+function ThreadCostTable({ cost }) {
+  return (
+    <table className="thread-stats-table" aria-label="Estimated token costs">
+      <thead>
+        <tr>
+          <th scope="col">Category</th>
+          <th scope="col">Priced responses</th>
+          <th scope="col">Est. cost (USD)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {[
+          ['Main thread', cost.categories.mainThread],
+          ['Sub-agents', cost.categories.subAgents],
+          ['Harness', cost.categories.harness],
+          ['Total', cost],
+        ].map(([label, usage]) => (
+          <tr key={label}>
+            <th scope="row">{label}</th>
+            <td>{numberFormatter.format(usage.pricedResponses)} of {numberFormatter.format(usage.responses)}</td>
+            <td>{formatPrice(usage.total)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 export function ContextUsageDialog({
@@ -191,7 +219,7 @@ export function ContextUsageDialog({
             <p>
               {tab === 'context'
                 ? 'Estimated from serialized character counts and scaled to the latest provider usage.'
-                : 'Measured from every model request and tool call recorded in this thread.'}
+                : 'Costs include child chats and auxiliary models. Other metrics cover this thread only.'}
             </p>
           </div>
           <div className="dialog-header-actions">
@@ -259,6 +287,7 @@ export function ContextUsageDialog({
               </div>
             ) : stats && (
               <>
+                <ThreadCostTable cost={stats.cost} />
                 <table className="thread-stats-table">
                   <thead>
                     <tr>
