@@ -18,7 +18,7 @@ export const MAX_CONTINUATION_COUNT = 4;
 export const MAX_CONSECUTIVE_CONTEXT_COMPACTION_FAILURES = 3;
 export const SIDE_CHAT_QUICK_COMPRESSION_MARGIN = 0.1;
 export const FAST_NAME_INSTRUCTIONS = 'Write a concise task title for this request, with at most 48 characters, in the same language as the request. Return only the title, without quotes, punctuation at the end, or any other text.';
-export const SMART_APPROVE_MODEL = '@perplexity/pplx-decider-flash';
+export const SMART_APPROVE_MODEL = '@aivax/auto-lite';
 export const SMART_APPROVE_TIMEOUT_MS = 30_000;
 export const PLAN_TOOL_NAMES = new Set([
   'ask_question',

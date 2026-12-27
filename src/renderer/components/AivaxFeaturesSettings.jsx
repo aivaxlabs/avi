@@ -883,7 +883,7 @@ export function AivaxFeaturesSettings() {
           {[
             ['fastCompressEnabled', 'Fast Compress', 'Compress chat context with the AIVAX summarization endpoint instead of the compactation model.'],
             ['fastNameEnabled', 'Fast Name', 'Generate thread titles with the AIVAX summarization model instead of the auxiliary model.'],
-            ['smartApproveEnabled', 'Smart Approve for Me', 'In Approve for me, ask the @perplexity/pplx-decider-flash decision model whether a tool call the agent marked as safe still needs your approval.'],
+            ['smartApproveEnabled', 'Smart Approve for Me', 'In Approve for me, ask the @aivax/auto-lite decision model whether a tool call the agent marked as safe still needs your approval.'],
           ].map(([key, title, description]) => (
             <label className="settings-toggle-row" key={key}>
               <span>

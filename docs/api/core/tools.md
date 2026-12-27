@@ -6,7 +6,7 @@ The built-in `read_terminal_output` returns `terminal <id> | elapsed: 12ms | run
 
 The bundled Computer Use tools preserve the `actions` format on Windows, macOS and Linux. [Computer Use scripts](#computer-use-scripts) add a capability-aware alternative. See [preparation](../../Plugins.md#computer-use).
 
-Chat and Quick Chat require a nonempty `invocation_goal` string and a boolean `requires_human_approval`. Avi rejects conflicting metadata before requesting approval or executing the tool. When a tool already declares a property with one of those names, Avi assigns that tool an alternate metadata name from an ordered pool, so the tool keeps its declared property. Normalization strips Avi's metadata fields and validates the remaining tool input against the tool's declared input schema, preserving any properties declared by the tool itself.
+Chat and Quick Chat require a nonempty `invocation_goal` string and a boolean `requires_human_approval`. Avi rejects conflicting metadata before requesting approval or executing the tool. When a tool already declares a property with one of those names, Avi assigns that tool an alternate metadata name from an ordered pool, so the tool keeps its declared property. Normalization strips Avi's metadata fields and validates the remaining tool input against the tool's declared input schema, preserving any properties declared by the tool itself. In **Approve for me** with **Smart Approve for Me** enabled, `@aivax/auto-lite` may flag an eligible call for approval even when `requires_human_approval` is `false`.
 
 ## Fusion assignments
 
