@@ -387,15 +387,16 @@ export class QuickChatRunner {
     return { message: userMessage, model: session.model };
   }
 
-  async invoke({ text, model, reasoningEffort, ultraScout = null, signal = null, onProgress = null }) {
+  async invoke({ text, model, reasoningEffort, ultraScout = null, readOnlyDirectory = null, signal = null, onProgress = null }) {
     const { id } = ultraScout
       ? await this.createQuestionSession({ ...ultraScout, model }, {
           ultraScout: true,
           creativeScoutInstructions: ultraScout.creativeScoutInstructions,
           planningContext: ultraScout.planningContext,
         })
-      : this.createSession();
+      : this.createSession({ model });
     const session = this.sessions.get(id);
+    session.readOnlyDirectory = readOnlyDirectory;
     session.headless = true;
     session.onProgress = onProgress;
     const stop = () => this.stop(id);
@@ -469,10 +470,10 @@ export class QuickChatRunner {
     });
 
     try {
-      const question = Boolean(session.question);
+      const question = Boolean(session.question || session.readOnlyDirectory);
       const ultraScout = Boolean(session.question?.ultraScout);
       const permissionMode = question ? 'read_only' : 'full_access';
-      const workspacePath = session.question?.workspacePath ?? homedir();
+      const workspacePath = session.question?.workspacePath ?? session.readOnlyDirectory ?? homedir();
       const mcpRuntime = this.mcpManager && !question
         ? await this.mcpManager.ensureWorkspace(workspacePath, controller.signal)
         : { tools: [], instructions: [] };
@@ -610,6 +611,10 @@ export class QuickChatRunner {
           },
           signal: controller.signal,
           onEvent: (event) => {
+            if (event.type === 'request-connected') {
+              accumulator.apply(event);
+              return;
+            }
             if (event.type === 'error') {
               traceError('quick-chat.stream-error', {
                 thread_id: session.id,
@@ -978,16 +983,23 @@ export class QuickChatRunner {
     };
   }
 
-  resolveInitialModel() {
+  resolveInitialSelection() {
     const models = this.registry.listModels();
-    const configured = this.getPreferences().defaultModels?.quickChat?.modelId;
-    if (!configured) {
+    const configured = this.getPreferences().defaultModels?.quickChat;
+    if (!configured?.modelId) {
       throw new Error('Choose a Quick chat model in Settings before opening a Quick chat.');
     }
-    if (!models.some((model) => model.id === configured)) {
+    if (!models.some((model) => model.id === configured.modelId)) {
       throw new Error('The configured Quick chat model is unavailable. Choose another model in Settings.');
     }
-    return configured;
+    return {
+      modelId: configured.modelId,
+      reasoningEffort: configured.reasoningEffort ?? null,
+    };
+  }
+
+  resolveInitialModel() {
+    return this.resolveInitialSelection().modelId;
   }
 
   emit(sessionId, payload) {

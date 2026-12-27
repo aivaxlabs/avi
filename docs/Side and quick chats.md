@@ -26,7 +26,7 @@ A side chat defaults to exploration and discussion, preferring to propose delega
 
 ## Quick Chat
 
-First select **Settings → Models → Auxiliar models → Quick chat model**. There is no automatic model fallback.
+First select **Settings → Models → Auxiliar models → Quick chat model**. There is no automatic model fallback. The window opens with the reasoning effort configured alongside that model.
 
 Open **Quick chat** from the Sidebar, the tray, or a folder's right-click menu. The folder action opens the window already in that directory. The window can be maximized. It uses the same chat and composer as a normal thread: model switching, directory selection, attachments, recording, queueing, approvals, compaction, retry, Goals, and structured questions.
 

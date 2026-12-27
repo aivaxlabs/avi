@@ -130,6 +130,13 @@ assert.equal(events.some((event) => event.type === 'run-state' && !event.running
 runner.close(session.id);
 assert.throws(() => runner.state(session.id), /no longer available/);
 
+preferences.defaultModels.quickChat = { modelId: model.id, reasoningEffort: 'high' };
+assert.deepEqual(runner.resolveInitialSelection(), { modelId: model.id, reasoningEffort: 'high' });
+const configuredSession = runner.createSession();
+assert.equal(configuredSession.reasoningEffort, 'high');
+runner.close(configuredSession.id);
+preferences.defaultModels.quickChat = { modelId: model.id, reasoningEffort: null };
+
 async function mediaSchemas(aivax) {
   preferences.aivax = aivax;
   let schemas;
