@@ -1,7 +1,6 @@
 import { GitFork } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ChatView } from './components/ChatView.jsx';
-import { animateConfirmedSend } from './lib/chat-motion.js';
 import { upsertMessage } from './lib/message-history.js';
 import { chatErrorMessage, errorAlreadyInChat } from './lib/chat-error.js';
 import { ComposerFloatButton, ComposerFloatButtonStrip } from './components/ComposerFloatButtons.jsx';
@@ -193,6 +192,7 @@ export default function QuickChatApp() {
     try {
       const result = await api.chat.send({
         conversationId: conversation.id,
+        messageId: payload.messageId,
         model,
         text: payload.text,
         attachments: payload.attachments ?? [],
@@ -209,7 +209,6 @@ export default function QuickChatApp() {
         if (result.assistantMessage) next = upsertMessage(next, result.assistantMessage);
         return applyPendingOrder(next, result);
       });
-      animateConfirmedSend(result.message, payload.sendOrigin);
       return true;
     } catch (nextError) {
       setError(nextError.message);

@@ -19,6 +19,7 @@ When inserting a message switches models in delivery order (steered first, then 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `model` | string | Yes | Configured model ID. |
+| `messageId` | string | No | Unique client-generated message ID (1–128 ASCII letters, digits, `_` or `-`). Match the user message event and the send result by this ID, regardless of arrival order. If omitted or invalid, Avi generates an ID. |
 | `text` | string | No | Message text. May be empty when attachments are present. |
 | `attachments` | [`Attachment[]`](types.md#attachment) | No | Message attachments. Defaults to `[]`. |
 | `delayMinutes` | integer | No | Schedule delivery in 3, 5, 10, 30, 60, 120, 240, 360 or 720 minutes. Overrides `steer`. Other durations are rejected. |

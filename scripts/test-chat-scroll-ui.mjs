@@ -30,11 +30,16 @@ const props = {
   favorites: [],
   recentProjects: [],
   emptyBackgroundEnabled: false,
+  pendingSendRef: React.createRef(),
+  onSend: ({ messageId }) => new Promise((resolve) => {
+    window.pendingSend = { messageId, resolve };
+  }),
 };
 const root = createRoot(document.querySelector('#root'));
-window.renderChat = (currentMessages, isRunning) => {
+window.renderChat = (currentMessages, isRunning, options = {}) => {
+  const view = { ...props, ...options };
   flushSync(() => root.render(<React.StrictMode>
-    <ChatView {...props} currentMessages={currentMessages} isRunning={isRunning} />
+    <ChatView key={view.currentConversation?.id ?? 'draft'} {...view} currentMessages={currentMessages} isRunning={isRunning} />
   </React.StrictMode>));
 };
 `;
@@ -151,6 +156,61 @@ try {
   const secondReply = { ...reply, id: 'second-reply', content: 'More output.\n\n'.repeat(20) };
   const reading = await render([...history, human, final, report, settledReply, secondReport, secondReply], true);
   assert.ok(Math.abs(reading.top - readingTop) <= 1, 'background activity must not pull the reader to the live edge');
+  for (const scenario of ['draft', 'focused', 'queued', 'steered', 'reduced']) {
+    phase = `checking ${scenario} send motion`;
+    const motion = await runInPage(async (scenario, history, human, reply) => {
+      const draft = scenario === 'draft';
+      const options = scenario === 'focused' ? { botChatView: 'focused' } : {};
+      const matchMedia = window.matchMedia.bind(window);
+      window.matchMedia = (query) => query === '(prefers-reduced-motion: reduce)'
+        ? { matches: scenario === 'reduced' }
+        : matchMedia(query);
+      const previous = draft ? [] : history;
+      window.renderChat(previous, false, draft ? { currentConversation: null } : options);
+      const field = document.querySelector('.composer-wrap textarea');
+      const setText = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      setText.call(field, human.content);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await new Promise(requestAnimationFrame);
+      const origin = field.getBoundingClientRect();
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      const { messageId, resolve } = window.pendingSend;
+      if (draft) {
+        resolve('chat');
+        await new Promise(requestAnimationFrame);
+      }
+      const sent = { ...human, id: messageId };
+      if (scenario === 'queued' || scenario === 'steered') {
+        window.renderChat([...previous, { ...sent, status: scenario }], true, options);
+      }
+      const messages = [...previous, sent];
+      window.renderChat(messages, true, options);
+      const bubble = document.querySelector(`[data-message-id="${messageId}"] .user-message-content`);
+      const [flight] = bubble.getAnimations();
+      if (!flight) {
+        resolve('chat');
+        return { started: false };
+      }
+      flight.pause();
+      flight.currentTime = 0;
+      const start = bubble.getBoundingClientRect();
+      if (!draft) resolve('chat');
+      window.renderChat([...messages, reply], true, options);
+      await new Promise(requestAnimationFrame);
+      const animations = bubble.getAnimations();
+      flight.finish();
+      return {
+        started: true,
+        fromField: Math.abs(start.top + start.height / 2 - origin.top - origin.height / 2) < 1,
+        sameFlight: animations.length === 1 && animations[0] === flight,
+        movedUp: bubble.getBoundingClientRect().top < start.top,
+      };
+    }, scenario, history, human, reply);
+    const expected = scenario === 'draft' || scenario === 'focused'
+      ? { started: true, fromField: true, sameFlight: true, movedUp: true }
+      : { started: false };
+    assert.deepEqual(motion, expected, phase);
+  }
   console.log('Chat scroll Electron UI tests passed.');
 } catch (error) {
   console.error(error);

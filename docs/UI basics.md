@@ -2,7 +2,7 @@
 
 The Avi window has an Activity Bar and a shared page composer. Home contains the chat Sidebar, conversation area, message composer, and auxiliary panel; Tasks overview, Folders, and Settings reuse the same page surface.
 
-**New chat** shows a centered welcome message above the composer. Goal, task and queue strips expand the composer's frame above the input. The folder picker and usage meters stay below it on a transparent background. Sent messages move from the input into the conversation; arriving bot bubbles, status changes and strips use short transitions. With reduced motion enabled, these changes appear immediately.
+**New chat** shows a centered welcome message above the composer. Goal, task and queue strips expand the composer's frame above the input. The folder picker and usage meters stay below it on a transparent background. Messages sent immediately slide once from the input into the conversation, including the first message in a new chat. Queued and steered messages skip this animation. Arriving bot bubbles, status changes and strips use short transitions. With reduced motion enabled, these changes appear immediately.
 
 ## Workspaces
 

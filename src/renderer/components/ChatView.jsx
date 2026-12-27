@@ -19,6 +19,7 @@ import { ChatBackground } from './ChatBackground.jsx';
 import { ChatFind } from './ChatFind.jsx';
 import { Composer } from './Composer.jsx';
 import { FocusedMessages } from './FocusedMessages.jsx';
+import { useSendMotion } from '../lib/chat-motion.js';
 import { areComposerPropsEqual } from '../lib/composer-props.js';
 import { consolidateFileEdits } from '../lib/file-edits.js';
 import {
@@ -213,6 +214,7 @@ export const ChatView = memo(function ChatView({
   onCancelSemaphore,
   semaphoreResolving = false,
   onSend,
+  pendingSendRef,
   onReplaceUserMessage,
   onExpandPrompt,
   onTranslatePrompt,
@@ -407,6 +409,14 @@ export const ChatView = memo(function ChatView({
     focusKey: lastHumanMessage?.id ?? null,
     focusReady: messagesLoaded,
     prependKey: groupedMessages[0]?.message.id ?? null,
+  });
+  const sendFromComposer = useSendMotion({
+    onSend,
+    pendingSendRef,
+    scrollRef,
+    conversationId: currentConversation?.id,
+    messages: currentMessages,
+    messagesLoaded,
   });
   const loadOlderMessages = useCallback(() => {
     if (
@@ -1301,7 +1311,7 @@ export const ChatView = memo(function ChatView({
         floatActions={composerFloat}
         conversationId={currentConversation?.id ?? null}
         isRunning={isRunning}
-        onSend={onSend}
+        onSend={sendFromComposer}
         onExpandPrompt={onExpandPrompt}
         onTranslatePrompt={onTranslatePrompt}
         onStop={onStop}

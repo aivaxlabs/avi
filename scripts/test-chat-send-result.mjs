@@ -72,7 +72,11 @@ try {
     conversationId: immediateConversation.id,
     model: model.id,
     text: 'Capture the assistant placeholder',
+    messageId: 'local-send',
   });
+  assert.equal(immediateResult.message.id, 'local-send');
+  const userEvent = immediateEvents.find((event) => event.type === 'message' && event.message.role === 'user');
+  assert.equal(userEvent.message.id, immediateResult.message.id);
   assert.equal(immediateResult.queued, false);
   assert.equal(immediateResult.assistantMessage?.role, 'assistant');
   assert.equal(immediateResult.assistantMessage.status, 'streaming');
