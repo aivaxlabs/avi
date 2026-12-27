@@ -565,6 +565,7 @@ const chatCompletionsType = openAiCompatibleProviderTypes.find((type) => type.de
 assert.deepEqual(chatCompletionsType.descriptor.advancedSettings.map((setting) => setting.id), [
   'singleReasoningField',
   'recoverDuplicatedToolCallArguments',
+  'normalizeStreamOrder',
 ]);
 assert.equal(openAiCompatibleProviderTypes.find((type) => type.descriptor.id === 'responses').descriptor.advancedSettings, undefined);
 
@@ -695,5 +696,60 @@ for (const [provider, model, stream] of [
 ]) {
   await assert.rejects(streamWithPreferences(provider, model, stream), /incomplete tool call/);
 }
+
+const orderedStream = { normalizeStreamOrder: true };
+const interleaved = [
+  { reasoning_content: 'First ' },
+  { content: 'Check ' },
+  { reasoning_content: 'step' },
+  { content: 'the rea' },
+  { tool_calls: [prefix, fragment(1, '{}')] },
+  { content: 'soning.' },
+  { tool_calls: [suffix] },
+].map((delta) => `data: ${JSON.stringify({ choices: [{ index: 0, delta }] })}\n\n`).join('') + toolStream();
+for (const [defaults, override, enabled] of [
+  [undefined, undefined, false],
+  [orderedStream, undefined, true],
+  [orderedStream, { normalizeStreamOrder: false }, false],
+  [undefined, orderedStream, true],
+]) {
+  const { events, result } = await streamWithPreferences(defaults, override, interleaved);
+  const stream = new StreamAccumulator();
+  for (const event of events) stream.apply(event);
+  assert.equal(result.assistantContent, 'Check the reasoning.');
+  if (!enabled) {
+    assert.deepEqual(stream.segments.map((item) => item.type), [
+      'reasoning', 'content', 'reasoning', 'content', 'tool-call', 'tool-call', 'content',
+    ]);
+    continue;
+  }
+  assert.deepEqual(stream.segments.map((item) => item.text ?? item.callId), [
+    'First step', 'Check the reasoning.', 'call_0', 'call_1',
+  ]);
+  assert.deepEqual(stream.segments.slice(2).map((item) => item.argumentsText), ['{"q":1}', '{}']);
+  assert.ok(stream.content.startsWith('<think>First step</think>Check the reasoning.<tool>'));
+}
+
+const reordered = new StreamAccumulator();
+const connect = { type: 'request-connected', normalizeStreamOrder: true };
+reordered.apply(connect);
+reordered.apply({ type: 'tool-call', key: 'first', callId: 'first', name: 'lookup' });
+const originalTool = reordered.segments[0];
+reordered.apply({ type: 'content', text: 'one' });
+reordered.apply({ type: 'reasoning', text: 'A' });
+reordered.apply({ type: 'tool-call', key: 'first', argumentsDelta: '{}' });
+assert.equal(reordered.segments[2], originalTool);
+assert.deepEqual(reordered.segments.map((segment) => segment.sequence), [1, 2, 3]);
+reordered.apply(connect);
+reordered.apply({ type: 'content', text: 'two' });
+reordered.apply({ type: 'reasoning', text: 'B' });
+reordered.apply({ type: 'retry', attempt: 1, message: 'retrying' });
+reordered.apply(connect);
+reordered.apply({ type: 'retry-clear' });
+reordered.apply({ type: 'content', text: 'three' });
+reordered.apply({ type: 'reasoning', text: 'C' });
+assert.deepEqual(reordered.segments.map((item) => item.text ?? item.callId), [
+  'A', 'one', 'first', 'B', 'two', 'C', 'three',
+]);
 
 console.log('model provider config tests passed');

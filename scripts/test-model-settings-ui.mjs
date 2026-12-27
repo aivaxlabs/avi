@@ -64,12 +64,16 @@ const seedProviderTypes = [{
     id: 'recoverDuplicatedToolCallArguments',
     label: 'Recover duplicated tool call arguments',
     description: 'If tool arguments are invalid JSON, try removing consecutive identical entries within the same streaming event. Valid JSON is never changed. Review recovered arguments before approval.',
+  }, {
+    id: 'normalizeStreamOrder',
+    label: 'Normalize stream order',
+    description: 'Show and save reasoning first, then text, then tool calls within each request. Use the same order in conversation history. Leave off if the model intentionally interleaves them.',
   }],
 }];
 const seedProviders = [{
   id: 'provider-advanced', name: 'Advanced Fixture Provider', interface: 'chat-completions',
   baseUrl: 'https://example.invalid/v1', apiKey: 'fixture-key', enabled: true,
-  advancedSettings: { singleReasoningField: true, recoverDuplicatedToolCallArguments: false },
+  advancedSettings: { singleReasoningField: true, recoverDuplicatedToolCallArguments: false, normalizeStreamOrder: false },
   models: [
     {
       id: 'fixture/inherited', instanceId: 'model-inherited', name: 'Inherited model', enabled: true,
@@ -78,7 +82,7 @@ const seedProviders = [{
     },
     {
       id: 'fixture/override', instanceId: 'model-override', name: 'Override model', enabled: true,
-      advancedSettings: { singleReasoningField: false, recoverDuplicatedToolCallArguments: true },
+      advancedSettings: { singleReasoningField: false, recoverDuplicatedToolCallArguments: true, normalizeStreamOrder: true },
       capabilities: { images: false, video: false, audio: false, pdfFiles: false },
       context: { input: '128000', output: '16384' }, reasoning: [],
     },
@@ -611,11 +615,13 @@ const advancedSettingsChecks = `(async () => {
   const check = (name, cond, extra) => { if (!cond) fails.push(name + (extra ? ' :: ' + extra : '')); };
   const toggle = () => document.querySelector('input.toggle[name="singleReasoningField"]');
   const recoverToggle = () => document.querySelector('input.toggle[name="recoverDuplicatedToolCallArguments"]');
+  const normalizeToggle = () => document.querySelector('input.toggle[name="normalizeStreamOrder"]');
   const trigger = () => document.getElementById('advanced-settings');
   const dialog = () => document.querySelector('.advanced-settings-dialog');
   const heading = () => qa('h2', dialog()).find((element) => element.textContent.trim() === 'Advanced Settings');
   const helpText = () => document.getElementById(toggle()?.getAttribute('aria-describedby'))?.textContent || '';
   const recoverHelpText = () => document.getElementById(recoverToggle()?.getAttribute('aria-describedby'))?.textContent || '';
+  const normalizeHelpText = () => document.getElementById(normalizeToggle()?.getAttribute('aria-describedby'))?.textContent || '';
   const openDialog = async (label) => { if (!dialog()) must(trigger(), 'advanced settings trigger').click(); await wait(() => dialog() && toggle(), label || 'advanced settings dialog'); };
   const applyDialog = async () => { const button = qa('button', dialog()).find((element) => element.textContent.trim() === 'Apply'); must(button, 'advanced settings Apply').click(); await wait(() => !dialog(), 'advanced settings dialog closed'); };
   const closeDialog = async () => { const button = qa('button', dialog()).find((element) => element.textContent.trim() === 'Cancel'); must(button, 'advanced settings Cancel').click(); await wait(() => !dialog(), 'advanced settings dialog closed'); };
@@ -642,6 +648,10 @@ const advancedSettingsChecks = `(async () => {
   check('provider: recover label associated', document.querySelector('label[for="advanced-setting-recoverDuplicatedToolCallArguments"]')?.textContent.includes('Recover duplicated tool call arguments') === true);
   check('provider: recover description shown', recoverHelpText().includes('If tool arguments are invalid JSON, try removing consecutive identical entries within the same streaming event. Valid JSON is never changed. Review recovered arguments before approval.'), recoverHelpText());
   check('provider: recover rendered beside single reasoning field', toggle().closest('.settings-toggle-row')?.nextElementSibling === recoverToggle()?.closest('.settings-toggle-row'));
+  check('provider: normalize toggle seeded off', normalizeToggle()?.checked === false);
+  check('provider: normalize label associated', document.querySelector('label[for="advanced-setting-normalizeStreamOrder"]')?.textContent.includes('Normalize stream order') === true);
+  check('provider: normalize description shown', normalizeHelpText().includes('Show and save reasoning first, then text, then tool calls within each request. Use the same order in conversation history. Leave off if the model intentionally interleaves them.'), normalizeHelpText());
+  check('provider: normalize rendered beside recover', recoverToggle()?.closest('.settings-toggle-row')?.nextElementSibling === normalizeToggle()?.closest('.settings-toggle-row'));
   must(toggle(), 'singleReasoningField toggle').click();
   await wait(() => toggle().checked === false, 'provider toggle off');
   await applyDialog();
@@ -649,6 +659,7 @@ const advancedSettingsChecks = `(async () => {
   await wait(() => window.__providerSaveCalls.length === 1, 'provider save off');
   check('provider: save persists false', window.__providerSaveCalls[0].advancedSettings?.singleReasoningField === false, JSON.stringify(window.__providerSaveCalls[0].advancedSettings));
   check('provider: toggling single off keeps recover off', window.__providerSaveCalls[0].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[0].advancedSettings));
+  check('provider: toggling single off keeps normalize off', window.__providerSaveCalls[0].advancedSettings?.normalizeStreamOrder === false, JSON.stringify(window.__providerSaveCalls[0].advancedSettings));
   await wait(() => trigger()?.textContent.includes('Off'), 'provider trigger off after save');
   await openDialog('provider reopened after save');
   check('provider: toggle stays off after save', toggle().checked === false);
@@ -669,6 +680,7 @@ const advancedSettingsChecks = `(async () => {
   await wait(() => window.__providerSaveCalls.length === 3, 'provider recover save on');
   check('provider: save persists recover true', window.__providerSaveCalls[2].advancedSettings?.recoverDuplicatedToolCallArguments === true, JSON.stringify(window.__providerSaveCalls[2].advancedSettings));
   check('provider: toggling recover on keeps single on', window.__providerSaveCalls[2].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[2].advancedSettings));
+  check('provider: toggling recover on keeps normalize off', window.__providerSaveCalls[2].advancedSettings?.normalizeStreamOrder === false, JSON.stringify(window.__providerSaveCalls[2].advancedSettings));
   await wait(() => trigger()?.textContent.includes('2 enabled'), 'provider trigger two enabled after save');
   await openDialog('provider reopened for recover off');
   must(recoverToggle(), 'recoverDuplicatedToolCallArguments toggle').click();
@@ -679,6 +691,26 @@ const advancedSettingsChecks = `(async () => {
   check('provider: save persists recover false', window.__providerSaveCalls[3].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[3].advancedSettings));
   check('provider: restoring recover keeps single on', window.__providerSaveCalls[3].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[3].advancedSettings));
   await wait(() => trigger()?.textContent.includes('1 enabled'), 'provider trigger back to one enabled after save');
+  await openDialog('provider reopened for normalize');
+  must(normalizeToggle(), 'normalizeStreamOrder toggle').click();
+  await wait(() => normalizeToggle().checked === true && toggle().checked === true && recoverToggle().checked === false, 'provider normalize on');
+  await applyDialog();
+  await wait(() => saveButton('Save provider'), 'save provider button'); must(saveButton('Save provider'), 'save provider button').click();
+  await wait(() => window.__providerSaveCalls.length === 5, 'provider normalize save on');
+  check('provider: save persists normalize true', window.__providerSaveCalls[4].advancedSettings?.normalizeStreamOrder === true, JSON.stringify(window.__providerSaveCalls[4].advancedSettings));
+  check('provider: toggling normalize on keeps single on', window.__providerSaveCalls[4].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[4].advancedSettings));
+  check('provider: toggling normalize on keeps recover off', window.__providerSaveCalls[4].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[4].advancedSettings));
+  await wait(() => trigger()?.textContent.includes('2 enabled'), 'provider trigger two enabled after normalize save');
+  await openDialog('provider reopened for normalize off');
+  must(normalizeToggle(), 'normalizeStreamOrder toggle').click();
+  await wait(() => normalizeToggle().checked === false && toggle().checked === true && recoverToggle().checked === false, 'provider normalize back off');
+  await applyDialog();
+  await wait(() => saveButton('Save provider'), 'save provider button'); must(saveButton('Save provider'), 'save provider button').click();
+  await wait(() => window.__providerSaveCalls.length === 6, 'provider normalize save off');
+  check('provider: save persists normalize false', window.__providerSaveCalls[5].advancedSettings?.normalizeStreamOrder === false, JSON.stringify(window.__providerSaveCalls[5].advancedSettings));
+  check('provider: restoring normalize keeps single on', window.__providerSaveCalls[5].advancedSettings?.singleReasoningField === true, JSON.stringify(window.__providerSaveCalls[5].advancedSettings));
+  check('provider: restoring normalize keeps recover off', window.__providerSaveCalls[5].advancedSettings?.recoverDuplicatedToolCallArguments === false, JSON.stringify(window.__providerSaveCalls[5].advancedSettings));
+  await wait(() => trigger()?.textContent.includes('1 enabled'), 'provider trigger back to one enabled after normalize save');
   must(entityButton('Inherited model'), 'inherited model row').click();
   await wait(() => qa('h3').some((element) => element.textContent.trim() === 'Model details'), 'model details heading');
   await wait(() => trigger(), 'model editor advanced trigger');
@@ -689,6 +721,8 @@ const advancedSettingsChecks = `(async () => {
   check('model inherited: no Use provider default button', !useDefaultButton());
   check('model inherited: recover inherits provider off', recoverToggle()?.checked === false && recoverHelpText().includes('Using provider default (off)'), recoverHelpText());
   check('model inherited: no recover Use provider default button', !useDefaultButton('recoverDuplicatedToolCallArguments'));
+  check('model inherited: normalize inherits provider off', normalizeToggle()?.checked === false && normalizeHelpText().includes('Using provider default (off)'), normalizeHelpText());
+  check('model inherited: no normalize Use provider default button', !useDefaultButton('normalizeStreamOrder'));
   must(toggle(), 'singleReasoningField toggle').click();
   await wait(() => toggle().checked === false && useDefaultButton(), 'model inherited override off');
   check('model override: help no longer reports provider default', !helpText().includes('Using provider default'), helpText());
@@ -699,13 +733,22 @@ const advancedSettingsChecks = `(async () => {
   await wait(() => !useDefaultButton() && toggle().checked === true, 'model cleared to provider default');
   check('model cleared: help reports provider default on', helpText().includes('Using provider default (on)'), helpText());
   check('model cleared single: recover still inherits provider off', recoverToggle().checked === false && !useDefaultButton('recoverDuplicatedToolCallArguments'), recoverHelpText());
+  check('model cleared single: normalize still inherits provider off', normalizeToggle().checked === false && !useDefaultButton('normalizeStreamOrder') && normalizeHelpText().includes('Using provider default (off)'), normalizeHelpText());
   must(recoverToggle(), 'recoverDuplicatedToolCallArguments toggle').click();
-  await wait(() => recoverToggle().checked === true && useDefaultButton('recoverDuplicatedToolCallArguments') && toggle().checked === true && !useDefaultButton(), 'model recover override on');
+  await wait(() => recoverToggle().checked === true && useDefaultButton('recoverDuplicatedToolCallArguments') && toggle().checked === true && !useDefaultButton() && normalizeToggle().checked === false && !useDefaultButton('normalizeStreamOrder'), 'model recover override on');
   check('model recover override: help omits provider default', !recoverHelpText().includes('Using provider default'), recoverHelpText());
+  must(normalizeToggle(), 'normalizeStreamOrder toggle').click();
+  await wait(() => normalizeToggle().checked === true && useDefaultButton('normalizeStreamOrder') && recoverToggle().checked === true && toggle().checked === true && !useDefaultButton(), 'model normalize override on');
+  check('model normalize override: help omits provider default', !normalizeHelpText().includes('Using provider default'), normalizeHelpText());
+  must(useDefaultButton('normalizeStreamOrder'), 'normalize use provider default button').click();
+  await wait(() => normalizeToggle().checked === false && !useDefaultButton('normalizeStreamOrder') && recoverToggle().checked === true && toggle().checked === true && !useDefaultButton(), 'model normalize cleared to provider default');
+  check('model normalize cleared: help reports provider default off', normalizeHelpText().includes('Using provider default (off)'), normalizeHelpText());
+  check('model normalize cleared: recover override still on', recoverToggle().checked === true && useDefaultButton('recoverDuplicatedToolCallArguments'), recoverHelpText());
   await applyDialog();
   await wait(() => saveButton('Save model'), 'save model button'); must(saveButton('Save model'), 'save model button').click();
-  await wait(() => window.__providerSaveCalls.length === 5, 'inherited model save');
+  await wait(() => window.__providerSaveCalls.length === 7, 'inherited model save');
   check('model inherited: saved without override key', !hasOverride(savedModel('fixture/inherited')), JSON.stringify(savedModel('fixture/inherited')?.advancedSettings));
+  check('model inherited: saved without normalize override key', !hasOverride(savedModel('fixture/inherited'), 'normalizeStreamOrder'), JSON.stringify(savedModel('fixture/inherited')?.advancedSettings));
   check('model inherited: clearing single keeps recover override', savedModel('fixture/inherited')?.advancedSettings?.recoverDuplicatedToolCallArguments === true, JSON.stringify(savedModel('fixture/inherited')?.advancedSettings));
   await wait(() => entityButton('Override model'), 'provider view after inherited save');
   must(entityButton('Override model'), 'override model row').click();
@@ -718,20 +761,31 @@ const advancedSettingsChecks = `(async () => {
   check('model override seeded: recover toggle on', recoverToggle().checked === true);
   check('model override seeded: recover Use provider default present', Boolean(useDefaultButton('recoverDuplicatedToolCallArguments')));
   check('model override seeded: recover help omits provider default', !recoverHelpText().includes('Using provider default'), recoverHelpText());
+  check('model override seeded: normalize toggle on', normalizeToggle().checked === true);
+  check('model override seeded: normalize Use provider default present', Boolean(useDefaultButton('normalizeStreamOrder')));
+  check('model override seeded: normalize help omits provider default', !normalizeHelpText().includes('Using provider default'), normalizeHelpText());
   must(useDefaultButton('recoverDuplicatedToolCallArguments'), 'recover use provider default button').click();
   await wait(() => recoverToggle().checked === false && !useDefaultButton('recoverDuplicatedToolCallArguments') && toggle().checked === false && useDefaultButton(), 'recover cleared to provider default');
   check('model recover cleared: help reports provider default off', recoverHelpText().includes('Using provider default (off)'), recoverHelpText());
   check('model recover cleared: single override still off', toggle().checked === false && !helpText().includes('Using provider default'), helpText());
+  check('model recover cleared: normalize override still on', normalizeToggle().checked === true && useDefaultButton('normalizeStreamOrder'), normalizeHelpText());
+  must(useDefaultButton('normalizeStreamOrder'), 'normalize use provider default button').click();
+  await wait(() => normalizeToggle().checked === false && !useDefaultButton('normalizeStreamOrder') && toggle().checked === false && useDefaultButton() && recoverToggle().checked === false && !useDefaultButton('recoverDuplicatedToolCallArguments'), 'normalize cleared to provider default');
+  check('model normalize cleared: help reports provider default off', normalizeHelpText().includes('Using provider default (off)'), normalizeHelpText());
+  check('model normalize cleared: single override still off', toggle().checked === false && !helpText().includes('Using provider default'), helpText());
+  check('model normalize cleared: recover still inherits provider off', recoverToggle().checked === false && !useDefaultButton('recoverDuplicatedToolCallArguments'), recoverHelpText());
   await applyDialog();
   await wait(() => saveButton('Save model'), 'save model button'); must(saveButton('Save model'), 'save model button').click();
-  await wait(() => window.__providerSaveCalls.length === 6, 'override model save');
+  await wait(() => window.__providerSaveCalls.length === 8, 'override model save');
   check('model override: saved without recover override key', !hasOverride(savedModel('fixture/override'), 'recoverDuplicatedToolCallArguments'), JSON.stringify(savedModel('fixture/override')?.advancedSettings));
+  check('model override: saved without normalize override key', !hasOverride(savedModel('fixture/override'), 'normalizeStreamOrder'), JSON.stringify(savedModel('fixture/override')?.advancedSettings));
   check('model override: clearing recover keeps single override', hasOverride(savedModel('fixture/override')) && savedModel('fixture/override')?.advancedSettings?.singleReasoningField === false, JSON.stringify(savedModel('fixture/override')?.advancedSettings));
   await wait(() => entityButton('Inherited model') && trigger(), 'provider view after override save');
   check('provider: trigger summary at end', trigger().textContent.includes('1 enabled'), trigger().textContent);
   await openDialog('provider dialog at end');
   check('provider: toggle still on at end', toggle().checked === true);
   check('provider: recover still off at end', recoverToggle()?.checked === false);
+  check('provider: normalize still off at end', normalizeToggle()?.checked === false);
   await closeDialog();
   if (fails.length) throw new Error('Provider advanced settings defects:\\n- ' + fails.join('\\n- '));
   return true;

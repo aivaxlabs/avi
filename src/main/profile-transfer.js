@@ -36,6 +36,7 @@ export async function exportProfile(profile, destination) {
     const copy = new DatabaseSync(databaseCopy);
     try {
       copy.exec('PRAGMA secure_delete = ON');
+      copy.exec('DROP TABLE IF EXISTS browser_sessions');
       copy.exec("DELETE FROM session_values WHERE key IN ('providerCredentialsV2', 'providerCredentialsBunBackup')");
       // Legacy builds stored the retired relay identity here; never let it travel with a profile.
       const remote = copy.prepare("SELECT value FROM session_values WHERE key = 'remoteSettings'").get();
@@ -105,6 +106,8 @@ export async function importProfile(source) {
     try {
       const database = new DatabaseSync(join(staging, 'aivax.sqlite'));
       try {
+        // 2026-12-26: An archive must never authorize a browser on the receiving profile.
+        database.exec('DROP TABLE IF EXISTS browser_sessions');
         for (const [key, targetKey] of Object.entries(relocatedPaths)) {
           const from = `${manifest.paths?.[key] ?? ''}${manifest.separator ?? sep}`;
           const to = `${target[targetKey]}${sep}`;
