@@ -270,6 +270,7 @@ interface ProviderSnapshot {
   advancedSettings?: {
     singleReasoningField?: boolean;
     recoverDuplicatedToolCallArguments?: boolean;
+    normalizeStreamOrder?: boolean;
   };
   hasCredentials: boolean;
   [fieldId: string]: JsonValue;
@@ -293,6 +294,7 @@ interface ModelConfig {
   advancedSettings?: {
     singleReasoningField?: boolean;
     recoverDuplicatedToolCallArguments?: boolean;
+    normalizeStreamOrder?: boolean;
   };
 }
 ```

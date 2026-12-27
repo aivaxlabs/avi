@@ -114,6 +114,8 @@ Chat completions supports `advancedSettings.singleReasoningField` (default `fals
 
 `advancedSettings.recoverDuplicatedToolCallArguments` (Chat completions, default `false`) is independent of reasoning. If a completed stream includes `[DONE]` and a call has invalid JSON arguments, Avi can try an alternative that skips consecutive, structurally identical entries in the same `delta.tool_calls` array. It never removes copies across events. The alternative must parse as a JSON object; otherwise normal error and retry handling applies. Valid JSON takes precedence. Tool permissions and approval policies are unchanged.
 
+`advancedSettings.normalizeStreamOrder` (Chat completions, default `false`) places reasoning before text and text before tool calls within each new request attempt. Fragments of the same kind retain their arrival order. Avi applies this while streaming, before display and persistence. Saved history keeps request boundaries when rebuilt for later requests, even if the option is subsequently disabled. The local segment marker `requestSequence` is scoped to one assistant message and is not sent to the provider. Existing history is not rewritten. Reasoning reuse and tool execution policies are unchanged.
+
 ## Provider usages
 
 Usage providers are application-managed contributions. Users can view them in the composer but cannot add, edit, or remove them. A plugin can register a standalone usage provider during activation:

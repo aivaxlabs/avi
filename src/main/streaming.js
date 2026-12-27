@@ -5,6 +5,7 @@ export class StreamAccumulator {
     this.segments = segments.map((segment) => ({ ...segment }));
     this.usage = usage;
     this.error = null;
+    this.requestSequence = null;
     this.nextSequence = Math.max(
       0,
       ...this.segments.map((segment) => Number(segment.sequence) || 0),
@@ -35,6 +36,14 @@ export class StreamAccumulator {
   }
 
   apply(event) {
+    if (event.type === 'request-connected') {
+      // 2026-12-26: A retry can reuse the round number, but not the next segment sequence.
+      this.requestSequence = event.normalizeStreamOrder ? this.nextSequence : null;
+      return;
+    }
+    if (['retry', 'error', 'context-compression', 'provider-continuation'].includes(event.type)) {
+      this.requestSequence = null;
+    }
     if (event.type === 'usage') {
       const previous = this.usage ?? {};
       this.usage = {
@@ -94,6 +103,7 @@ export class StreamAccumulator {
 
       const existing = this.segments.find((segment) => (
         !segment.compacted && segment.type === 'tool-call' && segment.key === event.key
+        && (this.requestSequence === null || segment.requestSequence === this.requestSequence)
       ));
       if (existing) {
         existing.callId = typeof event.callId === 'string' && event.callId.trim()
@@ -117,6 +127,7 @@ export class StreamAccumulator {
         id: `tool-call-${this.nextSequence}`,
         sequence: this.nextSequence,
         type: 'tool-call',
+        ...(this.requestSequence !== null ? { requestSequence: this.requestSequence } : {}),
         key: event.key,
         callId: event.callId,
         name: event.name,
@@ -203,19 +214,39 @@ export class StreamAccumulator {
     if (!['content', 'reasoning'].includes(event.type) || !event.text) return;
 
     const last = this.segments.at(-1);
-    if (last?.type === event.type && last.status === 'streaming') {
+    let position = this.segments.length;
+    if (this.requestSequence !== null) {
+      // 2026-12-26: Insert late text before tools and late reasoning before both.
+      // Never search past this attempt or change the identities of already visible tools.
+      while (position > 0) {
+        const previous = this.segments[position - 1];
+        if (previous.requestSequence !== this.requestSequence) break;
+        if (previous.type === event.type) {
+          previous.text += event.text;
+          return;
+        }
+        if (previous.type === 'reasoning') break;
+        position -= 1;
+      }
+    } else if (last?.type === event.type && last.status === 'streaming' && last.requestSequence == null) {
       last.text += event.text;
       return;
     }
-    if (last?.status === 'streaming') {
+    const atEnd = position === this.segments.length;
+    if (atEnd && last?.status === 'streaming') {
       last.status = 'completed';
     }
-    this.segments.push({
+    const sequence = this.segments[position]?.sequence ?? this.nextSequence;
+    for (let index = position; index < this.segments.length; index++) {
+      this.segments[index].sequence += 1;
+    }
+    this.segments.splice(position, 0, {
       id: `${event.type}-${this.nextSequence}`,
-      sequence: this.nextSequence,
+      sequence,
+      ...(this.requestSequence !== null ? { requestSequence: this.requestSequence } : {}),
       type: event.type,
       text: event.text,
-      status: 'streaming',
+      status: atEnd ? 'streaming' : 'completed',
     });
     this.nextSequence += 1;
   }

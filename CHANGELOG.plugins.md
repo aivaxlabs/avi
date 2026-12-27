@@ -4,7 +4,7 @@
 
 ### Added
 - **Bot profiles** — `BotSnapshot.description` contains an optional profile summary. Bot creation and updates accept `description` (two lines, 160 characters). Compatibility: Backward compatible; supports API v2.
-- **Provider advanced settings** — provider descriptors can advertise boolean options. Provider and model snapshots support `advancedSettings`, including the optional Chat completions `singleReasoningField` and `recoverDuplicatedToolCallArguments` settings. Compatibility: Backward compatible; supports API v2.
+- **Provider advanced settings** — provider descriptors can advertise boolean options. Provider and model snapshots support `advancedSettings`, including the optional Chat completions `singleReasoningField`, `recoverDuplicatedToolCallArguments` and `normalizeStreamOrder` settings. Compatibility: Backward compatible; supports API v2.
 - **Attached secrets** — chat tool interceptors receive thread-scoped references in arguments and masked matches in result text. Tool implementations receive resolved arguments. Compatibility: Backward compatible; supports API v2.
 - **Background checks** — `notify_me` is a reserved core tool name. `RecurringJob.monitor` optionally exposes the originating thread, interval and observation counts. Compatibility: Backward compatible; supports API v2.
 - **Goal budgets** — `GoalSnapshot` includes nullable `tokenLimit` and `timeLimitMs`. `set_goal_budget` and `get_goal_status` are reserved core tool names. Compatibility: Backward compatible; supports API v2.

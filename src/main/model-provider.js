@@ -316,7 +316,11 @@ export class ModelProvider {
           method: 'POST',
           url: response.url,
         });
-        onEvent({ type: 'request-connected', connectMs: Date.now() - attemptStartedAt });
+        onEvent({
+          type: 'request-connected',
+          connectMs: Date.now() - attemptStartedAt,
+          ...(eventState.advancedSettings?.normalizeStreamOrder === true ? { normalizeStreamOrder: true } : {}),
+        });
       }
       const retryableResponse = response?.status >= 500 && response.status <= 599;
       if (retryableResponse) {

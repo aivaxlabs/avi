@@ -657,6 +657,11 @@ export const openAiCompatibleProviderTypes = [
           label: 'Recover duplicated tool call arguments',
           description: 'If tool arguments are invalid JSON, try removing consecutive identical entries within the same streaming event. Valid JSON is never changed. Review recovered arguments before approval.',
         },
+        {
+          id: 'normalizeStreamOrder',
+          label: 'Normalize stream order',
+          description: 'Show and save reasoning first, then text, then tool calls within each request. Use the same order in conversation history. Leave off if the model intentionally interleaves them.',
+        },
       ],
     },
     ...chatCompletionsApi,

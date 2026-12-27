@@ -65,6 +65,49 @@ function assertResumedCurrentPrompt(mode, observation) {
   }
 }
 
+async function verifyOrderedHistory(model) {
+  const { StreamAccumulator } = await import('../src/main/streaming.js');
+  const { chatCompletionsApi } = await import('../src/providers/openai-compatible.js');
+  const orderedConversation = database.createConversation({
+    title: 'ordered history', model: model.id, projectPath: join(profile, 'workspace'),
+  });
+  const stream = new StreamAccumulator();
+  const connected = { type: 'request-connected', normalizeStreamOrder: true };
+  stream.apply(connected);
+  stream.apply({ type: 'content', text: 'Look' });
+  stream.apply({ type: 'reasoning', text: 'Step ' });
+  stream.apply({ type: 'tool-call', key: 'round:0:chat:0:0', callId: 'a', name: 'lookup', argumentsText: '{}' });
+  stream.apply({ type: 'content', text: 'up' });
+  stream.apply({ type: 'reasoning', text: 'one' });
+  stream.apply({ type: 'tool-result', callId: 'a', output: 'result' });
+  stream.apply(connected);
+  stream.apply({ type: 'content', text: 'Second request' });
+  stream.apply(connected);
+  stream.apply({ type: 'content', text: 'Third request' });
+  stream.finish();
+
+  database.insertMessage({
+    conversationId: orderedConversation.id, role: 'assistant', status: 'completed',
+    content: stream.content, segments: stream.segments,
+  });
+  const replay = await chatCompletionsApi.createBody({
+    model,
+    provider: { reasoningReuse: 'metadata' },
+    messages: database.toModelMessages(orderedConversation.id),
+    tools: [],
+    toolHistory: [],
+    invocationContext: { auxiliary: true },
+  });
+  assert.deepEqual(replay.messages.map((message) => message.content), [
+    'Lookup', 'result', 'Second request', 'Third request',
+  ]);
+  assert.equal(replay.messages[0].reasoning_content, 'Step one');
+  assert.equal(replay.messages[0].tool_calls[0].id, 'a');
+  assert.equal(replay.messages[1].tool_call_id, 'a');
+  assert.ok(!JSON.stringify(replay).includes('requestSequence'));
+  console.log('[OK] ordered stream survives SQLite replay into Chat Completions');
+}
+
 try {
   database = await import(pathToFileURL(join(repository, 'src/main/database.js')));
   const { ChatRunner } = await import(pathToFileURL(join(repository, 'src/main/chat-runner.js')));
@@ -73,6 +116,7 @@ try {
     id: 'test:model', modelId: 'test-model', name: 'Test', providerName: 'Test',
     interface: 'responses', reasoning: [], context: { input: 100000, output: 10000 },
   };
+  await verifyOrderedHistory(model);
   const preferences = database.getPreferences();
   preferences.tuning.continuationRepliesEnabled = false;
   const makeRunner = (provider, events, mcpManager = null) => new ChatRunner({

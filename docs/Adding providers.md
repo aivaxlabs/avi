@@ -62,6 +62,8 @@ In the provider and model editors, use the button to the right of **Custom JSON*
 
 **Advanced Settings → Recover duplicated tool call arguments** is a separate Chat completions option, also off by default. Use it if the endpoint repeats identical tool call entries in the same streaming event. After `[DONE]`, Avi tries removing adjacent copies only when the original arguments are invalid JSON. It accepts the result only if it parses as a JSON object. Valid arguments and repetitions across events stay untouched. Recovery does not change permissions or guarantee that the values are correct. Review the arguments before approving a tool call.
 
+**Advanced Settings → Normalize stream order** is off by default for Chat completions. Enable it if reasoning or tool calls interrupt words. Within each new request, Avi shows and saves reasoning first, then the text, then tool calls in their original order. Later requests use the corrected history. This does not rewrite older messages. Leave it off for models that intentionally interleave reasoning and text.
+
 Open **Advanced Settings** in the provider editor, set each default, select **Apply**, and save. Models inherit each option unless you switch it on or off under **Advanced Settings** in the model editor. Select **Use provider default** and apply to restore inheritance.
 
 Avi appends `/v1/responses` or `/v1/chat/completions` when the endpoint path is not already present.
