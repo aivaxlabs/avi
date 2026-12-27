@@ -3,8 +3,11 @@
 ## [Canary]
 
 ### Added
+- **Avi on phones** — Add the browser interface to your Home Screen, switch chats from a touch drawer and compose above the keyboard. A disconnected launch offers a retry instead of caching conversations. Small desktop windows keep the desktop interface.
+- **Avi in a browser** — Open the same chat interface from **Settings → Remote control → Browser**. Pair a trusted browser with a one-time code and revoke access from Desktop. Credential administration stays on the host unless you explicitly enable `--browser-dangerous-full-access`.
+- **Avi CLI** — The Windows installer adds `avi` to your user PATH. On Linux and macOS, launch the AppImage or installed app once, then open a new terminal. Manage profiles, chats, jobs, settings and services with `avi --help`. Use `--headless` to run without a window and choose Remote Control, OpenCode and browser availability per launch.
 - **Chat costs** — Hover over a chat in the sidebar to see its total estimated token cost using Overview model prices. **Context usage → Stats** breaks it down by Main thread, Sub-agents and Harness and shows how many responses could be priced.
-- **Advanced Settings** — Chat completions providers and models open a dialog with two response-parsing options: use a single reasoning field to prevent repeated text, and independently recover invalid tool arguments caused by duplicate entries in one streaming event. Both options are off by default. Models can override or inherit each provider setting.
+- **Advanced Settings** — Chat completions providers and models offer three independent options: use one reasoning field, recover invalid tool arguments caused by duplicated entries, and normalize stream order. The last option keeps reasoning, text and tool calls in that order within each request, both on screen and in saved history sent to the model. All three are off by default. Models can override or inherit each provider setting.
 - **User details** — optional free-text name, profession, location, and preferred language fields under **Settings → Personalization → Personality**. Avi adds only non-whitespace values as a `# User` system-context block in chats and Quick Chat. The settings recommend open values and avoiding sensitive data.
 - **Sub-agents panel** — a badge beside each name distinguishes regular sub-agents, Fusion sidekicks, specialized agents, and both roles in a Rubber Duck review. The **Failed** status now appears in red.
 - **Specialized agents in Fusion** — a Fusion lead can now invoke specialized agents alongside dispatching sidekicks. The specialized agent runs its own model and instructions and is not treated as a sidekick.
@@ -31,6 +34,7 @@
 - **Message asides** — open Markdown details from a reply or table in the auxiliary panel. Each message resolves its own IDs, and copied Markdown includes the details.
 
 ### Changed
+- **Browser sessions** — Trusted browsers stay paired for up to 120 days, including across Avi restarts. Turning off Remote Control revokes browser access.
 - **Memory search** — `memory_search` now accepts `detailed: "off" | "on"` (default `"off"`, legacy boolean `true` still works as `"on"`). Off searches the top 50 memories with references and returns the AIVAX summary text; on returns the top 20 unsummarized memories as JSON. Tool-output truncation follows the mode: 5,000 estimated tokens off, 8,000 on.
 - **File search** — `file_search` now always returns an AIVAX summary of the matches first, followed by the file list, and its tool output is forcibly truncated at 6,000 characters.
 - **Bot editor** — horizontal tabs group profile, model, schedule, instructions, MCP servers and advanced actions. Profiles now support a two-line description and seven additional colors. Edit each routine’s instructions and interval separately. Removed the file shortcuts, working-folder picker and MCP configuration path from this dialog. Open the bot data directory from **Advanced**. See [Bots](docs/Bots.md).
@@ -56,6 +60,11 @@
 - **Memory search detail** — `memory_search` now takes `detailed: "off" | "on"` (default `off`, legacy `true` still means `on`). Off searches the top 50 memories with `minScore` 0.2 and references, summarizes them, and returns the summary text under a 5,000-token output limit. On returns the top 20 unsummarized memories as JSON without references, under an 8,000-token output limit.
 
 ### Fixed
+- **Quick chat** — opening Quick chat now starts with the reasoning effort configured for its model in Settings instead of falling back to the model default.
+- **Remote Control** — Launch flags never replace saved listener preferences, even when editing another field. Invalid settings no longer revoke browser access or cancel pairing codes.
+- **Browser access** — Restricted sessions cannot edit routers or host context files through the bridge. Failed revocations block access and prompt a retry. Pairing works on the current page even when site storage is blocked.
+- **CLI** — Unknown options fail explicitly, development launches preserve Electron arguments, and headless launches report missing Remote Control. Simple standalone commands skip plugin activation. Forwarded commands time out and disconnected Quick Chat clients cancel pending work. Linked shell profiles now trigger a manual PATH setup warning.
+- **Browser pairing** — Reopening a tab resumes the paired session until its original expiry. Disconnecting forgets the session immediately.
 - **Provider and model editors** — the **Custom JSON** and **Advanced Settings** buttons now align with the other controls on the right.
 - **Sub-agents** — agents that finish while you’re in another conversation now show **Finished** when you return, instead of **Failed**.
 - **Error toast** — Avi no longer shows the error toast when the same error is already displayed in the chat. Errors that never reach the transcript, such as automatic context compaction failures, still appear in the toast.
@@ -76,6 +85,8 @@
 - **Chat opening** — opening a thread whose turn heavily rewrote large files no longer freezes the renderer while edit counts are computed for a summary that is not shown, and repeated visits reuse the cached counts.
 
 ### Tests
+- **Remote Control and CLI** — Cover temporary settings, failed saves and revocations, full-access transitions and unavailable browser storage. The Windows x64 desktop build runs CLI integration tests.
+- **Browser pairing** — Simplified the bridge test setup and documented how to check session recovery and revocation across restarts.
 - **Memory search** — `test:aivax` covers the `detailed` off/on v2 query payloads and summarized output; `test:quick-chat` covers per-mode tool-output truncation in live results and history.
 - **File search** — `test:aivax` covers the always-on v2 summary payload and summary-first output; `test:quick-chat` covers the 6,000-character forced truncation.
 - **Tool validation** — regression coverage now passes model arguments through the invocation parser before plugin validation, including an explicit `false` approval flag.
