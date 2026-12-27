@@ -2894,6 +2894,7 @@ function mapBot(row) {
 }
 
 export function createBot({
+  id = crypto.randomUUID(),
   conversationId,
   name,
   description = '',
@@ -2917,7 +2918,7 @@ export function createBot({
     throw new Error('Bot execution mode must be direct, orchestrator, or null.');
   }
   statements.insertBot.run({
-    id: crypto.randomUUID(),
+    id,
     conversationId,
     name,
     description,

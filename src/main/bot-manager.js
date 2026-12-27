@@ -3,7 +3,7 @@ import { renameSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import { basename, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import {
   claimBotPriorityItem,
   clearBotPriorityQueue,
@@ -266,7 +266,7 @@ export class BotManager {
 
   async getBotFiles(bot) {
     await this.ensureBotFileWatchers(bot);
-    return this.botFiles.get(bot.id) ?? this.reloadBotFiles(bot);
+    return this.reloadBotFiles(bot);
   }
 
   reloadBotFiles(bot) {
@@ -771,7 +771,7 @@ export class BotManager {
     return Object.fromEntries(results);
   }
 
-  async createBotFromConfig(config) {
+  async createBotFromConfig(config, initialFiles) {
     assertBotModelAllowed(config?.model);
     const name = String(config?.name ?? '').trim() || 'New bot';
     const description = normalizeBotDescription(config?.description);
@@ -779,32 +779,88 @@ export class BotManager {
     const workingFolder = config?.workingFolder?.trim()
       ? config.workingFolder.trim()
       : defaultWorkingFolder(botId);
-    const conversation = createConversation({
-      title: name,
-      model: config.model,
-      projectPath: workingFolder,
-      conversationType: 'bot',
-      titleStatus: 'generated',
-    });
-    const bot = createBot({
-      conversationId: conversation.id,
-      name,
-      description,
-      iconSeed: config?.iconSeed ?? randomUUID(),
-      avatarShape: config?.avatarShape ?? null,
-      avatarColor: config?.avatarColor ?? null,
-      personality: config?.personality ?? null,
-      workingFolder,
-      model: config.model,
-      reasoningEffort: config?.reasoningEffort ?? null,
-      contextSize: config?.contextSize ?? null,
-      executionMode: config?.executionMode ?? null,
-      permissionMode: config?.permissionMode ?? 'approve_for_me',
-      activationWindow: config?.activationWindow ?? {},
-      priorityAutoContinue: config?.priorityAutoContinue ?? true,
-      enabled: config?.enabled ?? true,
-    });
-    await this.getBotFiles(bot);
+    const preparedFiles = [];
+    if (initialFiles !== undefined) {
+      if (typeof initialFiles !== 'object' || initialFiles === null || Array.isArray(initialFiles)) {
+        throw new Error('Initial bot files must be an object.');
+      }
+      const { instructions, memory, routines } = initialFiles;
+      if (instructions !== undefined) {
+        if (typeof instructions !== 'string') throw new Error('instructions must be a string.');
+        preparedFiles.push(['BOT.md', instructions]);
+      }
+      if (memory !== undefined) {
+        if (typeof memory !== 'string') throw new Error('memory must be a string.');
+        preparedFiles.push(['MEMORY.md', memory]);
+      }
+      if (routines !== undefined) {
+        if (!Array.isArray(routines)) throw new Error('routines must be an array.');
+        const { routines: validated, errors } = parseRoutines({ version: 1, routines });
+        if (errors.length > 0) throw new Error(errors.join('\n'));
+        preparedFiles.push([ROUTINES_FILE, serializeRoutines({ version: 1, routines: validated })]);
+      }
+    }
+    if (preparedFiles.length > 0) {
+      for (const [fileName, contents] of preparedFiles) {
+        if (Buffer.byteLength(contents, 'utf8') > 16 * 1024 * 1024) {
+          throw new Error(`${fileName} must be no larger than 16 MiB.`);
+        }
+      }
+      const dataFolder = resolveBotDataFolder({ id: botId, workingFolder });
+      let createdFolder = false;
+      try {
+        await mkdir(dirname(dataFolder), { recursive: true });
+        await mkdir(dataFolder);
+        createdFolder = true;
+        for (const [fileName, contents] of preparedFiles) {
+          await writeFile(join(dataFolder, fileName), contents, { encoding: 'utf8', flag: 'wx' });
+        }
+      } catch (error) {
+        if (createdFolder) await rm(dataFolder, { recursive: true, force: true });
+        throw error;
+      }
+    }
+    let conversation;
+    let bot;
+    try {
+      conversation = createConversation({
+        title: name,
+        model: config.model,
+        projectPath: workingFolder,
+        conversationType: 'bot',
+        titleStatus: 'generated',
+      });
+      bot = createBot({
+        id: botId,
+        conversationId: conversation.id,
+        name,
+        description,
+        iconSeed: config?.iconSeed ?? randomUUID(),
+        avatarShape: config?.avatarShape ?? null,
+        avatarColor: config?.avatarColor ?? null,
+        personality: config?.personality ?? null,
+        workingFolder,
+        model: config.model,
+        reasoningEffort: config?.reasoningEffort ?? null,
+        contextSize: config?.contextSize ?? null,
+        executionMode: config?.executionMode ?? null,
+        permissionMode: config?.permissionMode ?? 'approve_for_me',
+        activationWindow: config?.activationWindow ?? {},
+        priorityAutoContinue: config?.priorityAutoContinue ?? true,
+        enabled: config?.enabled ?? true,
+      });
+      await this.getBotFiles(bot);
+    } catch (error) {
+      if (bot) deleteBot(bot.id);
+      if (conversation) deleteConversation(conversation.id, { hard: true });
+      if (preparedFiles.length > 0) {
+        this.botFileWatchers.get(botId)?.();
+        this.botFileWatchers.delete(botId);
+        this.botFiles.delete(botId);
+        await rm(resolveBotDataFolder({ id: botId, workingFolder }), { recursive: true, force: true });
+      }
+      throw error;
+    }
     traceInfo('bots.created', { bot_id: bot.id, thread_id: conversation.id });
     this.broadcast('bots:updated');
     return getBot(bot.id);

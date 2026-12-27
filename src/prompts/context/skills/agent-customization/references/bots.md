@@ -25,8 +25,9 @@ These tools are intentionally unavailable inside autonomous bot conversations. A
 - `executionMode`: `direct`, `orchestrator`, or `inherit` for the global setting.
 - `activationWindow`: local-time `{ days, startMinute, endMinute }`, with weekdays `0` through `6` representing Sunday through Saturday. An empty `days` array means every day. Overnight windows are supported.
 - `enabled`: controls automatic activation. An explicit `bots_activate` call can still run a disabled bot once.
+- `instructions`, `memory`, and `routines`: create-only initial file content for the new bot's `BOT.md`, `MEMORY.md`, and `routines.json`. `instructions` and `memory` are Markdown strings; `routines` is an array of `{ id, name, cron, prompt, enabled? }`. Avi validates them before persisting anything and writes only inside the new bot's isolated data folder. Omitted fields keep their defaults, with `MEMORY.md` inheriting project memory when present.
 
-`bots_update` accepts the same fields inside `changes`. Send only fields that should change.
+`bots_update` accepts the same configuration fields inside `changes`, but not `instructions`, `memory`, or `routines`. Send only fields that should change.
 
 ## Instructions and routines
 
@@ -35,7 +36,7 @@ Bot instructions and recurring work live as files in the bot data folder, not in
 - `BOT.md`: durable responsibilities, priorities, boundaries, and completion signals, injected into every activation. The bot may edit this file itself; user-requested working-style changes belong in `MEMORY.md`.
 - `routines.json`: the bot's recurring routines. Each entry has an `id`, a short `name`, a five-field `cron` expression (for example `0 9 * * 1-5` for weekdays at 09:00), a `prompt` describing the scheduled work, and an optional `enabled` flag. Avi validates the file on every save and reloads it automatically; invalid entries are reported in `bots_list` (`routinesErrors`) and skipped without disabling the others.
 
-Create routines by writing `routines.json` in the bot's data folder (exposed as `dataFolder` in `bots_list`), not by scheduling external jobs.
+Create routines through `bots_create`'s `routines` field when creating the bot, or by writing `routines.json` in the bot's data folder (exposed as `dataFolder` in `bots_list`) for later changes, not by scheduling external jobs.
 
 ## Context and storage
 

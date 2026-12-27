@@ -31,6 +31,27 @@ const BOT_CONFIG_PROPERTIES = Object.freeze({
 
 const BOT_UPDATE_PROPERTIES = BOT_CONFIG_PROPERTIES;
 
+const BOT_CREATE_FILE_PROPERTIES = Object.freeze({
+  instructions: { type: 'string', description: 'Optional Markdown written to the new bot\'s BOT.md. Omit to keep the default template.' },
+  memory: { type: 'string', description: 'Optional Markdown written to the new bot\'s MEMORY.md. Omit to keep the default or inherited project memory.' },
+  routines: {
+    type: 'array',
+    description: 'Optional routines written to the new bot\'s routines.json. Omit for an empty routine list.',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', minLength: 1, description: 'Unique routine identifier using letters, digits, hyphens, and underscores.' },
+        name: { type: 'string', minLength: 1, description: 'Short routine name.' },
+        cron: { type: 'string', minLength: 1, description: 'Five-field cron expression in local time.' },
+        prompt: { type: 'string', minLength: 1, description: 'Work prompt for each scheduled occurrence.' },
+        enabled: { type: 'boolean', description: 'Whether the routine is enabled. Defaults to true.' },
+      },
+      required: ['id', 'name', 'cron', 'prompt'],
+      additionalProperties: false,
+    },
+  },
+});
+
 function normalizeBotConfigInput(input) {
   if (Object.prototype.hasOwnProperty.call(input, 'permissionMode')) {
     throw new Error('Bot permission mode cannot be changed through agent tools. Use Bot settings.');
@@ -99,24 +120,24 @@ export const botTools = [
   {
     name: 'bots_create',
     description: 'Create a persistent autonomous bot and its main thread. Use /create-bot guidance when requirements are incomplete.',
-    canEditFile: false,
+    canEditFile: true,
     canPerformDestructiveActions: false,
     inputSchema: {
       type: 'object',
-      properties: BOT_CONFIG_PROPERTIES,
+      properties: { ...BOT_CONFIG_PROPERTIES, ...BOT_CREATE_FILE_PROPERTIES },
       required: ['name', 'model'],
       additionalProperties: false,
     },
     execute: async (rawInput, { botManager, models }) => {
       if (!botManager) throw new Error('Bot management is not available.');
-      const input = normalizeBotConfigInput(rawInput);
+      const { instructions, memory, routines, ...input } = normalizeBotConfigInput(rawInput);
       if (!models.some((model) => model.id === input.model)) {
         throw new Error(`Model "${input.model}" is not configured.`);
       }
       if (input.workingFolder && !isAbsolute(input.workingFolder)) {
         throw new Error('workingFolder must be absolute.');
       }
-      const bot = await botManager.createBotFromConfig(input);
+      const bot = await botManager.createBotFromConfig(input, { instructions, memory, routines });
       return { bot };
     },
   },

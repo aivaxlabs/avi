@@ -75,7 +75,7 @@ const server = new RemoteMcpServer({
   },
   botManager: {
     describeBots: () => remoteBots,
-    createBotFromConfig: async (config) => {
+    createBotFromConfig: async (config, initialFiles) => {
       const bot = {
         ...remoteBots[0],
         ...config,
@@ -83,7 +83,7 @@ const server = new RemoteMcpServer({
         conversationId: 'created-bot-thread',
       };
       remoteBots.push(bot);
-      botOperations.push({ name: 'create', config });
+      botOperations.push({ name: 'create', config, initialFiles });
       return bot;
     },
     updateBotConfig: async (id, changes) => {
@@ -371,6 +371,13 @@ try {
   assert.deepEqual(createThread.inputSchema.properties.model_name.enum, ['test:model']);
   assert.deepEqual(createThread.inputSchema.properties.reasoning_effort.enum, ['low', 'high']);
   assert.equal(createThread.inputSchema.properties.wait_for_response.type, 'boolean');
+  const listedBotsCreate = listed.tools.find((tool) => tool.name === 'bots_create');
+  const listedBotsUpdate = listed.tools.find((tool) => tool.name === 'bots_update');
+  for (const field of ['instructions', 'memory', 'routines']) {
+    assert.ok(listedBotsCreate.inputSchema.properties[field], `bots_create schema exposes ${field}`);
+    assert.equal(listedBotsUpdate.inputSchema.properties.changes.properties[field], undefined, `bots_update schema does not expose ${field}`);
+  }
+  assert.deepEqual(listedBotsCreate.inputSchema.properties.routines.items.required, ['id', 'name', 'cron', 'prompt']);
 
   preferences.defaultModels = {
     subagents: {
@@ -409,10 +416,25 @@ try {
 
   const createdBot = await client.callTool({
     name: 'bots_create',
-    arguments: { name: 'Created remotely', model: 'test:model', enabled: false },
+    arguments: {
+      name: 'Created remotely',
+      model: 'test:model',
+      enabled: false,
+      instructions: '# Remote instructions\n',
+      memory: '# Remote memory\n\nPrivate note.\n',
+      routines: [{ id: 'daily', name: 'Daily', cron: '0 9 * * *', prompt: 'Check status.' }],
+    },
   });
   assert.equal(createdBot.structuredContent.bot.id, 'created-bot');
   assert.equal(createdBot.structuredContent.bot.name, 'Created remotely');
+  assert.equal(JSON.stringify(createdBot).includes('Remote memory'), false, 'bots_create result does not echo memory content');
+  const createdOperation = botOperations.find((operation) => operation.name === 'create');
+  assert.equal(createdOperation.config.instructions, undefined, 'file fields are not mixed into the bot config');
+  assert.equal(createdOperation.config.memory, undefined, 'memory is not mixed into the bot config');
+  assert.equal(createdOperation.config.routines, undefined, 'routines are not mixed into the bot config');
+  assert.equal(createdOperation.initialFiles.instructions, '# Remote instructions\n');
+  assert.equal(createdOperation.initialFiles.memory, '# Remote memory\n\nPrivate note.\n');
+  assert.deepEqual(createdOperation.initialFiles.routines, [{ id: 'daily', name: 'Daily', cron: '0 9 * * *', prompt: 'Check status.' }]);
 
   const updatedBot = await client.callTool({
     name: 'bots_update',

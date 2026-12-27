@@ -16,7 +16,6 @@ import { isInlineContext } from '../shared/attachments.js';
 import { MentionContext } from './components/Message.jsx';
 import { ChatView } from './components/ChatView.jsx';
 import { localPreferences } from './lib/local-preferences.js';
-import { animateConfirmedSend } from './lib/chat-motion.js';
 import { upsertMessage } from './lib/message-history.js';
 import { SearchDialog } from './components/SearchDialog.jsx';
 import { SettingsPage } from './components/SettingsPage.jsx';
@@ -27,6 +26,8 @@ import { ScheduledJobsPage } from './components/ScheduledJobsPage.jsx';
 import { SecretVaultPage } from './components/SecretVaultPage.jsx';
 import { AuxiliaryPanel } from './components/AuxiliaryPanel.jsx';
 import { BotSettingsDialog } from './components/BotSettingsDialog.jsx';
+import { ImportBotDialog } from './components/ImportBotDialog.jsx';
+import { buildBotImportMessage } from './lib/bot-import.js';
 import { PanelResizer } from './components/PanelResizer.jsx';
 import { QuickQuestionPopover } from './components/QuickQuestionPopover.jsx';
 import {
@@ -227,6 +228,7 @@ export default function App() {
     until: null,
   });
   const [botSettingsTarget, setBotSettingsTarget] = useState(null);
+  const [botImportOpen, setBotImportOpen] = useState(false);
   const [botQueueTabOpen, setBotQueueTabOpen] = useState(false);
   const [selectedBotLogId, setSelectedBotLogId] = useState('');
   const [tasksByConversation, setTasksByConversation] = useState({});
@@ -261,6 +263,8 @@ export default function App() {
   const auxiliaryConversationIdsRef = useRef(new Set());
   const inspectedConversationIdRef = useRef(null);
   const selectedConversationIdRef = useRef(null);
+  // 2026-12-27: The first send replaces the keyed draft view before its bubble mounts.
+  const pendingSendRef = useRef(null);
   const navigationToggleRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -1413,7 +1417,7 @@ export default function App() {
   }
 
   async function sendMessage({
-    sendOrigin,
+    messageId,
     text,
     attachments,
     steer = false,
@@ -1433,6 +1437,7 @@ export default function App() {
         : workMode
     ),
     ultraMode: messageUltraMode = ultraMode,
+    throwOnSendError = false,
   }) {
     if (!attachments.some(isInlineContext)) text = text.trim();
     if (!text && attachments.length === 0) return;
@@ -1506,6 +1511,7 @@ export default function App() {
     try {
       result = await api.chat.send({
         conversationId,
+        messageId,
         model,
         text,
         attachments,
@@ -1518,19 +1524,26 @@ export default function App() {
         project,
       });
     } catch (nextError) {
+      if (throwOnSendError) throw nextError;
       setError(nextError instanceof Error ? nextError.message : String(nextError));
       return false;
     }
-    await api.composerState.save({
-      conversationId: result.conversation.id,
-      permissionMode,
-      model,
-      reasoningEffort,
-      workMode: messageWorkMode,
-      ultraMode: effectiveUltraMode,
-      draftText: '',
-      attachments: [],
-    });
+    // 2026-12-27: The send is already accepted. A failed composer save must not
+    // retry the message or block selecting the conversation.
+    try {
+      await api.composerState.save({
+        conversationId: result.conversation.id,
+        permissionMode,
+        model,
+        reasoningEffort,
+        workMode: messageWorkMode,
+        ultraMode: effectiveUltraMode,
+        draftText: '',
+        attachments: [],
+      });
+    } catch (nextError) {
+      setError(`Message sent, but the composer state could not be saved: ${nextError instanceof Error ? nextError.message : String(nextError)}`);
+    }
     if (result.conversation.isBot) {
       void refreshBots();
     } else if (result.conversation.isSubagent) {
@@ -1558,8 +1571,29 @@ export default function App() {
         [result.conversation.id]: applyPendingOrder(messages, result),
       };
     });
-    animateConfirmedSend(result.message, sendOrigin);
     return result.conversation.id;
+  }
+
+  async function importBot(response) {
+    const payload = buildBotImportMessage({
+      response,
+      models,
+      conversations,
+      defaultProject: appState?.defaultProject,
+      lastModel: appState?.lastModel,
+      permissionPreference: localPreferences.getItem('aivax.composer.permission-mode'),
+      defaultPermissionMode: appState?.tuning?.defaultPermissionMode,
+    });
+    const startedConversationId = await sendMessage({ ...payload, throwOnSendError: true });
+    if (!startedConversationId) throw new Error('Could not start the import chat. Check the error message and try again.');
+    setDraftModel(payload.model);
+    setWorkMode(null);
+    setUltraMode(false);
+    setNavigationOpen(false);
+    // 2026-12-27: An immediate reply can finish before the new conversation enters
+    // the message cache, and loadInitialMessagePage skips placeholders.
+    await loadMessagePage(startedConversationId);
+    return startedConversationId;
   }
 
   async function stopConversation(conversationId = selectedId) {
@@ -2332,6 +2366,7 @@ export default function App() {
     selectConversation(id);
   });
   const sidebarOnNewBot = useStableCallback(createBot);
+  const sidebarOnImportBot = useStableCallback(() => setBotImportOpen(true));
   const sidebarOnBotSettings = useStableCallback(setBotSettingsTarget);
   const sidebarOnDeleteBot = useStableCallback(deleteBot);
   const sidebarOnActivateBot = useStableCallback(activateBot);
@@ -2888,6 +2923,7 @@ export default function App() {
             onNewChat={sidebarOnNewChat}
             onSelect={sidebarOnSelect}
             onNewBot={sidebarOnNewBot}
+            onImportBot={sidebarOnImportBot}
             onSelectBot={sidebarOnSelect}
             onBotSettings={sidebarOnBotSettings}
             onDeleteBot={sidebarOnDeleteBot}
@@ -2977,6 +3013,7 @@ export default function App() {
               models={models}
               favorites={favorites}
               intelligenceLevels={appState.defaultModels?.intelligence?.levels ?? emptyList}
+              pendingSendRef={pendingSendRef}
               onSend={chatOnSend}
               onReplaceUserMessage={chatOnReplaceUserMessage}
               onExpandPrompt={chatOnExpandPrompt}
@@ -3259,6 +3296,12 @@ export default function App() {
             await api.bots.reorderPriorityQueue({ botId, itemIds });
             await refreshBots();
           }}
+        />
+      )}</Presence>
+      <Presence when={botImportOpen}>{() => (
+        <ImportBotDialog
+          onImport={importBot}
+          onClose={() => setBotImportOpen(false)}
         />
       )}</Presence>
       <Presence when={visibleError || visibleCurrentConversationError} duration={350}>{(message) => (

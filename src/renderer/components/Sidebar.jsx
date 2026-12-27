@@ -7,6 +7,7 @@ import {
   Coins,
   Copy,
   CopyPlus,
+  Download,
   Filter,
   Folder,
   FolderCog,
@@ -50,6 +51,7 @@ const GROUP_PAGE_SIZE = 20;
 const emptyList = Object.freeze([]);
 const emptyObject = Object.freeze({});
 const conversationGroupingKey = 'aivax.sidebar.conversation-grouping';
+const botsMenuItemSelector = '[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
 const compactTokenFormatter = new Intl.NumberFormat(undefined, {
   notation: 'compact',
   maximumFractionDigits: 1,
@@ -71,6 +73,7 @@ export const Sidebar = memo(function Sidebar({
   onQuickChat,
   onSelect,
   onNewBot,
+  onImportBot,
   onSelectBot,
   onBotSettings,
   onDeleteBot,
@@ -158,6 +161,8 @@ export const Sidebar = memo(function Sidebar({
   const [now, setNow] = useState(() => Date.now());
   const filterButtonRef = useRef(null);
   const botsMenuButtonRef = useRef(null);
+  const botsMenuRef = useRef(null);
+  const botsMenuFocusLastRef = useRef(false);
   const folderMenuButtonRef = useRef(null);
   const conversationListRef = useRef(null);
   const conversationLayoutRef = useRef(new Map());
@@ -368,14 +373,17 @@ export const Sidebar = memo(function Sidebar({
     const close = (event) => {
       if (botsMenuButtonRef.current?.contains(event.target)) return;
       if (event.target.closest?.('.bots-menu')) return;
+      setBotsSnoozeOpen(false);
       setBotsMenuOpen(false);
     };
     const closeOnEscape = (event) => {
       if (event.key !== 'Escape') return;
       if (botsSnoozeOpen) {
         setBotsSnoozeOpen(false);
+        botsMenuRef.current?.querySelector('.bot-submenu-trigger')?.focus();
         return;
       }
+      setBotsSnoozeOpen(false);
       setBotsMenuOpen(false);
       botsMenuButtonRef.current?.focus();
     };
@@ -392,6 +400,23 @@ export const Sidebar = memo(function Sidebar({
       window.removeEventListener('resize', close);
     };
   }, [botSchedulerSnooze.mode, botsMenuOpen, botsSnoozeOpen]);
+
+  useEffect(() => {
+    if (!botsMenuOpen || !botsMenuPosition) return undefined;
+    queueMicrotask(() => {
+      const items = [...(botsMenuRef.current?.querySelectorAll(botsMenuItemSelector) ?? [])];
+      (botsMenuFocusLastRef.current ? items[items.length - 1] : items[0])?.focus();
+    });
+    return undefined;
+  }, [botsMenuOpen, botsMenuPosition]);
+
+  useEffect(() => {
+    if (!botsMenuOpen || !botsSnoozeOpen) return undefined;
+    queueMicrotask(() => {
+      botsMenuRef.current?.querySelector('.bot-submenu [role="menuitem"]:not(:disabled)')?.focus();
+    });
+    return undefined;
+  }, [botsMenuOpen, botsSnoozeOpen]);
 
   useEffect(() => {
     if (!folderMenu) return undefined;
@@ -487,11 +512,74 @@ export const Sidebar = memo(function Sidebar({
     setFilterMenuOpen((value) => !value);
   }
 
-  function chooseBotSnooze(options) {
+  function openBotsMenu(trigger, { alignRight = false, focusLast = false } = {}) {
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = 190;
+    const left = alignRight
+      ? Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
+      : Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+    botsMenuFocusLastRef.current = focusLast;
+    setNow(Date.now());
+    setBotsMenuPosition({ top: rect.bottom + 4, left });
+    setBotsSnoozeOpen(false);
+    setBotsMenuOpen(true);
+  }
+
+  function toggleBotsMenu(trigger, options = {}) {
+    if (botsMenuOpen) {
+      setBotsSnoozeOpen(false);
+      setBotsMenuOpen(false);
+      return;
+    }
+    openBotsMenu(trigger, options);
+  }
+
+  function handleBotsMenuTriggerKeyDown(event, options = {}) {
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    if (botsMenuOpen) {
+      botsMenuRef.current?.querySelector(botsMenuItemSelector)?.focus();
+      return;
+    }
+    openBotsMenu(event.currentTarget, { ...options, focusLast: event.key === 'ArrowUp' });
+  }
+
+  function handleBotsMenuKeyDown(event) {
+    if (event.key === 'ArrowRight') {
+      if (event.target.closest?.('.bot-submenu-trigger') && !botsSnoozeOpen) {
+        event.preventDefault();
+        setBotsSnoozeOpen(true);
+      }
+      return;
+    }
+    if (event.key === 'ArrowLeft') {
+      if (event.target.closest?.('.bot-submenu')) {
+        event.preventDefault();
+        setBotsSnoozeOpen(false);
+        botsMenuRef.current?.querySelector('.bot-submenu-trigger')?.focus();
+      }
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const items = [...(botsMenuRef.current?.querySelectorAll(botsMenuItemSelector) ?? [])];
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+      : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
+  }
+
+  function runBotMenuAction(callback) {
     setBotsSnoozeOpen(false);
     setBotsMenuOpen(false);
     botsMenuButtonRef.current?.focus();
-    onSnoozeBots(options);
+    callback?.();
+  }
+
+  function chooseBotSnooze(options) {
+    runBotMenuAction(() => onSnoozeBots(options));
   }
 
   function chooseConversationGrouping(grouping) {
@@ -566,15 +654,23 @@ export const Sidebar = memo(function Sidebar({
             <Search size={17} />
             <span>Search chats</span>
           </button>
-          {bots.length === 0 && onNewBot && (
-            <button type="button" aria-label="New bot" title="New bot" onClick={() => onNewBot()}>
+          {bots.length === 0 && (onNewBot || onImportBot) && (
+            <button
+              ref={botsMenuButtonRef}
+              type="button"
+              aria-label="New bot"
+              title="New bot"
+              aria-haspopup="menu"
+              aria-expanded={botsMenuOpen}
+              onClick={(event) => toggleBotsMenu(event.currentTarget, { alignRight: false })}
+              onKeyDown={(event) => handleBotsMenuTriggerKeyDown(event, { alignRight: false })}
+            >
               <Bot size={17} />
               <span>New bot</span>
             </button>
           )}
         </div>
         {bots.length > 0 && (
-        <>
         <div className="recent-label bots-label">
         <span className="recent-title">
           <Bot size={13} aria-hidden="true" />
@@ -596,38 +692,35 @@ export const Sidebar = memo(function Sidebar({
                 ? 'Bots snoozed until restart'
                 : `Bots snoozed until ${new Date(botSchedulerSnooze.until).toLocaleString()}`
               : 'Bot actions'}
-            onClick={() => {
-              const rect = botsMenuButtonRef.current.getBoundingClientRect();
-              setNow(Date.now());
-              setBotsMenuPosition({
-                top: rect.bottom + 4,
-                left: Math.max(8, Math.min(rect.right - 190, window.innerWidth - 198)),
-              });
-              setBotsSnoozeOpen(false);
-              setBotsMenuOpen((value) => !value);
-            }}
+            onClick={(event) => toggleBotsMenu(event.currentTarget, { alignRight: true })}
+            onKeyDown={(event) => handleBotsMenuTriggerKeyDown(event, { alignRight: true })}
           >
             <MoreHorizontal size={13} />
           </button>
         </span>
-      </div>
+        </div>
+        )}
       <Presence when={botsMenuOpen && botsMenuPosition}>{(botsMenuPosition) => createPortal(
         <DropdownMenu
+          ref={botsMenuRef}
           className="bots-menu"
           fixed
           role="menu"
           aria-label="Bot actions"
           style={{ top: botsMenuPosition.top, left: botsMenuPosition.left }}
+          onKeyDown={handleBotsMenuKeyDown}
         >
           {onNewBot && (
-            <DropdownMenuItem icon={<Plus size={14} />} role="menuitem" onClick={() => {
-              setBotsMenuOpen(false);
-              onNewBot();
-            }}>
-              New bot
+            <DropdownMenuItem icon={<Plus size={14} />} role="menuitem" onClick={() => runBotMenuAction(onNewBot)}>
+              {bots.length ? 'New bot' : 'From scratch'}
             </DropdownMenuItem>
           )}
-          {onSnoozeBots && (
+          {onImportBot && (
+            <DropdownMenuItem icon={<Download size={14} />} role="menuitem" onClick={() => runBotMenuAction(onImportBot)}>
+              Import bot
+            </DropdownMenuItem>
+          )}
+          {bots.length > 0 && onSnoozeBots && (
             <div className="bot-submenu-holder">
               <DropdownMenuItem
                 className="bot-submenu-trigger"
@@ -668,18 +761,21 @@ export const Sidebar = memo(function Sidebar({
               )}</Presence>
             </div>
           )}
-          <DropdownMenuItem
-            active={showInactiveBots}
-            icon={showInactiveBots ? <Check size={14} /> : <Bot size={14} />}
-            role="menuitemcheckbox"
-            aria-checked={showInactiveBots}
-            onClick={() => setShowInactiveBots((value) => !value)}
-          >
-            Show inactive bots
-          </DropdownMenuItem>
+          {bots.length > 0 && (
+            <DropdownMenuItem
+              active={showInactiveBots}
+              icon={showInactiveBots ? <Check size={14} /> : <Bot size={14} />}
+              role="menuitemcheckbox"
+              aria-checked={showInactiveBots}
+              onClick={() => setShowInactiveBots((value) => !value)}
+            >
+              Show inactive bots
+            </DropdownMenuItem>
+          )}
         </DropdownMenu>,
         document.body,
       )}</Presence>
+      {bots.length > 0 && (
       <div className="sidebar-bots" aria-busy={botOrderSaving || undefined}>
         {visibleBotIndices.length === 0 && (
           <p className="sidebar-bots-empty">All bots are inactive. Show them from the bots menu.</p>
@@ -711,8 +807,7 @@ export const Sidebar = memo(function Sidebar({
           );
         })}
       </div>
-        </>
-        )}
+      )}
       <div className="recent-label">
         <span className="recent-title">
           <Clock size={13} />

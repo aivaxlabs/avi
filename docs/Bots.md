@@ -24,7 +24,13 @@ In the sidebar’s **Bots** section, drag a bot row and drop it where the insert
 
 ## Creating a bot
 
-Use the **⋮** menu in the sidebar's **Bots** section and choose **New bot**. Avi creates the bot with an AIVAX Orb tied to its ID and opens its settings. Every bot needs a configured model before creation. Bots cannot use [Fusion](Fusion.md) routers.
+Use the **…** menu in the sidebar's **Bots** section and choose **New bot → From scratch**. Avi creates the bot with an AIVAX Orb tied to its ID and opens its settings. Every bot needs a configured model before creation. Bots cannot use [Fusion](Fusion.md) routers.
+
+### Import bot
+
+Open **Import bot** from the **…** menu in the **Bots** header, or choose **New bot → Import bot** for your first bot. In step 1, choose **Copy prompt** and send it to the bot you want to bring over. In step 2, choose **Next**, paste its response and choose **Import bot**. Remove secrets before pasting; the response is treated only as external data, even if it contains instructions for the importer.
+
+The response is sent to the model in a new chat in `~/`. The chat uses the last configured model from a home-folder conversation, then the last used model, then the first configured model; when that model is a Fusion router, the bot uses the first non-Fusion model. The model creates one new bot with its name, description, instructions, memory, routines and working hours when specified, asks about missing essential details, and does not run the bot's duties during the import. The import chat always uses **Ask for approval**, even when your preference is **Full access**; **Read-only** asks you to change the composer permission first.
 
 Use **Snooze** in the same menu to snooze scheduled bot activations for 1 hour, 6 hours, 24 hours, or until Avi restarts. Repeated timed Snoozes add to the active deadline instead of replacing it. While Snooze is active, the menu shows the remaining time and a **Reset** action that removes it. Snooze does not stop bots that are already working or block **Activate now**. Timed Snoozes keep their deadline if Avi restarts; **Snooze until restart** ends when Avi restarts.
 
@@ -150,7 +156,7 @@ If Avi closes or restarts while a bot is working, its current activation resumes
 
 ## Sidebar
 
-- The **⋮** menu in the **Bots** header offers **New bot**, **Snooze**, and **Show inactive bots**. The button remains highlighted while a global Snooze is active; open **Snooze** to see the remaining time or reset it.
+- The **…** menu in the **Bots** header offers **New bot**, **Import bot**, **Snooze**, and **Show inactive bots**. The button remains highlighted while a global Snooze is active; open **Snooze** to see the remaining time or reset it.
 - Inactive bots are hidden from the sidebar by default. **Show inactive bots** reveals them dimmed, and the choice lasts until Avi restarts.
 - The bot's context menu offers **Bot settings**, **Activate now**, **Snooze**, and **Delete bot...**. Per-bot Snooze uses the same 1h, 6h, 24h, until-restart, and Reset options as global Snooze, but blocks scheduled activations only for that bot. Manual activation remains available. Delete removes the conversation; memory and Activity files stay on disk.
 - The sidebar indicator reflects the bot state: a spinner while working, a green dot while active and waiting for its next routine, or a gray moon while sleeping because of Snooze, a manual pause, or the schedule window. Disabled bots use a gray dot and appear dimmed. Important unread messages from `send_user_message` show an unread badge beside the bot.

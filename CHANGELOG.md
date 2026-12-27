@@ -3,6 +3,7 @@
 ## [Canary]
 
 ### Added
+- **Import bot** — Bring an existing bot’s instructions, memory and routines into Avi, including working hours when specified. Choose **Import bot** from the **Bots** menu or, for your first bot, from **New bot**. See [Bots](docs/Bots.md#import-bot).
 - **Avi on phones** — Add the browser interface to your Home Screen, switch chats from a touch drawer and compose above the keyboard. A disconnected launch offers a retry instead of caching conversations. Small desktop windows keep the desktop interface.
 - **Avi in a browser** — Open the same chat interface from **Settings → Remote control → Browser**. Pair a trusted browser with a one-time code and revoke access from Desktop. Credential administration stays on the host unless you explicitly enable `--browser-dangerous-full-access`.
 - **Avi CLI** — The Windows installer adds `avi` to your user PATH. On Linux and macOS, launch the AppImage or installed app once, then open a new terminal. Manage profiles, chats, jobs, settings and services with `avi --help`. Use `--headless` to run without a window and choose Remote Control, OpenCode and browser availability per launch.
@@ -38,7 +39,7 @@
 - **Memory search** — `memory_search` now accepts `detailed: "off" | "on"` (default `"off"`, legacy boolean `true` still works as `"on"`). Off searches the top 50 memories with references and returns the AIVAX summary text; on returns the top 20 unsummarized memories as JSON. Tool-output truncation follows the mode: 5,000 estimated tokens off, 8,000 on.
 - **File search** — `file_search` now always returns an AIVAX summary of the matches first, followed by the file list, and its tool output is forcibly truncated at 6,000 characters.
 - **Bot editor** — horizontal tabs group profile, model, schedule, instructions, MCP servers and advanced actions. Profiles now support a two-line description and seven additional colors. Edit each routine’s instructions and interval separately. Removed the file shortcuts, working-folder picker and MCP configuration path from this dialog. Open the bot data directory from **Advanced**. See [Bots](docs/Bots.md).
-- **Bots sidebar** — the **Bots** header now has one menu with **New bot**, **Snooze**, and **Show inactive bots**. Inactive bots are hidden by default; enable **Show inactive bots** to see them dimmed. See [Bots](docs/Bots.md).
+- **Bots sidebar** — the **Bots** header now has one menu with **New bot**, **Import bot**, **Snooze**, and **Show inactive bots**. Inactive bots are hidden by default; enable **Show inactive bots** to see them dimmed. See [Bots](docs/Bots.md).
 - **Fusion** — leads are now instructed to delegate nontrivial implementation before the first edit, even when they already know the fix or each individual edit is small.
 - **AIVAX media generation** — compare prices and capabilities in **Settings → AIVAX Features → Media** and choose which image and speech models agents may use. Existing selections are preserved. Agents can request image dimensions, supply references up to each model’s limit and optionally specify a supported voice.
 - **Model routers** — when a provider reports `plan_allowance_exhausted`, fallback and round-robin routers immediately try the next available model and skip the affected model for 10 minutes.
@@ -58,8 +59,10 @@
 - **Proactive Activations** — reviews can wake a sleeping bot once without changing its schedule or clearing its pause. Global restrictions still apply. Reviews now look for new initiatives even when a routine covers the same topic, check each bot’s last five delivered suggestions to avoid repeats, and log why suggestions are rejected. Local diagnostics distinguish suggestions, queued work and chat delivery, and record why a review selected no bots when the model provides a recognized reason.
 
 - **Memory search detail** — `memory_search` now takes `detailed: "off" | "on"` (default `off`, legacy `true` still means `on`). Off searches the top 50 memories with `minScore` 0.2 and references, summarizes them, and returns the summary text under a 5,000-token output limit. On returns the top 20 unsummarized memories as JSON without references, under an 8,000-token output limit.
+- **Smart Approve for Me** — now uses the `@aivax/auto-lite` decision model.
 
 ### Fixed
+- **Chat** — sent messages now slide into place once instead of appearing abruptly or jumping back to the composer and sliding in again.
 - **Quick chat** — opening Quick chat now starts with the reasoning effort configured for its model in Settings instead of falling back to the model default.
 - **Remote Control** — Launch flags never replace saved listener preferences, even when editing another field. Invalid settings no longer revoke browser access or cancel pairing codes.
 - **Browser access** — Restricted sessions cannot edit routers or host context files through the bridge. Failed revocations block access and prompt a retry. Pairing works on the current page even when site storage is blocked.

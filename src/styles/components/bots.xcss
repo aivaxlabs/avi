@@ -70,6 +70,90 @@
   width: 190px;
 }
 
+.workspace-dialog.import-bot-dialog {
+  width: min(560px, calc(100vw - 32px));
+
+  > form > .dialog-header > .import-bot-heading {
+    display: grid;
+    gap: 2px;
+
+    > h2 {
+      margin: 0;
+      font-size: --font-md;
+      font-weight: 600;
+    }
+
+    > .import-bot-step {
+      color: var(--text-3);
+      font-size: --font-xs;
+    }
+  }
+
+  > form > .workspace-dialog-body {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    padding-bottom: 4px;
+
+    > p {
+      margin: 0;
+      color: var(--text-2);
+      font-size: --font-sm;
+      line-height: 1.5;
+    }
+
+    > .import-bot-prompt {
+      padding: 12px 14px;
+      color: var(--text-1);
+      background: var(--background-1);
+      border: 1px solid var(--border-color);
+      border-radius: var(--control-radius-multiline);
+      white-space: pre-wrap;
+      user-select: text;
+    }
+
+    > .import-bot-prompt-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+
+      > .import-bot-copy-status {
+        color: var(--text-3);
+        font-size: --font-xs;
+
+        &.error {
+          color: var(--danger-color);
+        }
+      }
+    }
+
+    > label > .import-bot-response {
+      min-height: 180px;
+      resize: vertical;
+    }
+
+    > .import-bot-warning {
+      color: var(--text-3);
+      font-size: --font-xs;
+      line-height: 1.5;
+    }
+
+    > .import-bot-error {
+      color: var(--danger-color);
+      overflow-wrap: anywhere;
+    }
+  }
+
+  > form > .workspace-dialog-footer {
+    justify-content: flex-end;
+
+    > .import-bot-back {
+      margin-right: auto;
+    }
+  }
+}
+
 .bot-submenu-holder {
   position: relative;
 

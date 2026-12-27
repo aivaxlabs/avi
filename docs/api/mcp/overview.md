@@ -54,6 +54,8 @@ Global bot activation hours, Snoozes, and FIFO capacity apply only to automatic 
 
 `bots_list` includes `instructions` from `BOT.md`, `routines` from `routines.json` with next run times, and any `routinesErrors`. Avi refreshes these fields when it detects file edits, even for disabled bots. `bots_activate({ id })` runs a waiting priority item first, or otherwise makes the bot review its full scope; instructions live in the bot's `BOT.md` and are reloaded automatically.
 
+`bots_create` also accepts optional `instructions` (Markdown written to the new bot's `BOT.md`), `memory` (Markdown written to its `MEMORY.md`), and `routines` (an array of `{ id, name, cron, prompt, enabled? }` written to `routines.json`). These fields are create-only and are validated before anything is persisted; omitted files keep their defaults, with `MEMORY.md` inheriting project memory when present. The tool writes only inside the new bot's isolated data folder and never returns the supplied memory content in its result. `bots_update` does not accept these fields; edit the files through their existing surfaces.
+
 Local schemas use the current Desktop model catalog.
 
 MCP remains tool-oriented. Use [RPC WebSockets](../rpc/overview.md) for application requests and [conversation streams](../rpc/streaming.md) for live events.

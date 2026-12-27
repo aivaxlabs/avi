@@ -494,6 +494,118 @@ try {
     'deleting a bot must preserve its work threads as history',
   );
 
+  // Import bot: bots_create accepts initial file content only, validates before persisting,
+  // writes it into the new bot's isolated data folder, and exposes it through list/activation.
+  const createTool = tool('bots_create');
+  assert.equal(createTool.canEditFile, true, 'bots_create can write initial bot files');
+  assert.equal(createTool.canPerformDestructiveActions, false);
+  for (const field of ['instructions', 'memory', 'routines']) {
+    assert.ok(createTool.inputSchema.properties[field], `bots_create schema exposes ${field}`);
+    assert.equal(tool('bots_update').inputSchema.properties.changes.properties[field], undefined, `bots_update does not accept ${field}`);
+  }
+  assert.deepEqual(createTool.inputSchema.properties.routines.items.required, ['id', 'name', 'cron', 'prompt']);
+  assert.equal(createTool.inputSchema.properties.routines.items.additionalProperties, false);
+  const importedInstructions = '# Release bot\n\nOwn the release checklist.\n';
+  const importedMemory = '# Memory\n\n### Decisions\n- Ship on Fridays.\n';
+  const importedRoutines = [
+    { id: 'daily', name: 'Daily review', cron: '0 9 * * 1-5', prompt: 'Review open releases.' },
+    { id: 'weekly', name: 'Weekly report', cron: '0 17 * * 5', prompt: 'Write the weekly report.', enabled: false },
+  ];
+  const imported = await createTool.execute({
+    name: 'Imported release bot',
+    model: model.id,
+    workingFolder: workspace,
+    instructions: importedInstructions,
+    memory: importedMemory,
+    routines: importedRoutines,
+  }, context);
+  const importedDataFolder = join(workspace, '.avi-bots', imported.bot.id);
+  assert.equal(imported.bot.dataFolder, undefined, 'bots_create result does not embed file contents');
+  assert.equal(await readFile(join(importedDataFolder, 'BOT.md'), 'utf8'), importedInstructions);
+  assert.equal(await readFile(join(importedDataFolder, 'MEMORY.md'), 'utf8'), importedMemory);
+  const importedRoutinesFile = await readFile(join(importedDataFolder, 'routines.json'), 'utf8');
+  assert.deepEqual(JSON.parse(importedRoutinesFile), { version: 1, routines: importedRoutines.map((routine) => ({ ...routine, enabled: routine.enabled ?? true })) });
+  const importedListed = (await tool('bots_list').execute({}, context)).bots.find((bot) => bot.id === imported.bot.id);
+  const { routineNextRunAt } = await import('../src/main/bot-routines.js');
+  assert.equal(importedListed.instructions, importedInstructions);
+  assert.deepEqual(importedListed.routines.map(({ id, name, cron, prompt, enabled }) => ({ id, name, cron, prompt, enabled })), importedRoutines.map((routine) => ({ ...routine, enabled: routine.enabled ?? true })));
+  assert.deepEqual(importedListed.routinesErrors, []);
+  assert.equal(importedListed.routines.find((routine) => routine.id === 'weekly').nextRunAt, null);
+  assert.equal(importedListed.routines.find((routine) => routine.id === 'daily').nextRunAt, routineNextRunAt({ ...importedRoutines[0], enabled: true })?.toISOString() ?? null, 'enabled routines expose their next run time');
+  assert.equal(botManager.describeInvocationBot(imported.bot.conversationId).instructions, importedInstructions);
+  assert.equal(importedListed.instructionsError ?? null, null);
+  assert.equal(importedListed.memoryError ?? null, null);
+  const importedActivationCount = activationRequests.length;
+  const importedActivated = await tool('bots_activate').execute({ id: imported.bot.id }, context);
+  assert.equal(importedActivated.activated, true);
+  assert.equal(activationRequests.length, importedActivationCount + 1);
+  assert.equal(botManager.describeInvocationBot(imported.bot.conversationId).instructions, importedInstructions);
+  chatRunner.runs.clear();
+
+  const partial = await createTool.execute({
+    name: 'Partial import',
+    model: model.id,
+    workingFolder: workspace,
+    memory: '# Memory\n\nOnly memory is supplied.\n',
+  }, context);
+  const partialDataFolder = join(workspace, '.avi-bots', partial.bot.id);
+  assert.equal(await readFile(join(partialDataFolder, 'MEMORY.md'), 'utf8'), '# Memory\n\nOnly memory is supplied.\n');
+  assert.equal(await readFile(join(partialDataFolder, 'BOT.md'), 'utf8'), '# Instructions\n\nDurable instructions for this bot. Update this file directly; it is reloaded automatically.\n\nRecord user-requested preference changes in MEMORY.md instead of here when they are general working style rather than bot identity.\n');
+  assert.deepEqual(JSON.parse(await readFile(join(partialDataFolder, 'routines.json'), 'utf8')), { version: 1, routines: [] });
+
+  const projectMemory = '# Project memory\n\nKeep this untouched.\n';
+  await writeFile(join(workspace, 'MEMORY.md'), projectMemory, 'utf8');
+  let inherited;
+  let explicit;
+  try {
+    inherited = await createTool.execute({ name: 'Inherited memory', model: model.id, workingFolder: workspace }, context);
+    assert.equal(await readFile(join(workspace, '.avi-bots', inherited.bot.id, 'MEMORY.md'), 'utf8'), projectMemory, 'omitted memory inherits project memory');
+    explicit = await createTool.execute({
+      name: 'Explicit memory',
+      model: model.id,
+      workingFolder: workspace,
+      memory: '# Explicit memory\n',
+    }, context);
+    assert.equal(await readFile(join(workspace, '.avi-bots', explicit.bot.id, 'MEMORY.md'), 'utf8'), '# Explicit memory\n');
+    assert.equal(await readFile(join(workspace, 'MEMORY.md'), 'utf8'), projectMemory, 'project memory is never overwritten');
+  } finally {
+    await writeFile(join(workspace, 'MEMORY.md'), '', 'utf8');
+  }
+  assert.equal(await readFile(join(importedDataFolder, 'MEMORY.md'), 'utf8'), importedMemory, 'existing bot memory is never overwritten');
+
+  const beforeRejected = botManager.describeBots().length;
+  const rejectedCases = [
+    [{ name: 'Bad routines', model: model.id, workingFolder: workspace, routines: [{ id: 'bad', name: 'Bad', cron: 'nope', prompt: 'P.' }] }, /cron/],
+    [{ name: 'Duplicate routines', model: model.id, workingFolder: workspace, routines: [importedRoutines[0], importedRoutines[0]] }, /duplicate/],
+    [{ name: 'Bad instructions', model: model.id, workingFolder: workspace, instructions: 42 }, /instructions must be a string/],
+    [{ name: 'Bad memory', model: model.id, workingFolder: workspace, memory: ['x'] }, /memory must be a string/],
+    [{ name: 'Bad routines type', model: model.id, workingFolder: workspace, routines: 'nope' }, /routines must be an array/],
+    [{ name: 'Oversized instructions', model: model.id, workingFolder: workspace, instructions: 'x'.repeat(16 * 1024 * 1024 + 1) }, /16 MiB/],
+  ];
+  for (const [input, pattern] of rejectedCases) {
+    await assert.rejects(() => createTool.execute(input, context), pattern);
+  }
+  assert.equal(botManager.describeBots().length, beforeRejected, 'invalid imports create no bot');
+  assert.equal(listAllConversations().filter((conversation) => conversation.conversationType === 'bot').length, beforeRejected, 'invalid imports create no conversation');
+
+  const blockedWorkspace = join(resolvedProfile, 'blocked-workspace');
+  await mkdir(blockedWorkspace, { recursive: true });
+  await writeFile(join(blockedWorkspace, '.avi-bots'), 'not a directory', 'utf8');
+  await assert.rejects(
+    () => botManager.createBotFromConfig(
+      { name: 'Write failure', model: model.id, workingFolder: blockedWorkspace },
+      { instructions: 'x', memory: 'y', routines: [] },
+    ),
+    /ENOTDIR|not a directory|EEXIST|already exists/i,
+  );
+  assert.equal(botManager.describeBots().length, beforeRejected, 'write failure leaves no residual bot');
+  assert.equal(listAllConversations().filter((conversation) => conversation.conversationType === 'bot').length, beforeRejected, 'write failure leaves no residual conversation');
+
+  await tool('bots_delete').execute({ id: imported.bot.id }, context);
+  await tool('bots_delete').execute({ id: partial.bot.id }, context);
+  await tool('bots_delete').execute({ id: inherited.bot.id }, context);
+  await tool('bots_delete').execute({ id: explicit.bot.id }, context);
+
   console.log('Bot management tool tests passed.');
 } finally {
   botManager?.stop();
