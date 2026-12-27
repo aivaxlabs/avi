@@ -8,19 +8,23 @@ import './styles.css';
 
 applyTheme(readAppearance());
 
-const WindowApp = new URLSearchParams(window.location.search).get('window') === 'quick-chat'
+const WindowApp = !window.chatApp.isWeb && new URLSearchParams(window.location.search).get('window') === 'quick-chat'
   ? QuickChatApp
   : App;
 
 document.documentElement.classList.toggle('quick-chat-window', WindowApp === QuickChatApp);
 
-createRoot(document.getElementById('root'), {
+const root = createRoot(document.getElementById('root'), {
   onUncaughtError: (error, errorInfo) => {
     window.chatApp.diagnostics.reportReactFatal(
       `${error instanceof Error ? (error.stack || error.message) : String(error)}${errorInfo.componentStack ?? ''}`,
     );
   },
-}).render(
+});
+if (window.chatApp.isWeb) {
+  window.addEventListener('avi:disconnected', () => root.unmount(), { once: true });
+}
+root.render(
   <React.StrictMode>
     <KeyboardShortcuts />
     <WindowApp />

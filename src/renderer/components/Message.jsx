@@ -79,7 +79,7 @@ import { directivesToMarkdown, extractMessageAsides } from '../../shared/directi
 import { ChatSecret, SecretMessageScope } from './ChatSecret.jsx';
 import { ScrollFollow } from '../lib/scroll-follow.js';
 import { classNames, formatMetricDuration } from '../lib/format.js';
-import { AttachmentImage, AttachmentVideo } from './AttachmentVideo.jsx';
+import { AttachmentImage, AttachmentVideo, useAttachmentPreview } from './AttachmentVideo.jsx';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { CopyablePanel, RichContent } from './RichContent.jsx';
 import {
@@ -378,9 +378,9 @@ function CrossThreadMessageCard({ message }) {
 
 export function attachmentOpenProps(attachment, onPreview) {
   const previewable = ['image_url', 'video_url'].includes(attachment.kind)
-    ? Boolean(attachment.dataUrl)
+    ? Boolean(attachment.dataUrl || attachment.messageId)
     : attachment.kind === 'input_audio'
-      ? Boolean(attachment.base64)
+      ? Boolean(attachment.base64 || attachment.messageId)
       : typeof attachment.text === 'string';
   if (attachment.kind === 'context_marker' || !(attachment.path || previewable)) return {};
 
@@ -406,6 +406,7 @@ export function attachmentOpenProps(attachment, onPreview) {
 }
 
 export function AttachmentLightbox({ attachment, onClose, onImageContextMenu }) {
+  const previewUrl = useAttachmentPreview(attachment);
   useEffect(() => {
     const closeOnEscape = (event) => {
       if (event.key === 'Escape') onClose();
@@ -433,7 +434,7 @@ export function AttachmentLightbox({ attachment, onClose, onImageContextMenu }) 
           onContextMenu={onImageContextMenu && ((event) => onImageContextMenu(event, attachment))}
         />
       ) : attachment.kind === 'input_audio' ? (
-        <audio controls autoPlay src={`data:${attachment.mime};base64,${attachment.base64}`} />
+        <audio controls autoPlay src={attachment.base64 ? `data:${attachment.mime};base64,${attachment.base64}` : previewUrl} />
       ) : (
         <pre>{attachment.text}</pre>
       )}
@@ -520,7 +521,7 @@ function UserMessage({ message, editing, onEdit, editor, reaction = null }) {
         {visibleAttachments.length > 0 && (
           <div className="attachment-list user-attachment-list" aria-label="Message attachments">
             {visibleAttachments.map((attachment) => (
-              attachment.kind === 'image_url' && (attachment.dataUrl || attachment.path)
+              attachment.kind === 'image_url' && (attachment.dataUrl || attachment.path || attachment.messageId)
                 ? (
                     <button
                       key={attachment.id}
@@ -534,7 +535,7 @@ function UserMessage({ message, editing, onEdit, editor, reaction = null }) {
                       <AttachmentImage attachment={attachment} alt={attachment.name} />
                     </button>
                   )
-                : attachment.kind === 'video_url' && (attachment.path || attachment.dataUrl)
+                : attachment.kind === 'video_url' && (attachment.path || attachment.dataUrl || attachment.messageId)
                   ? (
                       <div key={attachment.id} className="user-attachment-video" title={attachment.name}>
                         <AttachmentVideo attachment={attachment} controls preload="metadata" />
@@ -791,11 +792,11 @@ function AssistantMessage({
           </div>
         ) : null}
         {message.attachments.some((attachment) => (
-          attachment.kind === 'image_url' && (attachment.dataUrl || attachment.path)
+          attachment.kind === 'image_url' && (attachment.dataUrl || attachment.path || attachment.messageId)
         )) && (
           <div className="attachment-list user-attachment-list" aria-label="Generated images">
             {message.attachments.filter((attachment) => (
-              attachment.kind === 'image_url' && (attachment.dataUrl || attachment.path)
+              attachment.kind === 'image_url' && (attachment.dataUrl || attachment.path || attachment.messageId)
             )).map((attachment) => (
               <button
                 key={attachment.id}

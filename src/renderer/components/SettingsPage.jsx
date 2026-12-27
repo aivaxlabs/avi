@@ -76,6 +76,23 @@ const contextSortOptions = [
   { value: 'name-asc', label: 'A-Z' },
   { value: 'name-desc', label: 'Z-A' },
 ];
+// Web session: host/credential management stays in the desktop app; the paired
+// browser session must not query or render those surfaces (2026-12-26).
+const DESKTOP_ONLY_VIEWS = new Set([
+  'list',
+  'type',
+  'provider',
+  'model',
+  'routers',
+  'router',
+  'context-folders',
+  'context-folder',
+  'mcp',
+  'plugins',
+  'aivax',
+  'profiles',
+  'about',
+]);
 const capabilityOptions = [
   { value: 'images', label: 'Images' },
   { value: 'video', label: 'Video' },
@@ -522,9 +539,14 @@ export function SettingsPage({
   onSaveDefaultModels,
   onSaveTuning,
 }) {
-  const [view, setView] = useState(
-    initialView ?? (initialContextFolder ? 'context-folder' : folderMode ? 'folder-list' : 'general'),
-  );
+  const isWeb = window.chatApp?.restrictedBrowser === true;
+  const [view, setView] = useState(() => {
+    const requestedView = initialView ?? (initialContextFolder ? 'context-folder' : folderMode ? 'folder-list' : 'general');
+    return isWeb && DESKTOP_ONLY_VIEWS.has(requestedView) ? 'desktop-only' : requestedView;
+  });
+  useEffect(() => {
+    if (isWeb && DESKTOP_ONLY_VIEWS.has(view)) setView('desktop-only');
+  }, [isWeb, view]);
   const [shortcutFooter, setShortcutFooter] = useState(null);
   const [botFooter, setBotFooter] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
@@ -697,7 +719,7 @@ export function SettingsPage({
   }, [contextPresetOpen]);
 
   useEffect(() => {
-    if (view !== 'routers') return undefined;
+    if (isWeb || view !== 'routers') return undefined;
     let cancelled = false;
     setRoutersLoading(true);
     setError('');
@@ -714,10 +736,10 @@ export function SettingsPage({
     return () => {
       cancelled = true;
     };
-  }, [view]);
+  }, [isWeb, view]);
 
   useEffect(() => {
-    if (view !== 'context-folders') return undefined;
+    if (isWeb || view !== 'context-folders') return undefined;
     let cancelled = false;
     setContextLoading(true);
     setError('');
@@ -736,7 +758,7 @@ export function SettingsPage({
     return () => {
       cancelled = true;
     };
-  }, [view]);
+  }, [isWeb, view]);
 
   useEffect(() => {
     if (view !== 'general') return undefined;
@@ -768,7 +790,7 @@ export function SettingsPage({
   }, [view, terminalShellLoadAttempt]);
 
   useEffect(() => {
-    if (view !== 'context-folder' || !selectedContextFolder) return undefined;
+    if (isWeb || view !== 'context-folder' || !selectedContextFolder) return undefined;
     let cancelled = false;
     setContextLoading(true);
     setError('');
@@ -794,10 +816,10 @@ export function SettingsPage({
     return () => {
       cancelled = true;
     };
-  }, [contextReload, folderMode, homeFolder?.path, selectedContextFolder, view]);
+  }, [contextReload, folderMode, homeFolder?.path, isWeb, selectedContextFolder, view]);
 
   useEffect(() => {
-    if (view !== 'list' || !providers.some((provider) => provider.id === 'aivax')) return undefined;
+    if (isWeb || view !== 'list' || !providers.some((provider) => provider.id === 'aivax')) return undefined;
     let active = true;
     window.chatApp.providers.state('aivax')
       .then((state) => {
@@ -809,10 +831,10 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [providers, view]);
+  }, [isWeb, providers, view]);
 
   useEffect(() => {
-    if (view !== 'tuning') return undefined;
+    if (isWeb || view !== 'tuning') return undefined;
     let active = true;
     window.chatApp.aivax.state()
       .then((state) => {
@@ -828,10 +850,10 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [view]);
+  }, [isWeb, view]);
 
   useEffect(() => {
-    if (!selectedProvider) {
+    if (isWeb || !selectedProvider) {
       setProviderState(null);
       return undefined;
     }
@@ -849,7 +871,7 @@ export function SettingsPage({
     return () => {
       active = false;
     };
-  }, [selectedProvider?.id, savedProviderFields]);
+  }, [isWeb, selectedProvider?.id, savedProviderFields]);
 
   async function runProviderMutation(mutation) {
     setBusy(true);
@@ -1085,11 +1107,13 @@ export function SettingsPage({
     tuning: 'Tuning',
     personalization: 'Personalization',
     about: 'About Avi',
+    'desktop-only': 'Desktop only',
   }[view];
   const pageDescription = {
     'folder-list': 'Choose Global or a working folder to manage its servers, context, threads, and archive.',
     'folder-threads': selectedContextFolder?.displayPath || selectedContextFolder?.path || '',
     'folder-archive': 'Archived threads in this folder. Retention policies remain in Settings → Maintenance.',
+    'desktop-only': 'These settings manage host credentials, profiles, and installed software, so they are available only in the desktop app.',
     list: 'Manage the connections and models available in chats.',
     routers: 'Route requests across an ordered set of available models.',
     router: 'Configure the routing mode and ordered model sequence.',
@@ -1209,7 +1233,7 @@ export function SettingsPage({
 
           <SettingsNavigationSeparator />
           <span>Models</span>
-          {(!settingsQuery || 'models providers api'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'models providers api'.includes(settingsQuery)) && (
             <button
               className={['list', 'type', 'provider', 'model'].includes(view) ? 'active' : undefined}
               type="button"
@@ -1226,7 +1250,7 @@ export function SettingsPage({
               Providers
             </button>
           )}
-          {(!settingsQuery || 'models routers routing fallback round robin ordered'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'models routers routing fallback round robin ordered'.includes(settingsQuery)) && (
             <button
               className={['routers', 'router'].includes(view) ? 'active' : undefined}
               type="button"
@@ -1256,7 +1280,7 @@ export function SettingsPage({
               Models
             </button>
           )}
-          {(!settingsQuery || 'context instructions skills workflows agents'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'context instructions skills workflows agents'.includes(settingsQuery)) && (
             <button
               className={view.startsWith('context-') ? 'active' : undefined}
               type="button"
@@ -1272,7 +1296,7 @@ export function SettingsPage({
               Context
             </button>
           )}
-          {(!settingsQuery || 'mcp servers integrations tools'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'mcp servers integrations tools'.includes(settingsQuery)) && (
             <button
               className={view === 'mcp' ? 'active' : undefined}
               type="button"
@@ -1286,7 +1310,7 @@ export function SettingsPage({
               MCP Servers
             </button>
           )}
-          {(!settingsQuery || 'plugins extensions javascript themes personalities tools'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'plugins extensions javascript themes personalities tools'.includes(settingsQuery)) && (
             <button
               className={view === 'plugins' ? 'active' : undefined}
               type="button"
@@ -1299,7 +1323,7 @@ export function SettingsPage({
           )}
 
           <SettingsNavigationSeparator />
-          {(!settingsQuery || 'aivax features memory account balance plan web search fetch semantic thread rag collection index image audio speech tts generation enhancements fast compress name smart approve'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'aivax features memory account balance plan web search fetch semantic thread rag collection index image audio speech tts generation enhancements fast compress name smart approve'.includes(settingsQuery)) && (
             <button
               className={view === 'aivax' ? 'active' : undefined}
               type="button"
@@ -1350,7 +1374,7 @@ export function SettingsPage({
               Maintenance
             </button>
           )}
-          {(!settingsQuery || 'profiles profile import export backup transfer accounts'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'profiles profile import export backup transfer accounts'.includes(settingsQuery)) && (
             <button
               className={view === 'profiles' ? 'active' : undefined}
               type="button"
@@ -1366,7 +1390,7 @@ export function SettingsPage({
           )}
 
           <SettingsNavigationSeparator />
-          {(!settingsQuery || 'about avi version website github repository project'.includes(settingsQuery)) && (
+          {!isWeb && (!settingsQuery || 'about avi version website github repository project'.includes(settingsQuery)) && (
             <button
               className={view === 'about' ? 'active' : undefined}
               type="button"
@@ -1378,6 +1402,20 @@ export function SettingsPage({
             >
               <Info size={16} />
               About
+            </button>
+          )}
+          {isWeb && (!settingsQuery || 'desktop only browser web host credentials access keys pairing updates software'.includes(settingsQuery)) && (
+            <button
+              className={view === 'desktop-only' ? 'active' : undefined}
+              type="button"
+              aria-current={view === 'desktop-only' ? 'page' : undefined}
+              onClick={() => {
+                setView('desktop-only');
+                setError('');
+              }}
+            >
+              <Info size={16} />
+              Desktop only
             </button>
           )}
         </nav>
@@ -2142,15 +2180,71 @@ export function SettingsPage({
               <MaintenanceSettings key={selectedContextFolder.path} archiveOnly
                 folderPath={selectedContextFolder.path} onThreadsChange={onThreadsChange} />
             )}
+            {isWeb && view === 'desktop-only' && (
+              <section className="settings-section">
+                <div className="settings-section-heading">
+                  <h3>Available only in the desktop app</h3>
+                  <p>
+                    This browser session is paired with the desktop app and stays in the active profile.
+                    It does not export credentials or manage access, so host configuration that
+                    stores secrets or installs software remains on the desktop machine.
+                  </p>
+                </div>
+                <div className="settings-section-card settings-row-card">
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>Providers and API keys</strong>
+                      <span>Provider connections, keys, model and router editing, and provider import stay in the desktop app. API keys are never sent to this browser session.</span>
+                    </div>
+                  </div>
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>Profiles</strong>
+                      <span>Create, open, import, export, edit, or remove profiles in the desktop app. This session keeps using the profile it was paired with.</span>
+                    </div>
+                  </div>
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>Plugins and MCP servers</strong>
+                      <span>Installing, enabling, removing, or configuring plugins and MCP servers runs trusted code on the desktop machine, so it stays in the desktop app.</span>
+                    </div>
+                  </div>
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>AIVAX account and features</strong>
+                      <span>Connecting or disconnecting an AIVAX account and creating collections stays in the desktop app.</span>
+                    </div>
+                  </div>
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>Context files</strong>
+                      <span>Editing instruction, skill, workflow, and agent files for host folders stays in the desktop app.</span>
+                    </div>
+                  </div>
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>Secret Vault and remote access keys</strong>
+                      <span>Revealing saved secrets and creating, copying, rotating, or removing access keys and pairings stays in the desktop app. This session cannot export credentials or manage who can access Avi.</span>
+                    </div>
+                  </div>
+                  <div className="settings-card-row">
+                    <div className="remote-row-copy">
+                      <strong>Software updates</strong>
+                      <span>Checking for and installing Avi updates happens in the desktop app.</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            )}
             {view === 'remote' && <RemoteSettings />}
-            {view === 'plugins' && <PluginsSettings />}
-            {view === 'aivax' && <AivaxFeaturesSettings />}
+            {view === 'plugins' && !isWeb && <PluginsSettings />}
+            {view === 'aivax' && !isWeb && <AivaxFeaturesSettings />}
             {view === 'maintenance' && (
               <MaintenanceSettings onThreadsChange={onThreadsChange} />
             )}
-            {view === 'profiles' && <ProfilesSettings />}
+            {view === 'profiles' && !isWeb && <ProfilesSettings />}
             {view === 'bots' && <BotSettingsPage footerTarget={botFooter} />}
-            {view === 'mcp' && (
+            {!isWeb && view === 'mcp' && (
               <McpSettings
                 key={folderMode ? selectedContextFolder?.path : 'settings'}
                 initialFolder={folderMode ? selectedContextFolder : initialContextFolder}
@@ -2159,7 +2253,7 @@ export function SettingsPage({
               />
             )}
 
-            {view === 'about' && (
+            {!isWeb && view === 'about' && (
               <section className="settings-about">
                 <div className="settings-about-hero">
                   <img className="settings-about-logo" src={aviIconUrl} alt="Avi logo" />
@@ -2493,7 +2587,7 @@ export function SettingsPage({
               </div>
             )}
 
-            {(view === 'about' || (view === 'general' && updateState?.available)) && (
+            {!isWeb && (view === 'about' || (view === 'general' && updateState?.available)) && (
                 <section className={`settings-section-card settings-update${updateState?.available ? ' available' : ''}`} aria-label="Application updates">
                   <div className="settings-update-copy" role="status">
                     <span className="settings-update-label">Software updates</span>
@@ -2674,6 +2768,7 @@ export function SettingsPage({
                   </div>
                 </section>
 
+                {!isWeb && (
                 <section className="settings-section">
                   <div className="settings-section-heading">
                     <h3>Desktop</h3>
@@ -2718,6 +2813,7 @@ export function SettingsPage({
                     </label>
                   </div>
                 </section>
+                )}
               </div>
             )}
 
@@ -3193,7 +3289,7 @@ export function SettingsPage({
                     appearance={appearance}
                     previewScheme={previewScheme}
                     themeCatalog={pluginCatalog.themes ?? []}
-                    onCreateTheme={onCreateTheme}
+                    onCreateTheme={isWeb ? undefined : onCreateTheme}
                     desktop={desktop}
                     onDesktopChange={onDesktopChange}
                     onChange={(next) => {

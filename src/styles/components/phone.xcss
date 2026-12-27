@@ -1,0 +1,414 @@
+html[data-phone] {
+  --phone-height: 100dvh;
+  --phone-top: 0px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --control-height: 44px;
+  --control-height-small: 38px;
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+  background: var(--background-1);
+  overscroll-behavior: none;
+
+  &[data-keyboard] {
+    --safe-bottom: 0px;
+  }
+
+  > body {
+    position: fixed;
+    top: var(--phone-top);
+    height: var(--phone-height);
+    border: 0;
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  }
+
+  :is(input, textarea, select):not([type="checkbox"]) {
+    font-size: max(1rem, 16px);
+  }
+
+  button, summary, a {
+    touch-action: manipulation;
+  }
+
+  .web-connection {
+    height: 100%;
+    padding: 28px 24px;
+    background: var(--background-1);
+    grid-template-columns: minmax(0, 1fr);
+    align-items: safe center;
+
+    > form, > section {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
+
+      > h1 {
+        margin-top: 8px;
+        font-size: 1.85rem;
+        font-weight: 600;
+        letter-spacing: -.035em;
+      }
+
+      > label {
+        font-weight: 500;
+        margin-bottom: -6px;
+      }
+
+      > .button, > .input {
+        width: 100%;
+        min-height: 50px;
+        padding-inline: 18px;
+      }
+
+      > .button {
+        justify-content: center;
+        text-decoration: none;
+      }
+
+      > details {
+        color: var(--text-3);
+        font-size: var(--font-sm);
+        line-height: 1.55;
+
+        > summary {
+          text-align: center;
+          padding: 12px 0;
+          color: var(--text-2);
+        }
+      }
+    }
+  }
+
+  .app-shell.narrow-window {
+    --navigation-drawer-width: min(340px, calc(100vw - 92px - var(--safe-left) - var(--safe-right)));
+    grid-template-rows: auto minmax(0, 1fr);
+    background: var(--background-1);
+
+    > .phone-header {
+      display: grid;
+      align-items: center;
+      grid-template-columns: minmax(0, 1fr) 44px;
+      padding: 4px 52px 4px 56px;
+      border-bottom: 1px solid var(--border-color);
+      color: var(--text-1);
+
+      > strong {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-weight: 600;
+        letter-spacing: -.015em;
+      }
+
+      > .icon-button {
+        width: 44px;
+        height: 44px;
+        color: inherit;
+      }
+
+      > [role="status"] {
+        grid-column: 1 / -1;
+        font-size: var(--font-sm);
+        padding-bottom: 6px;
+      }
+
+      &:has([aria-label="Back to chat"]) {
+        padding-right: 8px;
+      }
+    }
+
+    .auxiliary-panel-toggle {
+      top: calc(var(--phone-top) + var(--safe-top) + 4px);
+      right: calc(var(--safe-right) + 6px);
+      width: 44px;
+      height: 44px;
+      border: 0;
+      opacity: 1;
+      color: var(--text-1);
+      background: transparent;
+
+      &.navigation-toggle {
+        left: calc(var(--safe-left) + 4px);
+      }
+
+      > svg {
+        width: 21px;
+        height: 21px;
+      }
+    }
+
+    > .activity-bar, .home-composer > .home-sidebar {
+      top: calc(var(--phone-top) + var(--safe-top));
+      height: calc(var(--phone-height) - var(--safe-top) - var(--safe-bottom));
+      bottom: auto;
+    }
+
+    > .activity-bar {
+      left: var(--safe-left);
+      overflow: hidden auto;
+      scrollbar-width: none;
+      padding: 54px 4px 4px;
+
+      > button {
+        flex: 0 0 44px;
+        width: 44px;
+        height: 44px;
+      }
+    }
+
+    .home-composer > .home-sidebar {
+      left: calc(52px + var(--safe-left));
+      border-radius: 0 18px 18px 0;
+
+      .sidebar {
+        .nav-actions button, .conversation-main {
+          min-height: 44px;
+        }
+
+        .conversation-item {
+          .icon-button {
+            width: 38px;
+            height: 40px;
+            opacity: 1;
+            pointer-events: auto;
+          }
+
+          .conversation-age {
+            display: none;
+          }
+        }
+      }
+    }
+
+    .chat-workspace.with-auxiliary-panel .auxiliary-panel {
+      top: var(--phone-top);
+      height: var(--phone-height);
+      padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+    }
+
+    .chat-workspace > .orchestration-container > .orchestration-page {
+      padding-top: 12px;
+    }
+  }
+
+  .app-shell.narrow-window .chat-view-slot .chat-area {
+    --composer-bottom: 0px;
+
+    > .message-markers, > .empty-chat-background {
+      display: none;
+    }
+
+    &:not(.has-chat-avatar) > .chat-scroll {
+      padding-top: 16px;
+    }
+
+    > .chat-scroll {
+      scrollbar-gutter: auto;
+      overscroll-behavior-y: contain;
+      padding-inline: 14px;
+      padding-bottom: calc(var(--composer-clearance, 176px) + 20px);
+      overflow-wrap: anywhere;
+    }
+
+    &.chat-empty {
+      display: block;
+      padding-top: 0;
+
+      > .chat-scroll {
+        height: 100%;
+
+        > .empty-chat {
+          gap: 18px;
+          min-height: 100%;
+          transform: none;
+
+          > h1 {
+            font-size: 1.6rem;
+            max-width: 16ch;
+            letter-spacing: -.035em;
+            font-weight: 500;
+            text-wrap: balance;
+          }
+        }
+      }
+
+      > .composer-wrap:not(.inline-composer-wrap) {
+        position: absolute;
+        bottom: 0;
+        padding-top: 6px;
+
+        .composer::before {
+          display: none;
+        }
+
+        .command-picker-list {
+          max-height: min(280px, calc(var(--phone-height) * .42));
+        }
+      }
+    }
+  }
+
+  .chat-area {
+    // 2026-12-26: Anchor fixed menus to the chat, which already excludes the header, keyboard and safe areas.
+    contain: layout;
+  }
+
+  .chat-area .composer-wrap {
+    padding: 6px 10px 8px;
+    transition: none;
+
+    // 2026-12-26: A backdrop filter makes the frame the containing block for fixed pickers instead of the visible viewport.
+    .composer-frame {
+      backdrop-filter: none;
+      background: var(--background-0);
+      padding: 0;
+    }
+
+    .composer {
+      margin: 0;
+      border: none;
+      background: transparent;
+      border-radius: 22px;
+      padding: 9px;
+
+      textarea, .composer-highlights {
+        font-size: 16px;
+        min-height: 42px;
+        max-height: min(200px, calc(var(--phone-height) * .28));
+      }
+    }
+
+    .composer-main {
+      column-gap: 4px;
+      align-items: center;
+    }
+
+    &:not(.inline-composer-wrap) .composer-main {
+      grid-template-columns: auto auto minmax(0, 1fr) auto;
+    }
+
+    .round-button, .permission-mode-trigger, .model-input-trigger {
+      min-width: 44px;
+      height: 44px;
+    }
+
+    .permission-mode-trigger {
+      justify-content: center;
+      padding-inline: 6px;
+    }
+
+    .model-input-holder, .model-input-trigger {
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    .model-input-trigger {
+      padding: 0 4px;
+      font-size: var(--font-sm);
+    }
+
+    .permission-mode-menu, .model-input-menu, .attachment-dropdown-menu {
+      position: fixed;
+      inset: auto 10px 10px;
+      width: auto;
+      max-width: none;
+      max-height: calc(100% - 20px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-radius: 18px;
+    }
+
+    .model-input-menu-list {
+      max-height: none;
+    }
+
+    .model-reasoning-submenu {
+      position: static;
+      width: 100%;
+    }
+  }
+
+  .user-message-actions, .focused-bot-actions, .message-meta, .git-review-tree-action {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+  }
+
+  .user-message-action, .assistant-actions button, .auxiliary-tab-close, .auxiliary-add-button {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .dropdown-menu .dropdown-menu-item {
+    min-height: 44px;
+  }
+
+  .dialog-backdrop {
+    top: var(--phone-top);
+    height: var(--phone-height);
+    padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 8px);
+
+    > :is([role="dialog"], .model-dialog, .search-dialog, .mcp-dialog) {
+      max-width: 100%;
+      max-height: 100%;
+    }
+  }
+
+  .settings-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+
+    > .settings-sidebar {
+      border: 0;
+      border-bottom: 1px solid var(--border-color);
+      max-height: calc(var(--phone-height) * .31);
+      overflow: auto;
+
+      .settings-back, .settings-sidebar-titlebar, .settings-sidebar-heading, .settings-navigation-separator {
+        display: none;
+      }
+
+      > .settings-navigation {
+        display: flex;
+        flex: none;
+        gap: 4px;
+        padding: 4px 12px 8px;
+        overflow-x: auto;
+        scrollbar-width: none;
+
+        > button {
+          flex: none;
+          min-height: 42px;
+          width: auto;
+          white-space: nowrap;
+        }
+      }
+    }
+
+    .settings-page-header {
+      padding: 14px 16px;
+      flex-wrap: wrap;
+    }
+
+    .settings-content {
+      padding: 12px 16px 24px;
+      overflow-wrap: anywhere;
+      scrollbar-gutter: auto;
+    }
+
+    .shortcut-row, .model-option-row, .aivax-landing-intro, .aivax-landing-features {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  .recording-bar, .approval-card-footer, .approval-card-actions, .assistant-actions {
+    flex-wrap: wrap;
+  }
+
+  @media (max-height: 460px) {
+    .chat-area .empty-chat > img, .web-connection .phone-mark {
+      display: none;
+    }
+  }
+}

@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 
-function useAttachmentPreview(attachment) {
+export function useAttachmentPreview(attachment) {
   const [preview, setPreview] = useState(null);
 
   useEffect(() => {
-    if (attachment?.dataUrl || !attachment?.path) {
+    const previewableKind = ['image_url', 'video_url', 'input_audio'].includes(attachment?.kind)
+      || attachment?.mime === 'application/pdf';
+    if (attachment?.dataUrl || !previewableKind || !(attachment?.path || attachment?.messageId)) {
       setPreview(null);
       return undefined;
     }
@@ -39,7 +41,7 @@ function useAttachmentPreview(attachment) {
       clearTimeout(renewalTimer);
       if (token) void window.chatApp.attachments.releasePreview(token);
     };
-  }, [attachment?.dataUrl, attachment?.path]);
+  }, [attachment?.dataUrl, attachment?.path, attachment?.messageId, attachment?.conversationId, attachment?.id]);
 
   return attachment?.dataUrl ?? preview?.url;
 }

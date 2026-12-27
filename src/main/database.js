@@ -55,6 +55,62 @@ export const remoteOperationStatements = {
   usage: db.prepare('SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(response AS BLOB))), 0) AS bytes FROM remote_operations'),
 };
 db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+
+db.exec(`CREATE TABLE IF NOT EXISTS browser_sessions (
+  digest TEXT PRIMARY KEY,
+  origin TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  full_access INTEGER NOT NULL CHECK (full_access IN (0, 1))
+) STRICT`);
+export const browserSessions = {
+  prune: db.prepare('DELETE FROM browser_sessions WHERE expires_at <= ?'),
+  count: db.prepare('SELECT COUNT(*) AS count FROM browser_sessions WHERE expires_at > ?'),
+  find: db.prepare(`SELECT expires_at AS expiresAt, full_access AS fullAccess FROM browser_sessions
+    WHERE digest = ? AND origin = ? AND expires_at > ?`),
+  save: db.prepare('INSERT INTO browser_sessions (digest, origin, expires_at, full_access) VALUES (?, ?, ?, ?)'),
+  revoke: db.prepare('DELETE FROM browser_sessions WHERE digest = ?'),
+  revokeAll: db.prepare('DELETE FROM browser_sessions'),
+};
+
+// 2026-12-27: A failed SQLite delete must not restore access after a restart.
+// Only failed revocations need the local recovery file, never a token or pairing code.
+const pendingBrowserPath = join(storageDir, 'pending-browser-revocations');
+const pendingRevocations = new Set();
+try {
+  const entries = readFileSync(pendingBrowserPath, 'utf8').trim().split('\n');
+  for (const entry of entries) pendingRevocations.add(/^[a-f0-9]{64}$/.test(entry) ? entry : '*');
+} catch (error) {
+  if (error.code !== 'ENOENT') pendingRevocations.add('*');
+}
+
+export function browserAccessBlocked(id) {
+  return pendingRevocations.has('*') || pendingRevocations.has(id);
+}
+
+export function revokeBrowserSessions(id = '*') {
+  try {
+    if (id === '*') browserSessions.revokeAll.run();
+    else browserSessions.revoke.run(id);
+  } catch {
+    pendingRevocations.add(id);
+    try {
+      writeFileSync(pendingBrowserPath, [...pendingRevocations].join('\n'), { mode: 0o600, flush: true });
+    } catch {
+      throw new Error('Browser access is blocked for this process only. Retry revocation before restarting Avi.');
+    }
+    throw new Error('Browser access is blocked but revocation could not be saved. Retry in Remote Control.');
+  }
+  if (!pendingRevocations.size) return;
+  if (id === '*') pendingRevocations.clear();
+  else pendingRevocations.delete(id);
+  if (!pendingRevocations.size) rmSync(pendingBrowserPath, { force: true });
+}
+
+export function retryBrowserRevocations() {
+  if (pendingRevocations.has('*')) return revokeBrowserSessions();
+  for (const id of pendingRevocations) revokeBrowserSessions(id);
+}
+
 const secureStorage = {
   aivaxAccessToken: null,
   mcpOAuthSessions: {},
@@ -2076,9 +2132,12 @@ export function getRemoteSettings() {
   return normalizeRemoteSettings(readJson('remoteSettings'));
 }
 
+export function validateRemoteSettings(value) {
+  return normalizeRemoteSettings(value, true);
+}
+
 export function setRemoteSettings(value) {
-  const current = getRemoteSettings();
-  const settings = normalizeRemoteSettings({ ...current, ...value }, true);
+  const settings = validateRemoteSettings({ ...getRemoteSettings(), ...value });
   writeJson('remoteSettings', settings);
   return settings;
 }
@@ -3397,6 +3456,23 @@ export function reconcileConversationMedia() {
   return result;
 }
 
+export function getTokenTotals() {
+  return db.prepare(`
+    SELECT COALESCE(SUM(json_extract(usage, '$.inputTokens')), 0) AS inputTokens,
+           COALESCE(SUM(json_extract(usage, '$.outputTokens')), 0) AS outputTokens,
+           COALESCE(SUM(json_extract(usage, '$.cachedInputTokens')), 0) AS cachedInputTokens,
+           COALESCE(SUM(json_extract(usage, '$.reasoningTokens')), 0) AS reasoningTokens,
+           COALESCE(SUM(json_extract(usage, '$.totalTokens')), 0) AS totalTokens
+    FROM (SELECT usage FROM messages WHERE role = 'assistant' UNION ALL SELECT usage FROM inference_usage)
+    WHERE json_valid(usage)
+  `).get();
+}
+
+export function checkProfileDatabase({ optimize = false } = {}) {
+  if (optimize) db.exec('PRAGMA optimize');
+  return { ...getArchiveStats(), integrity: db.prepare('PRAGMA quick_check(1)').get().quick_check };
+}
+
 export function getArchiveStats() {
   const counts = statements.conversationCounts.get();
   const databasePath = join(storageDir, 'aivax.sqlite');
@@ -4292,7 +4368,12 @@ export function messageToApiBlocks(message, capabilities = {}) {
     providerContinuation = null;
   };
 
+  let requestSequence;
   for (const segment of segments) {
+    if (segment.type === 'content' || segment.type === 'reasoning' || segment.type === 'tool-call') {
+      if (segment.requestSequence !== requestSequence) flush();
+      requestSequence = segment.requestSequence;
+    }
     if (segment.type === 'content' || segment.type === 'reasoning') {
       if (toolCalls.length > 0) flush();
       if (segment.type === 'content') content += segment.text ?? '';
@@ -4659,6 +4740,7 @@ function normalizeRemoteSettings(value, strict = false) {
   };
   if (strict && (
     typeof settings.enabled !== 'boolean'
+    || !(typeof settings.port === 'number' || (typeof settings.port === 'string' && /^\d+$/.test(settings.port)))
     || !Number.isInteger(port)
     || port < 1
     || port > 65_535

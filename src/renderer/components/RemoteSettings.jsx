@@ -9,6 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { browserSessionDays } from '../../shared/browser-session.js';
 import { encodeQrSvg } from '../lib/qr-code.js';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { Presence } from './Overlay.jsx';
@@ -16,6 +17,7 @@ import { Presence } from './Overlay.jsx';
 const OPENCODE_CUSTOM_URL_KEY = 'avi.remote.opencodeCustomUrl';
 const REMOTE_TABS = [
   ['local', 'Local'],
+  ['browser', 'Browser'],
   ['keys', 'Manage Keys'],
   ['avi-app', 'Avi App'],
   ['opencode', 'OpenCode'],
@@ -193,7 +195,108 @@ function AviAppPairing({ state }) {
   );
 }
 
+function BrowserSessions({ browser, busy, onRevoke }) {
+  return (
+    <div className="settings-card-row">
+      <span>Paired sessions: {browser?.sessions ?? 0}</span>
+      <button type="button" className="button danger" disabled={busy || !(browser?.sessions || browser?.pendingUntil)}
+        onClick={onRevoke}>Revoke all browser access</button>
+    </div>
+  );
+}
+
+function BrowserPairing({ state, onState }) {
+  const [address, setAddress] = useState('');
+  const [pairing, setPairing] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const origin = address.trim() ? aviAppOrigin(address) : `http://127.0.0.1:${state.port}`;
+  const url = origin && `${origin}/desktop/`;
+  async function perform(action) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="settings-section-card settings-row-card">
+      <div className="settings-card-row remote-header">
+        <div className="remote-heading">
+          <h3>Use Avi in a browser</h3>
+          {state.browserFullAccess && <p role="alert">Dangerous full access is enabled. Browsers paired in this mode can read saved credentials, install plugins and grant remote access.</p>}
+          <p>Pair only your own trusted browser. It can read chats and files, run tools and approve changes on this computer for up to {browserSessionDays} days, even after restarting Avi.</p>
+        </div>
+      </div>
+      <div className="settings-card-row">
+        <label className="remote-row-copy" htmlFor="browser-origin">
+          <strong>HTTPS tunnel (optional)</strong>
+          <span>Leave blank for this computer. For remote access, forward /desktop/* including WebSockets.</span>
+        </label>
+        <input className="input remote-opencode-url-input" type="url" id="browser-origin"
+          placeholder="https://your-tunnel.example" value={address} disabled={busy}
+          aria-invalid={!origin} onChange={(event) => { setAddress(event.target.value); setPairing(null); }} />
+      </div>
+      <div className="settings-card-row">
+        <div className="remote-row-copy">
+          <strong>Browser address</strong>
+          <span>{!state.running ? 'Turn on Remote Control in Local first.' : url || 'Enter an HTTPS origin without a path.'}</span>
+        </div>
+        <button type="button" className="button" disabled={!state.running || busy || !url}
+          onClick={() => perform(() => window.chatApp.app.openExternal(url))}>Open in browser</button>
+      </div>
+      <div className="settings-card-row">
+        <div className="remote-row-copy">
+          <strong>Pairing code</strong>
+          <span>Single use, valid for five minutes. Generating another code replaces the last one.</span>
+        </div>
+        <button type="button" className="button primary" disabled={busy || !state.running || !origin}
+          onClick={() => perform(async () => {
+            const next = await window.chatApp.remote.pairBrowser(origin);
+            setPairing(next);
+            setCopied(false);
+            onState(await window.chatApp.remote.state());
+          })}>Generate code</button>
+      </div>
+      {pairing && state.browser?.pendingUntil === pairing.expiresAt && (
+        <div className="settings-card-row">
+          <input className="input" aria-label="One-time pairing code" readOnly value={pairing.code} />
+          <button type="button" className="button" disabled={busy} onClick={() => perform(async () => {
+            await navigator.clipboard.writeText(pairing.code);
+            setCopied(true);
+          })}>{copied ? 'Copied' : 'Copy code'}</button>
+        </div>
+      )}
+      <BrowserSessions browser={state.browser} busy={busy} onRevoke={() => perform(async () => {
+        onState(await window.chatApp.remote.revokeBrowsers());
+        setPairing(null);
+      })} />
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
+}
+
 export function RemoteSettings() {
+  if (!window.chatApp.isWeb) return <DesktopRemoteSettings />;
+  return (
+    <>
+      <div className="settings-section-card settings-row-card">
+        <div className="settings-card-row">
+          <span>{window.chatApp.browserFullAccess ? 'Full administrator access. This browser can manage credentials and remote access.' : 'Connected to Avi Desktop. Manage access on the computer running Avi.'}</span>
+          <button className="button" type="button" onClick={() => window.chatApp.remote.disconnect()}>Disconnect</button>
+        </div>
+      </div>
+      {window.chatApp.browserFullAccess && <DesktopRemoteSettings />}
+    </>
+  );
+}
+
+function DesktopRemoteSettings() {
   const [state, setState] = useState(null);
   const [port, setPort] = useState('18992');
   const [tab, setTab] = useState('local');
@@ -401,14 +504,14 @@ export function RemoteSettings() {
         <div className="settings-card-row remote-header">
           <div className="remote-heading">
             <h3>Local MCP and RPC</h3>
-            <p>Connect MCP and RPC clients on this computer.</p>
+            <p>{state.enabledOverridden ? 'Remote Control is set by a startup flag for this launch.' : 'Connect MCP and RPC clients on this computer.'}</p>
           </div>
           <label className="remote-switch">
             <input
               className="toggle"
               type="checkbox"
               checked={state.enabled}
-              disabled={busy}
+              disabled={busy || state.enabledOverridden}
               onChange={(event) => mutate(() => window.chatApp.remote.save({
                 enabled: event.target.checked,
                 port: Number(port),
@@ -428,7 +531,7 @@ export function RemoteSettings() {
         <div className="settings-card-row">
           <div className="remote-row-copy">
             <strong>Port</strong>
-            <span>Changes are applied when you leave the field.</span>
+            <span>{state.portOverridden ? 'The port is set by a startup flag for this launch.' : 'Changes are applied when you leave the field.'}</span>
           </div>
           <input
             className="input remote-port-input"
@@ -437,14 +540,11 @@ export function RemoteSettings() {
             max="65535"
             aria-label="Remote MCP and RPC port"
             value={port}
-            disabled={busy}
+            disabled={busy || state.portOverridden}
             onChange={(event) => setPort(event.target.value)}
             onBlur={() => {
               if (port !== String(state.port)) {
-                mutate(() => window.chatApp.remote.save({
-                  enabled: state.enabled,
-                  port: Number(port),
-                }));
+                mutate(() => window.chatApp.remote.save({ port: Number(port) }));
               }
             }}
           />
@@ -602,17 +702,26 @@ export function RemoteSettings() {
       </section>
       <section
         role="tabpanel"
+        id="remote-panel-browser"
+        aria-labelledby="remote-tab-browser"
+        hidden={tab !== 'browser'}
+      >
+        {state.browserEnabled === false ? <p>Disabled by --no-remote-browser.</p> : tab === 'browser' && <BrowserPairing state={state} onState={setState} />}
+      </section>
+      <section
+        role="tabpanel"
         id="remote-panel-avi-app"
         aria-labelledby="remote-tab-avi-app"
         hidden={tab !== 'avi-app'}
       >
         {tab === 'avi-app' && <AviAppPairing state={state} />}
       </section>
+      {tab === 'opencode' && state.openCodeEnabled === false && <p>Disabled by --no-remote-opencode.</p>}
       <section
         role="tabpanel"
         id="remote-panel-opencode"
         aria-labelledby="remote-tab-opencode"
-        hidden={tab !== 'opencode'}
+        hidden={tab !== 'opencode' || state.openCodeEnabled === false}
       >
         <div className="settings-section-card settings-row-card">
           <div className="settings-card-row remote-header">

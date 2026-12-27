@@ -11799,6 +11799,452 @@ html.quick-chat-window .message-action-icon[title="Fork"] {
         transition: none;
     }
 }
+/* components\web-connection.xcss */
+.web-connection {
+    display: grid;
+    place-items: center;
+    height: 100dvh;
+    overflow: auto;
+    padding: 24px;
+    color: var(--text-1);
+    background: var(--background-0);
+}
+
+.web-connection > form, .web-connection > section {
+    display: grid;
+    width: min(100%, 360px);
+    gap: 12px;
+}
+
+.web-connection > form > h1, .web-connection > section > h1 {
+    font-size: var(--font-xl);
+    font-weight: 500;
+    margin: 0;
+}
+
+.web-connection > form > p, .web-connection > section > p {
+    margin: 0 0 8px;
+    line-height: 1.5;
+    color: var(--text-2);
+    overflow-wrap: anywhere;
+}
+
+.web-connection > form > p[role="alert"], .web-connection > section > p[role="alert"] {
+    color: var(--danger-color);
+}
+
+.web-connection > form > .button, .web-connection > section > .button {
+    justify-self: end;
+}
+/* components\phone.xcss */
+html[data-phone] {
+    --phone-height: 100dvh;
+    --phone-top: 0px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --control-height: 44px;
+    --control-height-small: 38px;
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    background: var(--background-1);
+    overscroll-behavior: none;
+}
+
+html[data-phone][data-keyboard] {
+    --safe-bottom: 0px;
+}
+
+html[data-phone] > body {
+    position: fixed;
+    top: var(--phone-top);
+    height: var(--phone-height);
+    border: 0;
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+html[data-phone] :is(input, textarea, select):not([type="checkbox"]) {
+    font-size: max(1rem, 16px);
+}
+
+html[data-phone] button, html[data-phone] summary, html[data-phone] a {
+    touch-action: manipulation;
+}
+
+html[data-phone] .web-connection {
+    height: 100%;
+    padding: 28px 24px;
+    background: var(--background-1);
+    grid-template-columns: minmax(0, 1fr);
+    align-items: safe center;
+}
+
+html[data-phone] .web-connection > form, html[data-phone] .web-connection > section {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+}
+
+html[data-phone] .web-connection > form > h1, html[data-phone] .web-connection > section > h1 {
+    margin-top: 8px;
+    font-size: 1.85rem;
+    font-weight: 600;
+    letter-spacing: -.035em;
+}
+
+html[data-phone] .web-connection > form > label, html[data-phone] .web-connection > section > label {
+    font-weight: 500;
+    margin-bottom: -6px;
+}
+
+html[data-phone] .web-connection > form > .button, html[data-phone] .web-connection > section > .button, html[data-phone] .web-connection > form > .input, html[data-phone] .web-connection > section > .input {
+    width: 100%;
+    min-height: 50px;
+    padding-inline: 18px;
+}
+
+html[data-phone] .web-connection > form > .button, html[data-phone] .web-connection > section > .button {
+    justify-content: center;
+    text-decoration: none;
+}
+
+html[data-phone] .web-connection > form > details, html[data-phone] .web-connection > section > details {
+    color: var(--text-3);
+    font-size: var(--font-sm);
+    line-height: 1.55;
+}
+
+html[data-phone] .web-connection > form > details > summary, html[data-phone] .web-connection > section > details > summary {
+    text-align: center;
+    padding: 12px 0;
+    color: var(--text-2);
+}
+
+html[data-phone] .app-shell.narrow-window {
+    --navigation-drawer-width: min(340px, calc(100vw - 92px - var(--safe-left) - var(--safe-right)));
+    grid-template-rows: auto minmax(0, 1fr);
+    background: var(--background-1);
+}
+
+html[data-phone] .app-shell.narrow-window > .phone-header {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    padding: 4px 52px 4px 56px;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-1);
+}
+
+html[data-phone] .app-shell.narrow-window > .phone-header > strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: 600;
+    letter-spacing: -.015em;
+}
+
+html[data-phone] .app-shell.narrow-window > .phone-header > .icon-button {
+    width: 44px;
+    height: 44px;
+    color: inherit;
+}
+
+html[data-phone] .app-shell.narrow-window > .phone-header > [role="status"] {
+    grid-column: 1 / -1;
+    font-size: var(--font-sm);
+    padding-bottom: 6px;
+}
+
+html[data-phone] .app-shell.narrow-window > .phone-header:has([aria-label="Back to chat"]) {
+    padding-right: 8px;
+}
+
+html[data-phone] .app-shell.narrow-window .auxiliary-panel-toggle {
+    top: calc(var(--phone-top) + var(--safe-top) + 4px);
+    right: calc(var(--safe-right) + 6px);
+    width: 44px;
+    height: 44px;
+    border: 0;
+    opacity: 1;
+    color: var(--text-1);
+    background: transparent;
+}
+
+html[data-phone] .app-shell.narrow-window .auxiliary-panel-toggle.navigation-toggle {
+    left: calc(var(--safe-left) + 4px);
+}
+
+html[data-phone] .app-shell.narrow-window .auxiliary-panel-toggle > svg {
+    width: 21px;
+    height: 21px;
+}
+
+html[data-phone] .app-shell.narrow-window > .activity-bar, html[data-phone] .app-shell.narrow-window .home-composer > .home-sidebar {
+    top: calc(var(--phone-top) + var(--safe-top));
+    height: calc(var(--phone-height) - var(--safe-top) - var(--safe-bottom));
+    bottom: auto;
+}
+
+html[data-phone] .app-shell.narrow-window > .activity-bar {
+    left: var(--safe-left);
+    overflow: hidden auto;
+    scrollbar-width: none;
+    padding: 54px 4px 4px;
+}
+
+html[data-phone] .app-shell.narrow-window > .activity-bar > button {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+}
+
+html[data-phone] .app-shell.narrow-window .home-composer > .home-sidebar {
+    left: calc(52px + var(--safe-left));
+    border-radius: 0 18px 18px 0;
+}
+
+html[data-phone] .app-shell.narrow-window .home-composer > .home-sidebar .sidebar .nav-actions button, html[data-phone] .app-shell.narrow-window .home-composer > .home-sidebar .sidebar .conversation-main {
+    min-height: 44px;
+}
+
+html[data-phone] .app-shell.narrow-window .home-composer > .home-sidebar .sidebar .conversation-item .icon-button {
+    width: 38px;
+    height: 40px;
+    opacity: 1;
+    pointer-events: auto;
+}
+
+html[data-phone] .app-shell.narrow-window .home-composer > .home-sidebar .sidebar .conversation-item .conversation-age {
+    display: none;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-workspace.with-auxiliary-panel .auxiliary-panel {
+    top: var(--phone-top);
+    height: var(--phone-height);
+    padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+html[data-phone] .app-shell.narrow-window .chat-workspace > .orchestration-container > .orchestration-page {
+    padding-top: 12px;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area {
+    --composer-bottom: 0px;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area > .message-markers, html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area > .empty-chat-background {
+    display: none;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area:not(.has-chat-avatar) > .chat-scroll {
+    padding-top: 16px;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area > .chat-scroll {
+    scrollbar-gutter: auto;
+    overscroll-behavior-y: contain;
+    padding-inline: 14px;
+    padding-bottom: calc(var(--composer-clearance, 176px) + 20px);
+    overflow-wrap: anywhere;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty {
+    display: block;
+    padding-top: 0;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty > .chat-scroll {
+    height: 100%;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty > .chat-scroll > .empty-chat {
+    gap: 18px;
+    min-height: 100%;
+    transform: none;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty > .chat-scroll > .empty-chat > h1 {
+    font-size: 1.6rem;
+    max-width: 16ch;
+    letter-spacing: -.035em;
+    font-weight: 500;
+    text-wrap: balance;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty > .composer-wrap:not(.inline-composer-wrap) {
+    position: absolute;
+    bottom: 0;
+    padding-top: 6px;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty > .composer-wrap:not(.inline-composer-wrap) .composer::before {
+    display: none;
+}
+
+html[data-phone] .app-shell.narrow-window .chat-view-slot .chat-area.chat-empty > .composer-wrap:not(.inline-composer-wrap) .command-picker-list {
+    max-height: min(280px, calc(var(--phone-height) * .42));
+}
+
+html[data-phone] .chat-area {
+    contain: layout;
+}
+
+html[data-phone] .chat-area .composer-wrap {
+    padding: 6px 10px 8px;
+    transition: none;
+}
+
+html[data-phone] .chat-area .composer-wrap .composer-frame {
+    backdrop-filter: none;
+    background: var(--background-0);
+    padding: 0;
+}
+
+html[data-phone] .chat-area .composer-wrap .composer {
+    margin: 0;
+    border: none;
+    background: transparent;
+    border-radius: 22px;
+    padding: 9px;
+}
+
+html[data-phone] .chat-area .composer-wrap .composer textarea, html[data-phone] .chat-area .composer-wrap .composer .composer-highlights {
+    font-size: 16px;
+    min-height: 42px;
+    max-height: min(200px, calc(var(--phone-height) * .28));
+}
+
+html[data-phone] .chat-area .composer-wrap .composer-main {
+    column-gap: 4px;
+    align-items: center;
+}
+
+html[data-phone] .chat-area .composer-wrap:not(.inline-composer-wrap) .composer-main {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+}
+
+html[data-phone] .chat-area .composer-wrap .round-button, html[data-phone] .chat-area .composer-wrap .permission-mode-trigger, html[data-phone] .chat-area .composer-wrap .model-input-trigger {
+    min-width: 44px;
+    height: 44px;
+}
+
+html[data-phone] .chat-area .composer-wrap .permission-mode-trigger {
+    justify-content: center;
+    padding-inline: 6px;
+}
+
+html[data-phone] .chat-area .composer-wrap .model-input-holder, html[data-phone] .chat-area .composer-wrap .model-input-trigger {
+    max-width: 100%;
+    min-width: 0;
+}
+
+html[data-phone] .chat-area .composer-wrap .model-input-trigger {
+    padding: 0 4px;
+    font-size: var(--font-sm);
+}
+
+html[data-phone] .chat-area .composer-wrap .permission-mode-menu, html[data-phone] .chat-area .composer-wrap .model-input-menu, html[data-phone] .chat-area .composer-wrap .attachment-dropdown-menu {
+    position: fixed;
+    inset: auto 10px 10px;
+    width: auto;
+    max-width: none;
+    max-height: calc(100% - 20px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 18px;
+}
+
+html[data-phone] .chat-area .composer-wrap .model-input-menu-list {
+    max-height: none;
+}
+
+html[data-phone] .chat-area .composer-wrap .model-reasoning-submenu {
+    position: static;
+    width: 100%;
+}
+
+html[data-phone] .user-message-actions, html[data-phone] .focused-bot-actions, html[data-phone] .message-meta, html[data-phone] .git-review-tree-action {
+    opacity: 1;
+    pointer-events: auto;
+    transform: none;
+}
+
+html[data-phone] .user-message-action, html[data-phone] .assistant-actions button, html[data-phone] .auxiliary-tab-close, html[data-phone] .auxiliary-add-button {
+    min-width: 36px;
+    min-height: 36px;
+}
+
+html[data-phone] .dropdown-menu .dropdown-menu-item {
+    min-height: 44px;
+}
+
+html[data-phone] .dialog-backdrop {
+    top: var(--phone-top);
+    height: var(--phone-height);
+    padding: calc(var(--safe-top) + 8px) calc(var(--safe-right) + 8px) calc(var(--safe-bottom) + 8px) calc(var(--safe-left) + 8px);
+}
+
+html[data-phone] .dialog-backdrop > :is([role="dialog"], .model-dialog, .search-dialog, .mcp-dialog) {
+    max-width: 100%;
+    max-height: 100%;
+}
+
+html[data-phone] .settings-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+}
+
+html[data-phone] .settings-page > .settings-sidebar {
+    border: 0;
+    border-bottom: 1px solid var(--border-color);
+    max-height: calc(var(--phone-height) * .31);
+    overflow: auto;
+}
+
+html[data-phone] .settings-page > .settings-sidebar .settings-back, html[data-phone] .settings-page > .settings-sidebar .settings-sidebar-titlebar, html[data-phone] .settings-page > .settings-sidebar .settings-sidebar-heading, html[data-phone] .settings-page > .settings-sidebar .settings-navigation-separator {
+    display: none;
+}
+
+html[data-phone] .settings-page > .settings-sidebar > .settings-navigation {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    padding: 4px 12px 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+html[data-phone] .settings-page > .settings-sidebar > .settings-navigation > button {
+    flex: none;
+    min-height: 42px;
+    width: auto;
+    white-space: nowrap;
+}
+
+html[data-phone] .settings-page .settings-page-header {
+    padding: 14px 16px;
+    flex-wrap: wrap;
+}
+
+html[data-phone] .settings-page .settings-content {
+    padding: 12px 16px 24px;
+    overflow-wrap: anywhere;
+    scrollbar-gutter: auto;
+}
+
+html[data-phone] .settings-page .shortcut-row, html[data-phone] .settings-page .model-option-row, html[data-phone] .settings-page .aivax-landing-intro, html[data-phone] .settings-page .aivax-landing-features {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+html[data-phone] .recording-bar, html[data-phone] .approval-card-footer, html[data-phone] .approval-card-actions, html[data-phone] .assistant-actions {
+    flex-wrap: wrap;
+}
+
+@media (max-height: 460px) {
+    html[data-phone] .chat-area .empty-chat > img, html[data-phone] .web-connection .phone-mark {
+        display: none;
+    }
+}
 /* components\input.xcss */
 input:not([type="checkbox"]):not([type="radio"]), textarea, select {
     padding: 8px;

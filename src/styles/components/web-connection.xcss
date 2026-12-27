@@ -1,0 +1,37 @@
+.web-connection {
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  overflow: auto;
+  padding: 24px;
+  color: var(--text-1);
+  background: var(--background-0);
+
+  > form,
+  > section {
+    display: grid;
+    width: min(100%, 360px);
+    gap: 12px;
+
+    > h1 {
+      font-size: var(--font-xl);
+      font-weight: 500;
+      margin: 0;
+    }
+
+    > p {
+      margin: 0 0 8px;
+      line-height: 1.5;
+      color: var(--text-2);
+      overflow-wrap: anywhere;
+
+      &[role="alert"] {
+        color: var(--danger-color);
+      }
+    }
+
+    > .button {
+      justify-self: end;
+    }
+  }
+}

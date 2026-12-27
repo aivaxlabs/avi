@@ -34,6 +34,7 @@ import {
 import { createPortal } from 'react-dom';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import aviIconUrl from '../../../assets/icon/avi.png';
+import { localPreferences } from '../lib/local-preferences.js';
 import { botAvatarState } from '../lib/blob-avatar.js';
 import { conversationStatus } from '../lib/conversation-status.js';
 import { classNames, formatPrice } from '../lib/format.js';
@@ -143,7 +144,7 @@ export const Sidebar = memo(function Sidebar({
   const [botsSnoozeOpen, setBotsSnoozeOpen] = useState(false);
   const [showInactiveBots, setShowInactiveBots] = useState(false);
   const [conversationGrouping, setConversationGrouping] = useState(() => {
-    const saved = window.localStorage.getItem(conversationGroupingKey);
+    const saved = localPreferences.getItem(conversationGroupingKey);
     return ['model', 'folder'].includes(saved) ? saved : 'chronological';
   });
   const [expandedGroups, setExpandedGroups] = useState({});
@@ -495,7 +496,7 @@ export const Sidebar = memo(function Sidebar({
 
   function chooseConversationGrouping(grouping) {
     setConversationGrouping(grouping);
-    window.localStorage.setItem(conversationGroupingKey, grouping);
+    localPreferences.setItem(conversationGroupingKey, grouping);
     setExpandedGroups({});
     setFilterMenuOpen(false);
     setFolderMenu(null);
@@ -548,10 +549,12 @@ export const Sidebar = memo(function Sidebar({
             <MessageSquarePlus size={17} />
             <span>New chat</span>
           </button>
-          <button type="button" aria-label="Quick chat" title="Quick chat" onClick={onQuickChat}>
-            <Zap size={17} />
-            <span>Quick chat</span>
-          </button>
+          {!window.chatApp.restrictedBrowser && !window.chatApp.headless && (
+            <button type="button" aria-label="Quick chat" title="Quick chat" onClick={onQuickChat}>
+              <Zap size={17} />
+              <span>Quick chat</span>
+            </button>
+          )}
         </div>
       </div>
       <div
@@ -887,6 +890,7 @@ export const Sidebar = memo(function Sidebar({
                     <>
                       <DropdownMenuItem
                         icon={<FolderOpen size={14} />}
+                        disabled={window.chatApp.restrictedBrowser}
                         role="menuitem"
                         onClick={() => {
                           setFolderMenu(null);
@@ -897,6 +901,7 @@ export const Sidebar = memo(function Sidebar({
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         icon={<SquareTerminal size={14} />}
+                        disabled={window.chatApp.restrictedBrowser}
                         role="menuitem"
                         onClick={() => {
                           setFolderMenu(null);
@@ -917,6 +922,7 @@ export const Sidebar = memo(function Sidebar({
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         icon={<Zap size={14} />}
+                        disabled={window.chatApp.restrictedBrowser || window.chatApp.headless}
                         role="menuitem"
                         onClick={() => {
                           setFolderMenu(null);

@@ -1,10 +1,11 @@
+import { localPreferences } from './local-preferences.js';
 import { THEMES_STORAGE_KEY, getTheme } from './themes.js';
 
 const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
 
 function readStoredAppearance() {
   try {
-    const raw = window.localStorage.getItem(THEMES_STORAGE_KEY);
+    const raw = localPreferences.getItem(THEMES_STORAGE_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -60,7 +61,7 @@ export function readAppearance() {
 }
 
 export function saveAppearance(appearance) {
-  window.localStorage.setItem(THEMES_STORAGE_KEY, JSON.stringify(appearance));
+  localPreferences.setItem(THEMES_STORAGE_KEY, JSON.stringify(appearance));
 }
 
 export function resolvedScheme(scheme) {

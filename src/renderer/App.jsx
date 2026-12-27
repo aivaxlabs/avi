@@ -9,11 +9,13 @@ import {
 } from 'react';
 import { Menu, PanelRightOpen, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar.jsx';
+import { PhoneHeader } from './phone/PhoneHeader.jsx';
 import { ActivityBar } from './components/ActivityBar.jsx';
 import { ActionPage } from './components/ActionPage.jsx';
 import { isInlineContext } from '../shared/attachments.js';
 import { MentionContext } from './components/Message.jsx';
 import { ChatView } from './components/ChatView.jsx';
+import { localPreferences } from './lib/local-preferences.js';
 import { animateConfirmedSend } from './lib/chat-motion.js';
 import { upsertMessage } from './lib/message-history.js';
 import { SearchDialog } from './components/SearchDialog.jsx';
@@ -50,12 +52,12 @@ const sidebarWidthStorageKey = 'aivax.layout.sidebar-width';
 const auxiliaryPanelWidthStorageKey = 'aivax.layout.auxiliary-panel-width';
 const welcomeCompletedStorageKey = 'aivax.welcome.completed';
 const botChatViewStorageKey = 'aivax.bots.chat-view';
-const savedSidebarWidth = Number(window.localStorage.getItem(sidebarWidthStorageKey));
+const savedSidebarWidth = Number(localPreferences.getItem(sidebarWidthStorageKey));
 const savedAuxiliaryPanelWidth = Number(
-  window.localStorage.getItem(auxiliaryPanelWidthStorageKey),
+  localPreferences.getItem(auxiliaryPanelWidthStorageKey),
 );
-window.localStorage.removeItem('aivax.composer.work-mode');
-window.localStorage.removeItem('aivax.composer.ultra-mode');
+localPreferences.removeItem('aivax.composer.work-mode');
+localPreferences.removeItem('aivax.composer.ultra-mode');
 const minimumAuxiliaryPanelWidth = 280;
 const auxiliaryPanelCloseDuration = 350;
 const minimumMainContentWidth = 320;
@@ -203,7 +205,7 @@ export default function App() {
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [auxiliaryExpanded, setAuxiliaryExpanded] = useState(false);
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
-  const narrowWindow = windowWidth <= narrowWindowWidth;
+  const narrowWindow = api.isPhone || windowWidth <= narrowWindowWidth;
   const [sidebarWidth, setSidebarWidth] = useState(initialSidebarWidth);
   const [auxiliaryPanelWidth, setAuxiliaryPanelWidth] = useState(
     initialAuxiliaryPanelWidth,
@@ -217,7 +219,7 @@ export default function App() {
   const [botDataByBot, setBotDataByBot] = useState({});
   const [botsLoading, setBotsLoading] = useState(true);
   const [botChatView, setBotChatView] = useState(() => (
-    window.localStorage.getItem(botChatViewStorageKey) === 'agentic' ? 'agentic' : 'focused'
+    localPreferences.getItem(botChatViewStorageKey) === 'agentic' ? 'agentic' : 'focused'
   ));
   const [botSchedulerSnooze, setBotSchedulerSnooze] = useState({
     active: false,
@@ -622,7 +624,7 @@ export default function App() {
         setDraftProject(nextAppState.defaultProject);
         setSettingsOpen(nextModels.length === 0);
         setWelcomeOpen(
-          nextModels.length === 0 && !window.localStorage.getItem(welcomeCompletedStorageKey),
+          !api.isWeb && nextModels.length === 0 && !localPreferences.getItem(welcomeCompletedStorageKey),
         );
 
         if (nextConversations[0]) {
@@ -640,7 +642,7 @@ export default function App() {
       .catch((nextError) => {
         if (!active) return;
         setError(nextError instanceof Error ? nextError.message : String(nextError));
-        setAppState({});
+        setAppState((current) => current ?? {});
       });
 
     return () => {
@@ -1220,7 +1222,7 @@ export default function App() {
   useEffect(() => {
     const syncWindowWidth = () => {
       setWindowWidth(window.innerWidth);
-      if (window.innerWidth > narrowWindowWidth) setNavigationOpen(false);
+      if (!api.isPhone && window.innerWidth > narrowWindowWidth) setNavigationOpen(false);
     };
     syncWindowWidth();
     window.addEventListener('resize', syncWindowWidth);
@@ -1420,7 +1422,7 @@ export default function App() {
     conversationId = selectedId,
     model = currentModel,
     project = currentProject,
-    permissionMode = window.localStorage.getItem('aivax.composer.permission-mode')
+    permissionMode = localPreferences.getItem('aivax.composer.permission-mode')
       || appState?.tuning?.defaultPermissionMode
       || 'approve_for_me',
     workMode: messageWorkMode = (
@@ -1582,7 +1584,7 @@ export default function App() {
         model,
         assistantMessageId: messageId,
         resumeFromFailure,
-        permissionMode: window.localStorage.getItem('aivax.composer.permission-mode')
+        permissionMode: localPreferences.getItem('aivax.composer.permission-mode')
           || appState?.tuning?.defaultPermissionMode
           || 'approve_for_me',
       });
@@ -1930,7 +1932,7 @@ export default function App() {
     const remaining = sideChats.filter((sideChat) => sideChat.id !== id);
     setSideChats(remaining);
     deleteMessageCache([id]);
-    window.localStorage.removeItem(`aivax.composer.side.${id}`);
+    localPreferences.removeItem(`aivax.composer.side.${id}`);
     setRunning((state) => ({ ...state, [id]: false }));
     if (activeAuxiliaryTab === id) {
       const nextTab = remaining[Math.min(index, remaining.length - 1)]?.id
@@ -2645,7 +2647,7 @@ export default function App() {
     const next = view === 'agentic' ? 'agentic' : 'focused';
     setBotChatView(next);
     try {
-      window.localStorage.setItem(botChatViewStorageKey, next);
+      localPreferences.setItem(botChatViewStorageKey, next);
     } catch {}
   });
   const messagesLoaded = !selectedId || (
@@ -2676,6 +2678,9 @@ export default function App() {
   if (!appState) {
     return <div className="app-shell" />;
   }
+  if (!appState.defaultProject) {
+    return <div className="app-shell" role="alert">{error || 'Unable to load Avi. Reload to reconnect.'}</div>;
+  }
 
   return (
     <MentionContext.Provider value={mentionContext}>
@@ -2701,6 +2706,22 @@ export default function App() {
         >
           {navigationOpen ? <X size={17} /> : <Menu size={17} />}
         </button>
+      )}
+      {api.isPhone && (
+        <PhoneHeader
+          title={settingsOpen ? 'Settings' : foldersOpen ? 'Folders' : orchestrationOpen ? 'Tasks overview'
+            : scheduledJobsActive ? 'Scheduled jobs' : secretVaultActive ? 'Secret Vault'
+              : actionPages.find((page) => page.id === activeActionPageId)?.title ?? currentConversation?.title ?? 'Avi'}
+          page={Boolean(settingsOpen || foldersOpen || orchestrationOpen || activeActionPageId || fullPageActive)}
+          panel={sidePanelVisible}
+          navigation={navigationOpen}
+          onNewChat={sidebarOnNewChat}
+          onBack={(layer) => {
+            if (layer === 'navigation') setNavigationOpen(false);
+            else if (layer === 'panel') auxiliaryOnClosePanel();
+            else void onSelectActivity('home');
+          }}
+        />
       )}
       <ActivityBar
         active={settingsOpen
@@ -2808,7 +2829,7 @@ export default function App() {
           }}
           onSaveTuning={async (tuning) => {
             const savedTuning = await api.tuning.save(tuning);
-            window.localStorage.setItem(
+            localPreferences.setItem(
               'aivax.composer.permission-mode',
               savedTuning.defaultPermissionMode,
             );
@@ -2896,7 +2917,7 @@ export default function App() {
               direction={1}
               cssVariable="--sidebar-width"
               onChange={setSidebarWidth}
-              onCommit={(width) => window.localStorage.setItem(
+              onCommit={(width) => localPreferences.setItem(
                 sidebarWidthStorageKey,
                 String(width),
               )}
@@ -2977,7 +2998,7 @@ export default function App() {
               onMentionSelection={setPendingComposerAttachment}
               onReact={selectedBot ? chatOnReact : undefined}
               onAskSelection={currentConversation ? chatOnCreateSideChat : undefined}
-              onQuickQuestion={chatOnQuickQuestion}
+              onQuickQuestion={api.restrictedBrowser ? undefined : chatOnQuickQuestion}
               subagents={subagentStatusList}
               tasks={tasksByConversation[selectedId] ?? emptyList}
               onOpenTasks={chatOnOpenTasks}
@@ -3024,7 +3045,7 @@ export default function App() {
                 direction={-1}
                 cssVariable="--auxiliary-panel-width"
                 onChange={setAuxiliaryPanelWidth}
-                onCommit={(width) => window.localStorage.setItem(
+                onCommit={(width) => localPreferences.setItem(
                   auxiliaryPanelWidthStorageKey,
                   String(width),
                 )}
@@ -3122,7 +3143,7 @@ export default function App() {
                 onCreateSideChat={chatOnCreateSideChat}
                 onAddToChat={setPendingComposerAttachment}
                 onAskInSideChat={chatOnCreateSideChat}
-                onQuickQuestion={chatOnQuickQuestion}
+                onQuickQuestion={api.restrictedBrowser ? undefined : chatOnQuickQuestion}
                 onRunAgent={auxiliaryOnRunAgent}
                 pendingSideChatAttachment={pendingSideChatAttachment}
                 onPendingSideChatAttachmentConsumed={auxiliaryOnPendingSideChatAttachmentConsumed}
@@ -3196,7 +3217,7 @@ export default function App() {
       <Presence when={welcomeOpen}>{() => (
         <WelcomeDialog
           onClose={() => {
-            window.localStorage.setItem(welcomeCompletedStorageKey, '1');
+            localPreferences.setItem(welcomeCompletedStorageKey, '1');
             setWelcomeOpen(false);
             sidebarOnSettings(null, 'list');
           }}

@@ -27,7 +27,10 @@ export function useProfiles() {
     window.chatApp.profiles.list()
       .then((next) => { if (active) setState(next); })
       .catch((failure) => { if (active) setError(failure.message); });
-    const unsubscribe = window.chatApp.profiles.onChanged(setState);
+    // Web session stays in the paired profile; no host profile-change events.
+    const unsubscribe = window.chatApp?.restrictedBrowser === true
+      ? () => {}
+      : window.chatApp.profiles.onChanged(setState);
     return () => {
       active = false;
       unsubscribe();
@@ -132,6 +135,7 @@ export function ProfileDialog({ profile = null, onClose }) {
 }
 
 export function ProfileMenu() {
+  const isWeb = window.chatApp?.restrictedBrowser === true;
   const [state, setState] = useProfiles();
   const [menuPosition, setMenuPosition] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
@@ -167,7 +171,7 @@ export function ProfileMenu() {
     const rect = buttonRef.current.getBoundingClientRect();
     setMenuPosition({ left: rect.right + 8, bottom: Math.max(8, window.innerHeight - rect.bottom) });
     setEditOpen(false);
-    window.chatApp.profiles.list().then(setState).catch(() => {});
+    if (!isWeb) window.chatApp.profiles.list().then(setState).catch(() => {});
   }
 
   return (
@@ -194,7 +198,7 @@ export function ProfileMenu() {
           style={{ left: position.left, bottom: position.bottom }}
         >
           <div className="dropdown-menu-label">Profiles</div>
-          {state?.profiles.map((profile) => {
+          {state?.profiles.filter((profile) => !isWeb || profile.id === state.activeId).map((profile) => {
             const current = profile.id === state.activeId;
             return (
               <DropdownMenuItem
@@ -203,8 +207,10 @@ export function ProfileMenu() {
                 active={current}
                 aria-current={current ? 'true' : undefined}
                 icon={<ProfileAvatar color={profile.color} />}
-                title={current ? 'Current profile' : profile.running ? 'Switch to its window' : 'Open in a new window'}
+                disabled={isWeb}
+                title={isWeb ? 'Current profile. This browser session stays in the paired profile.' : current ? 'Current profile' : profile.running ? 'Switch to its window' : 'Open in a new window'}
                 onClick={() => {
+                  if (isWeb) return;
                   setMenuPosition(null);
                   void window.chatApp.profiles.open(profile.id);
                 }}
@@ -216,6 +222,9 @@ export function ProfileMenu() {
               </DropdownMenuItem>
             );
           })}
+          {isWeb ? (
+            <div className="dropdown-menu-label">Switching, creating, or editing profiles is available only in the desktop app.</div>
+          ) : (<>
           <hr className="dropdown-menu-divider" />
           <DropdownMenuItem
             role="menuitem"
@@ -261,6 +270,7 @@ export function ProfileMenu() {
               </DropdownMenu>
             )}</Presence>
           </div>
+          </>)}
         </DropdownMenu>,
         document.body,
       )}</Presence>

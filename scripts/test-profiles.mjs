@@ -44,6 +44,8 @@ try {
     CREATE TABLE messages (conversation_id TEXT, segments TEXT, attachments TEXT);
     CREATE TABLE conversations (id TEXT, project_path TEXT);
     CREATE TABLE bots (id TEXT, working_folder TEXT);
+    CREATE TABLE browser_sessions (digest TEXT PRIMARY KEY);
+    INSERT INTO browser_sessions VALUES ('test-session');
   `);
   database.prepare('INSERT INTO session_values VALUES (?, ?, ?)').run('providerCredentialsV2', '"secret"', '');
   database.prepare('INSERT INTO session_values VALUES (?, ?, ?)')
@@ -65,6 +67,7 @@ try {
   assert.ok(!existsSync(join(importedPaths.root, 'profile.json')));
 
   const copy = new DatabaseSync(importedPaths.database, { readOnly: true });
+  assert.equal(copy.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'browser_sessions'").get(), undefined);
   assert.equal(copy.prepare("SELECT 1 FROM session_values WHERE key = 'providerCredentialsV2'").get(), undefined);
   assert.deepEqual(
     JSON.parse(copy.prepare("SELECT value FROM session_values WHERE key = 'remoteSettings'").get().value),

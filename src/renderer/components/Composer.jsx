@@ -1618,6 +1618,7 @@ export function Composer({
 
     if (
       event.key !== 'Enter'
+      || (window.chatApp.isPhone && !event.ctrlKey)
       || event.shiftKey
       || event.altKey
       || event.metaKey
@@ -2452,7 +2453,8 @@ export function Composer({
                   if (highlightsRef.current) highlightsRef.current.scrollTop = event.currentTarget.scrollTop;
                 }}
                 value={text}
-                autoFocus={autoFocus}
+                autoFocus={!window.chatApp.isPhone && autoFocus}
+                enterKeyHint={window.chatApp.isPhone ? 'enter' : undefined}
                 onChange={(event) => {
                   editDraft(event.target.value, event.target.selectionStart);
                 }}
@@ -2571,7 +2573,7 @@ export function Composer({
                       Attach Secret
                     </DropdownMenuItem>
                     <DropdownMenuItem icon={<HardDrive size={14} />} onClick={attachFromComputer}>
-                      Attach from computer
+                      {window.chatApp.isPhone ? 'Attach from phone' : 'Attach from computer'}
                     </DropdownMenuItem>
                   </DropdownMenu>
                 )}</Presence>
@@ -2585,6 +2587,7 @@ export function Composer({
                     aria-haspopup="menu"
                     aria-expanded={permissionMenuOpen}
                     title={activePermissionMode?.description}
+                    aria-label={window.chatApp.isPhone ? `Permissions: ${activePermissionMode?.label}` : undefined}
                     onClick={() => setPermissionMenuOpen((value) => !value)}
                   >
                     {permissionMode === 'read_only' && <Eye size={14} />}
@@ -2738,6 +2741,7 @@ export function Composer({
                     <div
                       className="model-reasoning-submenu-holder"
                       onMouseEnter={() => {
+                        if (window.chatApp.isPhone) return;
                         setAdvancedModelSubmenuOpen(true);
                         setAdvancedEffortSubmenuOpen(false);
                       }}
@@ -2747,6 +2751,7 @@ export function Composer({
                         }
                       }}
                       onFocus={() => {
+                        if (window.chatApp.isPhone) return;
                         setAdvancedModelSubmenuOpen(true);
                         setAdvancedEffortSubmenuOpen(false);
                       }}
@@ -2826,6 +2831,7 @@ export function Composer({
                       <div
                         className="model-reasoning-submenu-holder"
                         onMouseEnter={() => {
+                          if (window.chatApp.isPhone) return;
                           setAdvancedEffortSubmenuOpen(true);
                           setAdvancedModelSubmenuOpen(false);
                         }}
@@ -2835,6 +2841,7 @@ export function Composer({
                           }
                         }}
                         onFocus={() => {
+                          if (window.chatApp.isPhone) return;
                           setAdvancedEffortSubmenuOpen(true);
                           setAdvancedModelSubmenuOpen(false);
                         }}

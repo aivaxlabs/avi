@@ -69,7 +69,7 @@ export function ActivityBar({ active, onSelect, updateAvailable, counts = {}, ac
 
   return (
     <nav className="activity-bar" aria-label="Main navigation">
-      {activities.slice(0, -1).map(renderActivity)}
+      {activities.slice(0, -1).filter(({ id }) => !window.chatApp.restrictedBrowser || id !== 'secret-vault').map(renderActivity)}
       {actionPages.length > 0 && <hr className="activity-separator" />}
       {actionPages.map((page) => {
         const label = `${page.title} (${page.pluginName})`;

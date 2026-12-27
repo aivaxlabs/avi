@@ -1,0 +1,16 @@
+{
+  "id": "/desktop/",
+  "name": "Avi Desktop",
+  "short_name": "Avi",
+  "description": "Chat with Avi on your computer from your phone.",
+  "start_url": "/desktop/",
+  "scope": "/desktop/",
+  "display": "standalone",
+  "theme_color": "#fafafa",
+  "background_color": "#fafafa",
+  "icons": [
+    { "src": "assets/avi-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/avi-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "assets/avi-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

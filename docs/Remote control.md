@@ -26,6 +26,74 @@ Use **Local** and **Manage Keys** to configure access. The **Avi App** and **Ope
 
 The UI shows **Listening** or **Not listening** and startup errors such as a port already being in use. There is no Endpoint settings section; the stable routes are listed below.
 
+## Start Avi from a terminal
+
+- **Windows:** the installer adds `avi` to your user PATH.
+- **macOS:** drag `Avi.app` into Applications and open it once from there, not from the mounted DMG.
+- **Linux:** keep the executable AppImage in a permanent location and launch it once.
+
+Open a new terminal and run `avi --version`. On Linux and macOS, Avi creates `~/.local/bin/avi` without `sudo`. If you move the app, launch it from the new location to refresh the command. Avi leaves existing third-party commands alone.
+
+If `~/.local/bin` is missing from PATH, Avi adds a marked block to the current shell's startup files: `.zshrc` for Zsh, `.bashrc` and the active login profile for Bash, `.profile` for sh/dash/ksh, or `fish/conf.d/avi.fish` under the Fish config root. For other shells or symlinked profiles, add `~/.local/bin` to PATH yourself. To uninstall, remove the app and the launcher marked `# Avi Desktop CLI (net.aivax.avi)`, then remove the matching block or Fish file. The block is inactive without the launcher.
+
+Start a profile in one terminal:
+
+```sh
+avi --profile Work --headless --remote-control --remote-control-port 18992 --remote-browser --no-remote-opencode
+```
+
+In another terminal, check the service and request a private one-time code:
+
+```sh
+avi --profile Work remote status
+avi --profile Work remote pair-browser
+```
+
+Open the returned URL, enter the code and keep the first process running. Run `avi --profile Work remote revoke-browsers --yes` to disconnect every browser.
+
+- `--profile NAME` selects an existing name or ID, or creates a profile if the name is new. Use the same profile for subsequent commands.
+- `--headless` runs Electron without the main window, tray or Quick Chat window. It does not enable the server by itself.
+- `--remote-control` / `--no-remote-control` controls the entire listener, including MCP, RPC and HTTP APIs. `--remote-control-port PORT` accepts 1–65535. Omitted settings use saved preferences.
+- `--remote-browser` / `--no-remote-browser` and `--remote-opencode` / `--no-remote-opencode` control individual routes. Both are available by default when Remote Control runs.
+- **Danger: `--browser-dangerous-full-access` grants administrative access to browsers paired with this flag enabled**, including provider credentials, Secret Vault, plugins, profiles, remote keys and host actions. Use only on a trusted device and origin. Previously restricted browsers must pair again to gain full access. Restart without this flag to restore restrictions. Native dialogs still require access to the host.
+
+Launch options apply only to that process. For example, `avi --remote-control` starts the listener without saving **On**, even when you edit the port. Fields controlled by flags are locked until restart. `--no-remote-control` temporarily stops access without revoking pairings. Specifying a route or port alone does not turn on the listener; in headless mode, add `--remote-control` if it is off. Stop the profile before changing launch flags. Run management commands separately; they use the running profile when available. Pairing, sending a thread message and activating a bot require a running instance.
+
+Unknown options are rejected. Use `--` before positional text beginning with a dash. Forwarded commands time out after 30 minutes of inactivity. Closing the client cancels an active Quick Chat; check for completed changes before retrying other commands. Standalone commands such as `info` skip plugin activation, so model counts may exclude dynamically registered providers.
+
+Run `avi --help` or `avi GROUP --help`. Groups: `profiles`, `threads`, `quickchat`, `job`, `context`, `maintenance`, `providers`, `models`, `plugins`, `personalization`, `settings`, `routers`, `bots`, `vault`, `remote`, `info`. For example, `avi info --json` prints compact profile statistics. `avi quickchat "Explain this project"` uses a configured model with read-only tools in the current directory or `--project PATH` and may incur provider charges. Context management defaults to the global folder; pass `--project PATH` for project context.
+
+Use `--data -` for JSON from stdin or `--data @FILE` for a protected JSON file (4 MiB maximum). Inline JSON is rejected for provider, vault and MCP credential writes. Review destructive actions before passing `--yes`. Do not log pairing codes or key-management output.
+
+## Use Avi in a browser
+
+1. Configure your models in Avi Desktop and turn on **Settings → Remote control → Local**. Leave Avi running.
+2. Open **Browser**. For local use leave the tunnel field blank and choose **Open in browser**. The default address is `http://127.0.0.1:18992/desktop/`.
+3. For another device, use a dedicated trusted HTTPS origin. Forward only `/desktop/*` including WebSocket upgrades, rewrite the upstream `Host` to `127.0.0.1:<port>`, and preserve `Origin` and WebSocket subprotocols. Disable request body and credential logging. Enter that HTTPS origin without a path in Desktop and open the displayed address on the other device.
+4. Select **Generate code** in Desktop and paste the code into that browser. The code is single-use, expires in five minutes and replaces any unused code. A Remote API key is not a browser code.
+
+**Only pair your own trusted browser.** This grants control of the active profile, including reading files, running tools and approving changes on the computer. The browser remembers the session for this origin, not the one-time code. The session lasts up to **120 days** from pairing. You can restart the browser or Avi and reconnect to the same profile at the same address without extending that deadline. If the browser blocks site storage, you can still use the current page, but must pair again after reloading. Clearing site storage also forgets the session.
+
+Choose **Remote control → Disconnect** in the browser to forget the session immediately and end it on the server, or **Browser → Revoke all browser access** in Desktop to end every browser session and cancel any pending code. Turning off Remote Control in settings revokes browser sessions. Invalid settings leave sessions and pending codes intact. If revocation is not confirmed, retry **Revoke all browser access** in Desktop before restarting Avi. Exporting a profile does not transfer browser access. Rotating a Remote API key does not revoke browser access.
+
+The browser runs the same React application; no separate Workspace installation is needed. Files selected for upload come from the browser device (10 MiB per file). Project paths refer to the computer running Avi. Appearance preferences are browser-local. By default, manage providers, routers, host context files, profiles, Secret Vault, plugins, MCP configuration, access keys and updates in Desktop. Native windows open on the host, not in the browser. After a connection loss, reconnect and check the conversation before repeating any pending action.
+
+### On a phone
+
+Open the HTTPS `/desktop/` URL in your phone's normal browser. The touch layout is based on phone identification, not window size: narrowing a desktop window does not enable it. Browsers requesting a desktop site may also use the desktop layout. The mobile targets are iPhone Safari (iOS 17.4+) and Chrome 120+ on Android 10 or later.
+
+- **iPhone:** in Safari, use Share → Add to Home Screen and choose Open as Web App if offered.
+- **Android:** use the browser menu → Install app or Add to Home screen, when offered.
+- **Pair inside the app** after opening its icon. Installation is optional and does not extend authorization. Browser tabs and the installed app can have separate sessions. If the session ends, generate a fresh code.
+
+Tap the menu for chats and settings. The system Back action dismisses the drawer or auxiliary panel and returns from settings to chat. Return in the composer inserts a line break; use the send button to submit. The microphone still requires permission when you choose to record.
+
+After a successful visit, supported browsers can show a retry page if the computer is unreachable. The service worker stores only the offline page, its icon and stylesheet. Pairing, chats and actions still need a live connection; nothing is queued for automatic replay. If a connection breaks, check the thread before repeating an action. When an update is ready, finish your work and close all Avi web tabs and the installed window before reopening. Updates never force a reload during editing.
+
+### Testing the web renderer
+
+For development, run `bun run build` before testing. The HTTP server serves the last compiled renderer, not Vite's dev server. `bun run test:web-desktop` checks attachment handling, authorization and the built UI in Chromium without a preload. Run `bun run test:remote` for settings precedence and invalid saves. `bun run test:cli` covers options, cancellation, the Windows launcher, management commands and headless session recovery and revocation across restarts.
+
 ## Pair Avi App
 
 1. Use a trusted HTTPS tunnel that forwards `POST /rpc/pair` and WebSocket upgrades at `/rpc` and `/rpc/conversations/streams/*` to your local port. Set the upstream `Host` to `127.0.0.1:<port>`, preserve authentication and WebSocket headers, and disable request body and credential logging.

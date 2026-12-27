@@ -42,7 +42,7 @@ const subscribe = (channel, callback) => {
   return () => ipcRenderer.removeListener(channel, listener);
 };
 
-contextBridge.exposeInMainWorld('chatApp', {
+const createChatApp = ({ invoke, subscribe, reportRendererFatal, pathForFile }) => ({
   diagnostics: {
     reportWindowError: (error) => reportRendererFatal(
       'window-error',
@@ -296,6 +296,8 @@ contextBridge.exposeInMainWorld('chatApp', {
     removeKey: (id) => invoke('remote:remove-key', id),
     createAviAppPairing: (keyId) => invoke('remote:avi-app-pair', keyId),
     createOpenCodePairing: (options) => invoke('remote:opencode-pair', options),
+    pairBrowser: (origin) => invoke('remote:browser-pair', origin),
+    revokeBrowsers: () => invoke('remote:browser-revoke'),
   },
   chat: {
     state: () => invoke('chat:state'),
@@ -330,7 +332,7 @@ contextBridge.exposeInMainWorld('chatApp', {
   },
   files: {
     select: () => invoke('files:select'),
-    pathForFile: (file) => webUtils.getPathForFile(file),
+    pathForFile,
     materializeVideo: (attachment) => invoke('files:materialize-video', attachment),
     workspace: (folderPath) => invoke('files:workspace', folderPath),
     relativePath: (payload) => invoke('files:relative-path', payload),
@@ -361,6 +363,7 @@ contextBridge.exposeInMainWorld('chatApp', {
   },
   projects: {
     select: (payload) => invoke('projects:select', payload),
+    inspect: (path) => invoke('projects:inspect', path),
   },
   workspaces: {
     get: (payload) => invoke('workspaces:get', payload),
@@ -400,3 +403,10 @@ contextBridge.exposeInMainWorld('chatApp', {
   onMcpEvent: (callback) => subscribe('mcp:event', callback),
   onBotsEvent: (callback) => subscribe('bots:event', callback),
 });
+
+contextBridge.exposeInMainWorld('chatApp', createChatApp({
+  invoke,
+  subscribe,
+  reportRendererFatal,
+  pathForFile: (file) => webUtils.getPathForFile(file),
+}));

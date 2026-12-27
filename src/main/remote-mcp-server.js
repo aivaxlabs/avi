@@ -19,6 +19,8 @@ import { answerTextFromTextualBlocks } from '../shared/textual-blocks.js';
 import { CLIENT_TOOLS } from './client-tools.js';
 import { applySubagentModelSchema } from './default-models.js';
 import { activeProfile } from './profiles.js';
+import { closeAtExpiry, WebDesktop } from './web-desktop.js';
+import { startup } from './cli/options.js';
 import { isOpenCodePath, OpenCodeTransport } from './remote-opencode.js';
 import packageMetadata from '../../package.json' with { type: 'json' };
 
@@ -318,13 +320,18 @@ export class RemoteMcpServer {
     this.port = null;
     this.completedUnseenConversationIds = new Set();
     this.rpcOperations = new Map();
+    this.webDesktop = new WebDesktop({
+      getPort: () => this.port,
+      invoke: invokeApplicationRequest,
+      validateUploads: assertRemoteUploadSizes,
+    });
     this.openCode = new OpenCodeTransport({
       chatRunner,
       providerRegistry,
       getPreferences,
       getApiKeys,
       pushStore,
-      pushEnabled: () => this.running,
+      pushEnabled: () => startup.openCode && this.running,
       isAuthorized: (authorization, pathApiKey) => this.isAuthorized(authorization, pathApiKey),
       invokeApplicationRequest,
       subscribeChatEvents,
@@ -460,9 +467,10 @@ export class RemoteMcpServer {
       handleProtocols: (protocols) => protocols.has(RPC_PROTOCOL) ? RPC_PROTOCOL : false,
     });
     server.on('upgrade', (request, socket, head) => {
-      const url = new URL(request.url ?? '/', `http://${request.headers.host ?? '127.0.0.1'}`);
-      const route = this.resolveWebSocketRoute(url.pathname);
-      if (!this.isAllowedHost(request.headers.host) || !route) {
+      const url = URL.parse(request.url ?? '/', 'http://127.0.0.1');
+      const route = url && this.resolveWebSocketRoute(url.pathname);
+      const desktop = startup.browser && request.url === '/desktop/bridge';
+      if (!this.isAllowedHost(request.headers.host) || (!route && !desktop)) {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -471,6 +479,10 @@ export class RemoteMcpServer {
         .split(',')
         .map((protocol) => protocol.trim())
         .filter(Boolean);
+      if (desktop) {
+        this.webDesktop.upgrade(webSocketServer, request, socket, head, offeredProtocols);
+        return;
+      }
       const protocolApiKeys = offeredProtocols
         .filter((protocol) => protocol.startsWith(RPC_API_KEY_PROTOCOL_PREFIX))
         .map((protocol) => this.decodeProtocolApiKey(protocol))
@@ -487,14 +499,7 @@ export class RemoteMcpServer {
         client.rpcIdentity = identity.digest;
         if (identity.aviKeyId) {
           client.aviKeyId = identity.aviKeyId;
-          let timer;
-          const checkExpiry = () => {
-            const remaining = identity.expiresAt - Date.now();
-            if (remaining <= 0) return client.terminate();
-            timer = setTimeout(checkExpiry, Math.min(remaining, 2_147_483_647));
-          };
-          checkExpiry();
-          client.once('close', () => clearTimeout(timer));
+          closeAtExpiry(client, identity.expiresAt, () => client.terminate());
         }
         if (route.type === 'global') this.attachGlobalSocket(client);
         else this.attachConversationSocket(client, route.conversationId);
@@ -511,6 +516,7 @@ export class RemoteMcpServer {
 
   async close() {
     this.aviPairing = null;
+    this.webDesktop.close();
     this.openCode?.closeStreams();
     const server = this.server;
     const webSocketServer = this.webSocketServer;
@@ -533,8 +539,9 @@ export class RemoteMcpServer {
       if (!this.isAuthorized(request.headers.get('authorization'), pathParts[1])) return this.unauthorized();
       return this.handleMcpRequest(request);
     }
+    if (pathParts[0] === 'desktop' && startup.browser) return this.webDesktop.handleRequest(request);
     if (url.pathname === '/rpc/pair') return this.exchangeAviAppCode(request);
-    if (isOpenCodePath(url.pathname)) {
+    if (startup.openCode && isOpenCodePath(url.pathname)) {
       return this.handleOpenCodeRequest(request);
     }
     if (pathParts[0] === 'commands' && pathParts.length === 2) {
@@ -847,6 +854,7 @@ export class RemoteMcpServer {
     return {
       appVersion: packageMetadata.version,
       profile: { id: activeProfile.id, name: activeProfile.name, color: activeProfile.color },
+      webDesktop: startup.browser ? { path: '/desktop/', pairing: 'desktop-only', version: 1 } : null,
       versions: {
         core: 2,
         rpc: RPC_API_VERSION,
@@ -1012,6 +1020,7 @@ export class RemoteMcpServer {
   }
 
   createOpenCodePairingCode(options) {
+    if (!startup.openCode) throw new Error('OpenCode is disabled by --no-remote-opencode.');
     return this.openCode.createPairingCode(options);
   }
 

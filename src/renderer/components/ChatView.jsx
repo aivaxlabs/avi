@@ -941,7 +941,7 @@ export const ChatView = memo(function ChatView({
           opacity={backgroundOpacity}
         />
       )}
-      {!compact && emptyBackgroundEnabled && (
+      {!compact && !window.chatApp.isPhone && emptyBackgroundEnabled && (
         <canvas
           ref={emptyBackgroundRef}
           className="empty-chat-background"
@@ -1024,6 +1024,7 @@ export const ChatView = memo(function ChatView({
           </div>
         ) : isEmptyChat ? (
           <div className="empty-chat">
+            {window.chatApp.isPhone && !compact && <img width="64" height="64" src="/desktop/assets/avi-192.png" alt="" />}
             <h1>How can I help you today?</h1>
             {emptyHint && <p>{emptyHint}</p>}
           </div>
