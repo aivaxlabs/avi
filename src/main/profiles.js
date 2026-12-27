@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { startup } from './cli/options.js';
 import {
   mkdirSync,
   readFileSync,
@@ -13,11 +14,17 @@ const defaultProfile = Object.freeze({ id: 'default', name: 'Default', color: nu
 const profileIdPattern = /^[a-z0-9-]{1,40}$/;
 const colorPattern = /^#[0-9a-f]{6}$/i;
 
-const requestedProfileId = process.argv
-  .find((argument) => argument.startsWith('--profile='))
-  ?.slice('--profile='.length) || null;
+export let activeProfile = selectProfile(startup.profile);
 
-export let activeProfile = listProfiles().find((profile) => profile.id === requestedProfileId) ?? defaultProfile;
+function selectProfile(name) {
+  if (!name) return defaultProfile;
+  const profiles = listProfiles();
+  const byId = profiles.find((profile) => profile.id === name);
+  if (byId) return byId;
+  const matches = profiles.filter((profile) => profile.name.toLowerCase() === name.toLowerCase());
+  if (matches.length > 1) throw new Error('Ambiguous profile name. Use the profile ID instead.');
+  return matches[0] ?? createProfile({ name, color: '#4b78cf' });
+}
 
 function aviRoot() {
   return join(homedir(), '.aivax');

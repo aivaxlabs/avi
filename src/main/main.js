@@ -1,13 +1,29 @@
+import { app } from 'electron';
+import { parseOptions, startup } from './cli/options.js';
+import { commandHelp, validateCommand } from './cli/commands.js';
+
 let fatalReporter = writeEarlyFatal;
 
 process.on('uncaughtExceptionMonitor', (error) => fatalReporter('app.uncaught-exception', error));
 process.on('unhandledRejection', (reason) => fatalReporter('app.unhandled-rejection', reason));
 
-import('./bootstrap.js')
-  .then((bootstrap) => {
-    fatalReporter = bootstrap.reportFatal;
-  })
-  .catch((error) => fatalReporter('app.failed-to-start', error, { operation: 'startup' }));
+async function launch() {
+  const devAppPath = process.defaultApp ? app.getAppPath() : undefined;
+  Object.assign(startup, parseOptions(process.argv.slice(1), devAppPath));
+  if (startup.version || startup.help) {
+    const output = startup.version ? app.getVersion() : commandHelp(startup.helpGroup);
+    process.stdout.write(`${output}\n`, () => app.exit(0));
+    return;
+  }
+  if (startup.command) validateCommand(startup.command);
+  if (startup.headless) app.dock?.hide();
+  const bootstrap = await import('./bootstrap.js');
+  fatalReporter = bootstrap.reportFatal;
+}
+
+launch().catch((error) => {
+  process.stderr.write(`avi: ${error.message}\n`, () => app.exit(1));
+});
 
 function writeEarlyFatal(event, error, details = {}) {
   console.error(`${event}:`, error);

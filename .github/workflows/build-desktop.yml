@@ -65,6 +65,14 @@ jobs:
         if: runner.os != 'Windows'
         run: chmod +x node_modules/@cypherpotato/cascadium/dist/*/cascadium
 
+      - name: Verify CLI launcher, management and headless sessions
+        if: matrix.os == 'windows-latest'
+        run: bun run test:cli
+
+      - name: Verify Unix CLI installation
+        if: runner.os != 'Windows'
+        run: node scripts/test-cli-unix-path.mjs
+
       - name: Build installers
         run: bun run package -- ${{ matrix.package-args }} --publish never --config.artifactName='${{ matrix.output-name }}'
 

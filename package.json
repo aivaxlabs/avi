@@ -45,7 +45,9 @@
     "test:task-scheduler": "electron --no-sandbox scripts/electron-test.mjs scripts/test-task-scheduler.mjs",
     "test:semaphores": "electron --no-sandbox scripts/electron-test.mjs scripts/test-semaphores.mjs",
     "test:mcp": "bun scripts/test-mcp-manager.mjs",
-    "test:remote": "electron --no-sandbox scripts/electron-test.mjs scripts/test-remote-mcp.mjs",
+    "test:cli": "node scripts/test-cli-options.mjs && node scripts/test-cli-launcher.mjs && node scripts/test-cli-management.mjs && node scripts/test-cli-headless.mjs",
+    "test:remote": "electron --no-sandbox scripts/electron-test.mjs scripts/test-remote-mcp.mjs && electron --no-sandbox scripts/electron-test.mjs scripts/test-remote-settings.mjs",
+    "test:web-desktop": "node scripts/test-phone-worker.mjs && bun scripts/test-web-attachments.mjs && electron --no-sandbox scripts/electron-test.mjs scripts/test-web-desktop.mjs && electron --no-sandbox scripts/electron-test.mjs scripts/test-web-renderer.mjs",
     "test:remote-opencode": "electron --no-sandbox scripts/electron-test.mjs scripts/test-remote-opencode.mjs",
     "test:remote-permissions": "electron --no-sandbox scripts/electron-test.mjs scripts/test-remote-permissions.mjs",
     "test:default-models": "bun scripts/test-default-models.mjs",
@@ -147,6 +149,7 @@
     "asar": true,
     "electronLanguages": ["en-US"],
     "win": {
+      "extraFiles": [{ "from": "installer/cli", "to": "bin" }],
       "icon": "assets/icon/avi-bg.ico",
       "target": [
         "nsis"

@@ -29,6 +29,41 @@ for (const excluded of ['node-gyp', '@types']) {
 }
 console.log('ok - package excludes renderer sources, unused locales and build-only plugin modules');
 
+// Windows PATH bin: installer/cli ships to <install>\bin (never the install root,
+// where Avi.exe would shadow avi.cmd via PATHEXT .EXE precedence).
+const normalizePackagingPath = (value) => String(value ?? '').replaceAll('\\', '/').replace(/\/$/, '');
+const winExtraFiles = pkg.build.win?.extraFiles ?? [];
+assert.ok(
+  winExtraFiles.some((entry) => normalizePackagingPath(entry.from) === 'installer/cli' && normalizePackagingPath(entry.to) === 'bin'),
+  'win.extraFiles ships installer/cli to bin',
+);
+const cliSource = (name) => {
+  const path = join(repoRoot, 'installer', 'cli', name);
+  assert.ok(existsSync(path), `installer/cli/${name} exists`);
+  return readFileSync(path, 'utf8');
+};
+const aviCmd = cliSource('avi.cmd');
+assert.match(aviCmd, /ELECTRON_RUN_AS_NODE=1/, 'avi.cmd runs Avi.exe as Node');
+assert.match(aviCmd, /avi\.mjs/, 'avi.cmd dispatches to avi.mjs');
+assert.match(aviCmd, /%\*/, 'avi.cmd forwards all arguments');
+assert.match(aviCmd, /exit \/b %ERRORLEVEL%/i, 'avi.cmd propagates the exit code');
+const aviMjs = cliSource('avi.mjs');
+assert.match(aviMjs, /process\.execPath/, 'avi.mjs dispatches to the GUI binary via process.execPath');
+assert.match(aviMjs, /delete\s+process\.env\.ELECTRON_RUN_AS_NODE/, 'avi.mjs removes ELECTRON_RUN_AS_NODE for the GUI child');
+assert.match(aviMjs, /stdio\s*:\s*['"]pipe['"]/, 'avi.mjs spawns the GUI child with piped stdio');
+assert.match(aviMjs, /process\.exit(Code)?\s*\(/, 'avi.mjs propagates the child exit code');
+const pathPs1 = cliSource('path.ps1');
+assert.match(pathPs1, /CurrentUser\.CreateSubKey\('Environment'\)/, 'PATH belongs to the installing user');
+assert.match(pathPs1, /DoNotExpandEnvironmentNames/, 'PATH references must stay unexpanded');
+assert.match(pathPs1, /SetValue\('Path'/, 'PATH changes are persisted');
+assert.match(pathPs1, /\$Bin/, 'path.ps1 manages the bin directory entry');
+const installerNsh = readFileSync(join(repoRoot, 'installer', 'installer.nsh'), 'utf8');
+assert.match(installerNsh, /!macro customInstall/, 'installer.nsh defines customInstall');
+assert.match(installerNsh, /!macro customUnInstall/, 'installer.nsh defines customUnInstall');
+assert.match(installerNsh, /path\.ps1/, 'installer.nsh invokes path.ps1');
+assert.match(installerNsh, /\$INSTDIR[\\/]bin/, 'installer.nsh passes the bin directory to path.ps1');
+console.log('ok - Windows installer ships bin/avi.cmd + avi.mjs + path.ps1 and manages the per-user PATH');
+
 for (const removed of ['scripts/before-pack.mjs', 'scripts/prepare-chisel.mjs', 'scripts/test-prepare-chisel.mjs']) {
   assert.ok(!existsSync(join(repoRoot, removed)), `${removed} is removed`);
 }

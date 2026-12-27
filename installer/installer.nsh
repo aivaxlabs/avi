@@ -6,3 +6,21 @@
     CopyFiles /SILENT "$INSTDIR\plugins\*.*" "$PROFILE\.aivax\plugins-migration"
   ${EndIf}
 !macroend
+
+!macro AviCliPath action
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\bin\path.ps1" ${action} "$INSTDIR\bin"'
+  Pop $0
+  ${If} $0 != 0
+    DetailPrint "Avi CLI: PATH update failed ($0)"
+  ${Else}
+    SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ${EndIf}
+!macroend
+
+!macro customInstall
+  !insertmacro AviCliPath Install
+!macroend
+
+!macro customUnInstall
+  !insertmacro AviCliPath Uninstall
+!macroend

@@ -43,6 +43,7 @@ import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { normalizeSearchOptions, sortSearchResults } from './search-core.js';
 import { AppUpdater } from './app-updater.js';
+import { installUnixCli } from './cli/unix-path.js';
 import { KeyboardShortcuts } from './keyboard-shortcuts.js';
 import { WorkspaceManager } from './workspaces.js';
 import {
@@ -144,6 +145,7 @@ import {
   setProviderCredentials,
   setProviders,
   setRemoteSettings,
+  validateRemoteSettings,
   setThreadSearchManifest,
   setTuningSettings,
   updateConversation,
@@ -212,6 +214,8 @@ import { PluginManager } from './plugin-manager.js';
 import { createCustomTheme } from './custom-theme-plugin.js';
 import { createPluginDomainApi, registerPluginTool } from './plugin-domain-api.js';
 import { RemoteMcpServer } from './remote-mcp-server.js';
+import { startup } from './cli/options.js';
+import { runCommand } from './cli/run.js';
 import { TaskScheduler } from './task-scheduler.js';
 import {
   listInstalledTerminalShells,
@@ -278,7 +282,10 @@ let providerRegistry;
 let providerUsageService;
 let routerService;
 let startHidden = process.argv.includes('--hidden');
-const inactiveBots = process.argv.includes('--inactive-bots');
+if (startup.headless && startup.requestsListener && !effectiveRemoteSettings().enabled) {
+  throw new Error('Remote Control is off. Add --remote-control to enable it for this launch.');
+}
+const inactiveBots = Boolean(startup.command) || process.argv.includes('--inactive-bots');
 const memoryTraceEnabled = process.argv.includes('--memory-trace');
 let mainWindow;
 let tray;
@@ -335,6 +342,7 @@ let reloadSnapshot = null;
 let forcedCleanupRunning = false;
 const quickChatWindows = new Map();
 const quickQuestionSessions = new Set();
+const browserQuestions = new Map();
 let shutdownStarted = false;
 let shutdownReady = false;
 let isQuitting = false;
@@ -479,6 +487,7 @@ app.on('before-quit', (event) => {
     });
 });
 app.on('activate', () => {
+  if (startup.headless) return;
   if (mainWindow && !mainWindow.isDestroyed()) showMainWindow();
   else createWindow();
 });
@@ -490,7 +499,7 @@ recordProfileInstance();
 for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, () => {});
 if (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin) startHidden = true;
 await initializeSecureStorage();
-runArchiveMaintenance();
+if (!startup.command) runArchiveMaintenance();
 const configuredTraceLevel = getPreferences().tuning.logLevel;
 setTraceLevel(memoryTraceEnabled && configuredTraceLevel === 'disabled'
   ? 'minimal'
@@ -523,7 +532,7 @@ providerRegistry = new ModelProviderRegistry({
     shell: { openExternal: (url) => shell.openExternal(url) },
   },
 });
-if (getAivaxAccessToken()) {
+if (!startup.command && getAivaxAccessToken()) {
   void synchronizeAivaxProvider();
   void synchronizeAivaxSubscriptionModels();
 }
@@ -685,11 +694,11 @@ const keyboardShortcuts = new KeyboardShortcuts({
     }
   },
 });
-keyboardShortcuts.refresh();
+if (!startup.headless) keyboardShortcuts.refresh();
 registerIpc();
 ipcMain.handle('avi:invoke', invokeApplicationRequest);
-await applyLoginSettings();
-const abortedInterruptedMessages = abortInterruptedMessages({
+if (!startup.headless) await applyLoginSettings();
+const abortedInterruptedMessages = startup.command ? 0 : abortInterruptedMessages({
   preserveActiveBots: !inactiveBots,
 });
 if (abortedInterruptedMessages > 0) {
@@ -698,17 +707,36 @@ if (abortedInterruptedMessages > 0) {
     operation: 'startup',
   });
 }
-createTray();
-createWindow();
-if (app.isPackaged && process.env.CHAT_APP_SMOKE_TEST !== '1') {
+if (startup.headless) {
+  initializeServices();
+} else {
+  createTray();
+  createWindow();
+}
+if (app.isPackaged && !startup.command && process.platform !== 'win32' && process.env.CHAT_APP_SMOKE_TEST !== '1') {
+  void installUnixCli({
+    platform: process.platform,
+    home: homedir(),
+    env: process.env,
+    execPath: process.execPath,
+  }).catch((error) => {
+    if (error.code === 'AVI_MANUAL_SHELL_PATH') console.warn(error.message);
+    traceError('cli.path-install-error', { error: error.code });
+  });
+}
+if (!startup.headless && app.isPackaged && process.env.CHAT_APP_SMOKE_TEST !== '1') {
   void appUpdater.check();
   updateCheckInterval = setInterval(() => void appUpdater.check(), 6 * 60 * 60 * 1_000);
   updateCheckInterval.unref();
 }
-await pluginManager.activateAll();
-keyboardShortcuts.refresh();
-setPluginMcpServers();
-const globalMcpInitialization = mcpManager.initializeGlobal().catch((error) => sendRendererEvent('mcp:event', {
+// 2026-12-27: Static contributions are discovered above. Only commands using runtime
+// tools, contexts or dynamic provider types need to execute plugin activation hooks.
+const needsMcp = !startup.command || ['quickchat', 'context'].includes(startup.command.group);
+const needsPlugins = needsMcp || ['models', 'providers', 'plugins', 'routers', 'bots'].includes(startup.command.group);
+if (needsPlugins) await pluginManager.activateAll();
+if (!startup.headless) keyboardShortcuts.refresh();
+if (needsMcp) setPluginMcpServers();
+const globalMcpInitialization = !needsMcp ? Promise.resolve() : mcpManager.initializeGlobal().catch((error) => sendRendererEvent('mcp:event', {
   type: 'configuration-error',
   message: error instanceof Error ? error.message : String(error),
 }));
@@ -744,8 +772,10 @@ threadSearchSyncInterval = setInterval(() => void synchronizeThreadSearchIndex()
 threadSearchSyncInterval.unref();
 semanticGrepSyncInterval = setInterval(() => void synchronizeSemanticGrep(), SEMANTIC_GREP_SYNC_INTERVAL_MS);
 semanticGrepSyncInterval.unref();
-void synchronizeThreadSearchIndex();
-void synchronizeSemanticGrep();
+if (!startup.command) {
+  void synchronizeThreadSearchIndex();
+  void synchronizeSemanticGrep();
+}
 
 async function synchronizeThreadSearchIndex() {
   const settings = getAivaxSettings();
@@ -814,7 +844,7 @@ async function synchronizeThreadSearchIndex() {
   return threadSearchSyncPromise;
 }
 
-async function invokeRemoteApplicationRequest(channel, payload) {
+async function invokeRemoteApplicationRequest(channel, payload, browserOwner) {
   const handler = ipcHandlers.get(channel);
   if (!handler) throw new Error(`Unknown application request: ${channel}`);
 
@@ -828,7 +858,7 @@ async function invokeRemoteApplicationRequest(channel, payload) {
     if (composer) return handler(null, { ...payload, permissionMode: composer.permissionMode });
   }
 
-  return handler(null, payload);
+  return handler(browserOwner ? { browserOwner } : null, payload);
 }
 
 async function invokeApplicationRequest(event, { channel, payload } = {}) {
@@ -893,6 +923,7 @@ function isTrustedRendererUrl(url) {
 }
 
 function sendRendererEvent(channel, payload) {
+  remoteMcpServer?.webDesktop.publish(channel, payload);
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
 
@@ -929,6 +960,11 @@ function openMainView(payload) {
 }
 
 function sendQuickChatEvent(sessionId, payload) {
+  const question = browserQuestions.get(sessionId);
+  if (question) {
+    void question.owner.publish({ channel: 'quick-question:event', payload });
+    return;
+  }
   if (quickQuestionSessions.has(sessionId)) {
     sendRendererEvent('quick-question:event', payload);
     return;
@@ -962,8 +998,9 @@ async function executeShortcut(shortcut, contents = BrowserWindow.getFocusedWind
 }
 
 async function createQuickChatWindow(projectPath) {
+  if (startup.headless) throw new Error('Use avi quickchat in headless mode.');
   initializeServices();
-  const model = quickChatRunner.resolveInitialModel();
+  const { modelId: model, reasoningEffort } = quickChatRunner.resolveInitialSelection();
   let directory = homedir();
   if (projectPath) {
     const resolved = resolve(String(projectPath));
@@ -977,6 +1014,17 @@ async function createQuickChatWindow(projectPath) {
     projectPath: directory,
     conversationType: 'quick',
     titleStatus: 'pending',
+  });
+  // Quick chats are created before the composer mounts, so seed the configured
+  // reasoning effort here; otherwise the composer falls back to the model default.
+  setComposerState(conversation.id, {
+    permissionMode: getPreferences().tuning.defaultPermissionMode,
+    model,
+    reasoningEffort,
+    workMode: null,
+    ultraMode: false,
+    draftText: '',
+    attachments: [],
   });
   const icon = nativeImage.createFromPath(join(__dirname, '../../assets/icon/avi-bg.png'));
   const quickWindow = new BrowserWindow({
@@ -1032,6 +1080,7 @@ async function createQuickChatWindow(projectPath) {
 }
 
 function createWindow() {
+  if (startup.headless) return;
   if (mainWindow && !mainWindow.isDestroyed()) return showMainWindow();
   const icon = nativeImage.createFromPath(join(__dirname, '../../assets/icon/avi-bg.png'));
   Menu.setApplicationMenu(null);
@@ -1266,7 +1315,7 @@ function initializeServices() {
     chatRunner.taskScheduler = taskScheduler;
   }
   if (!quickChatRunner) {
-    deleteQuickChats();
+    if (!startup.command) deleteQuickChats();
     quickChatRunner = new QuickChatRunner({
       registry: providerRegistry,
       mcpManager,
@@ -1349,17 +1398,46 @@ function initializeServices() {
         return () => remoteChatEventListeners.delete(listener);
       },
     });
-    const settings = getRemoteSettings();
+    if (startup.command) return;
+    const settings = effectiveRemoteSettings();
+    if (!settings.enabled && startup.requestsListener) {
+      remoteStartError = 'Remote Control is off. Add --remote-control to enable it for this launch.';
+      console.warn(remoteStartError);
+    }
     if (settings.enabled && getRemoteApiKeys().length === 0) createRemoteApiKey({ label: 'Default' });
     if (settings.enabled) remoteMcpServer.start(settings.port).catch((error) => {
-      if (error?.code === 'EADDRINUSE') {
-        remoteStartError = `Remote control could not start in this Avi instance because port ${settings.port} is already in use.`;
-      } else {
-        setRemoteSettings({ ...settings, enabled: false });
+      if (startup.headless) {
+        process.stderr.write(`Remote Control could not start on port ${settings.port}: ${error.code ?? error.message}\n`);
+        app.once('will-quit', () => app.exit(1));
+        app.quit();
+        return;
       }
+      remoteStartError = error?.code === 'EADDRINUSE'
+        ? `Remote control could not start in this Avi instance because port ${settings.port} is already in use.`
+        : `Remote control could not start on port ${settings.port}. Check the port and try again.`;
       traceError('remote.start-error', { error: error instanceof Error ? error.message : String(error) });
     });
   }
+}
+
+function effectiveRemoteSettings(saved = getRemoteSettings()) {
+  return { enabled: startup.enabled ?? saved.enabled, port: startup.port ?? saved.port };
+}
+
+export async function executeCommand(command, signal) {
+  if (['context', 'quickchat'].includes(command.group)) await globalMcpInitialization;
+  signal?.throwIfAborted();
+  return runCommand(command, {
+    signal,
+    invoke: (channel, payload) => {
+      signal?.throwIfAborted();
+      return invokeRemoteApplicationRequest(channel, payload);
+    },
+    quickChatRunner,
+    pluginManager,
+    applyPluginChange,
+    standalone: Boolean(startup.command),
+  });
 }
 
 function getPluginTools(conversationId = null) {
@@ -1392,7 +1470,7 @@ function setPluginMcpServers() {
 
 async function applyPluginChange(result) {
   if (!result) return result;
-  keyboardShortcuts.refresh();
+  if (!startup.headless) keyboardShortcuts.refresh();
   setPluginMcpServers();
   try {
     await mcpManager.loadScope(mcpManager.globalRoot, 'global', { reload: true });
@@ -1677,6 +1755,10 @@ function registerIpc() {
     }
   };
   const ownedQuickQuestion = (event, sessionId) => {
+    if (event?.browserOwner) {
+      if (browserQuestions.get(sessionId)?.owner !== event.browserOwner) throw new Error('Unknown quick question.');
+      return sessionId;
+    }
     assertMainWindow(event);
     if (!quickQuestionSessions.has(sessionId)) {
       throw new Error('Quick question session is no longer available.');
@@ -1684,10 +1766,25 @@ function registerIpc() {
     return sessionId;
   };
   applicationIpc.handle('quick-question:open', async (event, context = {}) => {
-    assertMainWindow(event);
+    const owner = event?.browserOwner;
+    if (!owner) assertMainWindow(event);
     initializeServices();
     const session = await quickChatRunner.createQuestionSession(context);
-    quickQuestionSessions.add(session.id);
+    if (owner) {
+      const dispose = () => {
+        owner.dispose.delete(dispose);
+        browserQuestions.delete(session.id);
+        quickChatRunner.close(session.id);
+      };
+      if (!owner.active()) {
+        dispose();
+        throw new Error('Browser disconnected.');
+      }
+      owner.dispose.add(dispose);
+      browserQuestions.set(session.id, { owner, dispose });
+    } else {
+      quickQuestionSessions.add(session.id);
+    }
     return session;
   });
   applicationIpc.handle('quick-question:ask', (event, payload = {}) => quickChatRunner.send({
@@ -1696,6 +1793,10 @@ function registerIpc() {
     attachments: [],
   }));
   applicationIpc.handle('quick-question:close', (event, sessionId) => {
+    if (event?.browserOwner) {
+      browserQuestions.get(ownedQuickQuestion(event, sessionId)).dispose();
+      return true;
+    }
     assertMainWindow(event);
     if (!quickQuestionSessions.delete(sessionId)) return false;
     quickChatRunner.close(sessionId);
@@ -1703,7 +1804,13 @@ function registerIpc() {
   });
   applicationIpc.handle('quick-question:fork', async (event, sessionId) => {
     const conversation = quickChatRunner.forkQuestion(ownedQuickQuestion(event, sessionId));
-    quickQuestionSessions.delete(sessionId);
+    const question = browserQuestions.get(sessionId);
+    if (question) {
+      question.owner.dispose.delete(question.dispose);
+      browserQuestions.delete(sessionId);
+    } else {
+      quickQuestionSessions.delete(sessionId);
+    }
     return { conversation: await refreshConversationProject(conversation) };
   });
 
@@ -2000,44 +2107,50 @@ function registerIpc() {
   });
 
   const remoteState = () => ({
-    ...getRemoteSettings(),
+    ...effectiveRemoteSettings(),
+    enabledOverridden: startup.enabled != null,
+    portOverridden: startup.port != null,
+    openCodeEnabled: startup.openCode,
+    browserEnabled: startup.browser,
+    browserFullAccess: startup.browser && startup.fullAccess,
     apiKeys: listRemoteApiKeys().map((key) => ({
       ...key,
       expired: Boolean(key.expiresAt && new Date(key.expiresAt).getTime() <= Date.now()),
     })),
     running: Boolean(remoteMcpServer?.running),
+    browser: remoteMcpServer?.webDesktop.state(),
     startError: remoteStartError,
   });
   applicationIpc.handle('remote:state', remoteState);
   applicationIpc.handle('remote:save', async (_event, value) => {
-    const current = getRemoteSettings();
-    const next = { ...current, ...value };
-    const validated = setRemoteSettings({ ...next, enabled: false });
-    if (next.enabled && current.enabled && remoteMcpServer?.running && validated.port === remoteMcpServer.port) {
-      setRemoteSettings({ ...validated, enabled: true });
-      return remoteState();
+    const saved = getRemoteSettings();
+    const next = validateRemoteSettings({ ...effectiveRemoteSettings(saved), ...value });
+    if ((startup.enabled != null && next.enabled !== startup.enabled)
+      || (startup.port != null && next.port !== startup.port)) {
+      throw new Error('Remote Control is overridden by startup options. Restart Avi to change them.');
     }
-    if (!next.enabled) {
-      await remoteMcpServer?.close();
-      remoteStartError = '';
-      setRemoteSettings(validated);
-      return remoteState();
-    }
-    if (getRemoteApiKeys().length === 0) createRemoteApiKey({ label: 'Default' });
-    try {
-      await remoteMcpServer.start(validated.port);
-      remoteStartError = '';
-      setRemoteSettings({ ...validated, enabled: true });
-      return remoteState();
-    } catch (error) {
-      if (error?.code === 'EADDRINUSE' && !remoteMcpServer.running) {
-        remoteStartError = `Remote control could not start in this Avi instance because port ${validated.port} is already in use.`;
-        setRemoteSettings({ ...validated, enabled: true });
-          return remoteState();
+
+    // 2026-12-27: The UI may echo the effective values. Never copy process overrides into the profile.
+    const preferences = {
+      enabled: startup.enabled == null ? next.enabled : saved.enabled,
+      port: startup.port == null ? next.port : saved.port,
+    };
+    if (startup.enabled == null && value?.enabled === false) remoteMcpServer.webDesktop.revokeAll();
+    if (!startup.command && next.enabled) {
+      if (getRemoteApiKeys().length === 0) createRemoteApiKey({ label: 'Default' });
+      try {
+        await remoteMcpServer.start(next.port);
+        remoteStartError = '';
+      } catch (error) {
+        if (error?.code !== 'EADDRINUSE' || remoteMcpServer.running) throw error;
+        remoteStartError = `Remote control could not start in this Avi instance because port ${next.port} is already in use.`;
       }
-      setRemoteSettings(current);
-      throw error;
+    } else if (!startup.command) {
+      await remoteMcpServer.close();
+      remoteStartError = '';
     }
+    if (preferences.enabled !== saved.enabled || preferences.port !== saved.port) setRemoteSettings(preferences);
+    return remoteState();
   });
   applicationIpc.handle('remote:create-key', (_event, payload = {}) => {
     createRemoteApiKey(payload);
@@ -2054,6 +2167,14 @@ function registerIpc() {
     remoteMcpServer?.disconnectAviApp(id);
     return remoteState();
   });
+  applicationIpc.handle('remote:browser-pair', (_event, origin) => {
+    if (!remoteMcpServer?.running) throw new Error('Turn on Local Remote Control first.');
+    return remoteMcpServer.webDesktop.createPairing(origin);
+  });
+  applicationIpc.handle('remote:browser-revoke', () => {
+    remoteMcpServer?.webDesktop.revokeAll();
+    return remoteState();
+  });
   applicationIpc.handle('remote:avi-app-pair', (_event, keyId) => {
     if (!remoteMcpServer?.running) throw new Error('Turn on Local Remote Control first.');
     return remoteMcpServer.createAviAppPairingCode(keyId);
@@ -2068,6 +2189,7 @@ function registerIpc() {
     if (!deleteRemoteApiKey(id)) throw new Error('Remote API key not found.');
     remoteMcpServer?.disconnectAviApp(id);
     if (getRemoteApiKeys().length === 0) {
+      remoteMcpServer.webDesktop.revokeAll();
       await remoteMcpServer?.close();
       remoteStartError = '';
       setRemoteSettings({ ...getRemoteSettings(), enabled: false });
@@ -3569,6 +3691,12 @@ function registerIpc() {
       conversation.id,
       payload.projectPath,
     ));
+  });
+  applicationIpc.handle('projects:inspect', async (_event, path) => {
+    if (typeof path !== 'string' || !isAbsolute(path) || !(await lstat(path).catch(() => null))?.isDirectory()) {
+      throw new Error('Enter an existing absolute folder path on the computer running Avi.');
+    }
+    return inspectProjectFolder(path);
   });
   applicationIpc.handle('projects:select', async (event, payload = {}) => {
     const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
