@@ -23,7 +23,7 @@ import { ChatView } from './ChatView.jsx';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { FilesPanel } from './FilesPanel.jsx';
 import { GitReviewPanel } from './GitReviewPanel.jsx';
-import { MarkdownSegment } from './Message.jsx';
+import { MarkdownFolder, MarkdownSegment } from './Message.jsx';
 import { Presence } from './Overlay.jsx';
 import { ProviderPanel } from './ProviderPanel.jsx';
 
@@ -530,12 +530,14 @@ export const AuxiliaryPanel = memo(function AuxiliaryPanel({
           )}
           {activeTab === 'aside' && messageAside ? (
             <div className="message-aside" key={messageAside.text}>
-              <MarkdownSegment
-                text={messageAside.text}
-                finalized
-                onOpenFileReference={onOpenFileReference}
-                onFileReferenceAction={onFileReferenceAction}
-              />
+              <MarkdownFolder path={currentProject?.path}>
+                <MarkdownSegment
+                  text={messageAside.text}
+                  finalized
+                  onOpenFileReference={onOpenFileReference}
+                  onFileReferenceAction={onFileReferenceAction}
+                />
+              </MarkdownFolder>
             </div>
           ) : showingBotQueue ? (
             <div className="bot-queue">

@@ -27,6 +27,18 @@ function renderReference(content) {
   }));
 }
 
+const download = renderReference('**[Baixar o mod atualizado (.mcaddon)](./sentinelas-bedrock/dist/ArcaneSentinels.mcaddon)**');
+assert.match(download, /<strong><a class="file-reference-link"/);
+assert.match(download, /title="Open .\/sentinelas-bedrock\/dist\/ArcaneSentinels.mcaddon"/);
+assert.match(download, />Baixar o mod atualizado \(.mcaddon\)</);
+assert.match(renderReference('[File](docs/My%20File.md)'), /title="Open docs\/My File.md"/);
+assert.match(renderReference('[File](C:/docs/file.md)'), /title="Open C:\/docs\/file.md"/);
+for (const url of ['#section', 'mailto:user@example.org', '//example.org/img.png', 'https://example.org/img.png']) {
+  assert.ok(renderReference(`[Link](${url})`).includes(`href="${url}"`));
+}
+assert.match(renderReference('![Remote](https://example.org/a.png)'), /<img src="https:\/\/example.org\/a.png"/);
+assert.doesNotMatch(renderReference('![Missing](./missing.png)'), /<img/);
+
 const range = renderReference(
   ':fileref{path="./docs/AIVAX Features.md" line-from="23" line-to="29"}',
 );

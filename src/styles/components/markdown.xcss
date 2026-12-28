@@ -37,6 +37,40 @@
     }
   }
 
+  .markdown-file-image {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    text-align: center;
+
+    > button {
+      max-width: 100%;
+      padding: 0;
+      background: transparent;
+      border-radius: 0;
+      cursor: zoom-in;
+
+      &:focus-visible {
+        outline: 2px solid --control-focus-ring;
+        outline-offset: 2px;
+      }
+
+      > img {
+        display: block;
+        max-width: 100%;
+        max-height: 60vh;
+        object-fit: contain;
+      }
+    }
+
+    > span {
+      color: --text-2;
+      font-size: --font-sm;
+      overflow-wrap: anywhere;
+    }
+  }
+
   .external-markdown-link-favicon,
   .external-markdown-link-icon {
     display: inline-block;

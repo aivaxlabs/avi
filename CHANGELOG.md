@@ -35,6 +35,7 @@
 - **Message asides** — open Markdown details from a reply or table in the auxiliary panel. Each message resolves its own IDs, and copied Markdown includes the details.
 
 ### Changed
+- **Remote control** — Phones and browsers keep the workspace open and reconnect automatically. A floating notice distinguishes slow connections from outages. Draft text and attachments are backed up locally until synchronized, with the latest edit winning.
 - **Browser sessions** — Trusted browsers stay paired for up to 120 days, including across Avi restarts. Turning off Remote Control revokes browser access.
 - **Memory search** — `memory_search` now accepts `detailed: "off" | "on"` (default `"off"`, legacy boolean `true` still works as `"on"`). Off searches the top 50 memories with references and returns the AIVAX summary text; on returns the top 20 unsummarized memories as JSON. Tool-output truncation follows the mode: 5,000 estimated tokens off, 8,000 on.
 - **File search** — `file_search` now always returns an AIVAX summary of the matches first, followed by the file list, and its tool output is forcibly truncated at 6,000 characters.
@@ -62,6 +63,8 @@
 - **Smart Approve for Me** — now uses the `@aivax/auto-lite` decision model.
 
 ### Fixed
+- **Composer** — draft attachments are stored apart from the composer state and rewritten only when they change, and composer saves no longer block the window. Typing while a large attachment was attached previously froze Avi because every debounced save rewrote the whole attachment payload.
+- **Chat** — local Markdown links now open as file references. Workspace images appear centered with their alt text below and open in a lightbox when clicked.
 - **Chat** — sent messages now slide into place once instead of appearing abruptly or jumping back to the composer and sliding in again.
 - **Quick chat** — opening Quick chat now starts with the reasoning effort configured for its model in Settings instead of falling back to the model default.
 - **Remote Control** — Launch flags never replace saved listener preferences, even when editing another field. Invalid settings no longer revoke browser access or cancel pairing codes.

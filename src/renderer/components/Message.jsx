@@ -74,7 +74,7 @@ import { isHumanUserMessage, parseStructuredUserMessage } from '../lib/message-g
 import { timelineMarkers } from '../lib/chat-error.js';
 import { ChatErrorAlert } from './ChatErrorAlert.jsx';
 import { quoteMatches } from '../../shared/bot-chat.js';
-import { remarkAviDirectives } from '../lib/markdown-directives.js';
+import { markdownFileReference, remarkAviDirectives } from '../lib/markdown-directives.js';
 import { directivesToMarkdown, extractMessageAsides } from '../../shared/directive-markdown.js';
 import { ChatSecret, SecretMessageScope } from './ChatSecret.jsx';
 import { ScrollFollow } from '../lib/scroll-follow.js';
@@ -104,7 +104,13 @@ const MemoizedMarkdown = memo(ReactMarkdown);
 export const MentionContext = createContext({ bots: [], threads: [], onOpenThread: null });
 export const MessageMentionContext = createContext({ messages: [], onSelect: null });
 export const MessageAnchorContext = createContext(null);
-const fileReferenceUrlTransform = (url) => /^file:\/\//i.test(url) ? url : defaultUrlTransform(url);
+const MarkdownFolderContext = createContext(null);
+
+export function MarkdownFolder({ path, children }) {
+  return <MarkdownFolderContext value={path}>{children}</MarkdownFolderContext>;
+}
+
+const fileReferenceUrlTransform = (url) => /^(?:file:\/\/|[a-z]:(?:\/|%5C))/i.test(url) ? url : defaultUrlTransform(url);
 const TOOL_ICONS = Object.freeze({
   ask_question: CircleHelp,
   send_user_prompt: CircleHelp,
@@ -1270,8 +1276,95 @@ export const MarkdownSegment = memo(function MarkdownSegment({
   );
 });
 
+function WorkspaceImage({ workspacePath, path, alt, title, fallback }) {
+  const name = alt || path.split('/').at(-1);
+  const source = useAttachmentPreview({ kind: 'image_url', workspacePath, path, name });
+  const [expanded, setExpanded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const trigger = useRef(null);
+  if (!source || failed) return fallback;
+
+  return (
+    <span className="markdown-file-image">
+      <button
+        ref={trigger}
+        type="button"
+        title={title}
+        aria-label={`Preview: ${name}`}
+        aria-haspopup="dialog"
+        onClick={() => setExpanded(true)}
+      >
+        <img src={source} alt={alt} loading="lazy" onError={() => setFailed(true)} />
+      </button>
+      {alt && <span>{alt}</span>}
+      <Presence when={expanded}>{() => (
+        <AttachmentLightbox
+          attachment={{ kind: 'image_url', name, dataUrl: source }}
+          onClose={() => {
+            setExpanded(false);
+            trigger.current?.focus();
+          }}
+        />
+      )}</Presence>
+    </span>
+  );
+}
+
 function createMarkdownComponents(finalized, onOpenFileReference, onFileReferenceContextMenu) {
+  function FileReferenceDirective({ path, lineFrom, lineTo, href, children }) {
+    const reference = {
+      path,
+      lineFrom: lineFrom ? Number(lineFrom) : null,
+      lineTo: lineTo ? Number(lineTo) : null,
+    };
+    const fileName = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+    const displayLabel = reference.lineFrom === null
+      ? fileName
+      : reference.lineFrom === reference.lineTo
+        ? `${fileName}, line ${reference.lineFrom}`
+        : `${fileName}, lines ${reference.lineFrom}-${reference.lineTo}`;
+    const lineLabel = reference.lineFrom === null
+      ? ''
+      : reference.lineFrom === reference.lineTo
+        ? ` at line ${reference.lineFrom}`
+        : ` at lines ${reference.lineFrom} to ${reference.lineTo}`;
+    if (!onOpenFileReference) return <code>{children || displayLabel}</code>;
+    return (
+      <a
+        className="file-reference-link"
+        aria-haspopup="menu"
+        href={href ?? `#file-reference=${encodeURIComponent(JSON.stringify(reference))}`}
+        title={`Open ${path}${lineLabel}`}
+        onClick={(event) => {
+          event.preventDefault();
+          onOpenFileReference(reference);
+        }}
+        onContextMenu={(event) => onFileReferenceContextMenu(event, reference)}
+      >
+        <FileText size={13} aria-hidden="true" />
+        <span>{children || displayLabel}</span>
+      </a>
+    );
+  }
+
   return {
+    img: function MarkdownImage({ src, alt = '', title }) {
+      const workspacePath = useContext(MarkdownFolderContext);
+      const reference = markdownFileReference(src);
+      if (!reference) return src ? <img src={src} alt={alt} title={title} /> : alt;
+      const fallback = <FileReferenceDirective {...reference}>{alt}</FileReferenceDirective>;
+      if (!workspacePath) return fallback;
+      return (
+        <WorkspaceImage
+          key={`${workspacePath}:${reference.path}`}
+          workspacePath={workspacePath}
+          path={reference.path}
+          alt={alt}
+          title={title}
+          fallback={fallback}
+        />
+      );
+    },
     a: function MarkdownLink({
       children,
       href,
@@ -1292,11 +1385,10 @@ function createMarkdownComponents(finalized, onOpenFileReference, onFileReferenc
         };
       }, [external, href]);
 
-      if (/^file:\/\//i.test(href ?? '')) {
-        const reference = { path: href, lineFrom: null, lineTo: null };
-        return <a {...props} href={href} className="file-reference-link" aria-haspopup="menu"
-          onClick={(event) => { event.preventDefault(); onOpenFileReference?.(reference); }}
-          onContextMenu={(event) => onFileReferenceContextMenu(event, reference)}>{children}</a>;
+      const local = markdownFileReference(href);
+      if (local) {
+        const fileUrl = /^file:\/\//i.test(href) ? href : undefined;
+        return <FileReferenceDirective {...local} href={fileUrl}>{children}</FileReferenceDirective>;
       }
       if (!href?.startsWith('#file-reference=')) {
         return (
@@ -1329,70 +1421,11 @@ function createMarkdownComponents(finalized, onOpenFileReference, onFileReferenc
       } catch {
         return <code>{children}</code>;
       }
-      if (!onOpenFileReference) return <code>{children}</code>;
-      const fileName = reference.path.split(/[\\/]/).filter(Boolean).at(-1) ?? reference.path;
-      const displayLabel = reference.lineFrom === null
-        ? fileName
-        : reference.lineFrom === reference.lineTo
-          ? `${fileName}, line ${reference.lineFrom}`
-          : `${fileName}, lines ${reference.lineFrom}-${reference.lineTo}`;
-      const lineLabel = reference.lineFrom === null
-        ? ''
-        : reference.lineFrom === reference.lineTo
-          ? ` at line ${reference.lineFrom}`
-          : ` at lines ${reference.lineFrom} to ${reference.lineTo}`;
-      return (
-        <a
-          className="file-reference-link"
-          aria-haspopup="menu"
-          href={href}
-          title={`Open ${reference.path}${lineLabel}`}
-          onClick={(event) => {
-            event.preventDefault();
-            onOpenFileReference(reference);
-          }}
-          onContextMenu={(event) => onFileReferenceContextMenu(event, reference)}
-        >
-          <FileText size={13} aria-hidden="true" />
-          <span>{displayLabel}</span>
-        </a>
-      );
+      if (typeof reference?.path !== 'string') return <code>{children}</code>;
+      const { path, lineFrom, lineTo } = reference;
+      return <FileReferenceDirective path={path} lineFrom={lineFrom} lineTo={lineTo} href={href} />;
     },
-    'avi-fileref': function FileReferenceDirective({ path, lineFrom, lineTo }) {
-      const reference = {
-        path,
-        lineFrom: lineFrom ? Number(lineFrom) : null,
-        lineTo: lineTo ? Number(lineTo) : null,
-      };
-      const fileName = path.split('/').filter(Boolean).at(-1) ?? path;
-      const displayLabel = reference.lineFrom === null
-        ? fileName
-        : reference.lineFrom === reference.lineTo
-          ? `${fileName}, line ${reference.lineFrom}`
-          : `${fileName}, lines ${reference.lineFrom}-${reference.lineTo}`;
-      const lineLabel = reference.lineFrom === null
-        ? ''
-        : reference.lineFrom === reference.lineTo
-          ? ` at line ${reference.lineFrom}`
-          : ` at lines ${reference.lineFrom} to ${reference.lineTo}`;
-      if (!onOpenFileReference) return <code>{displayLabel}</code>;
-      return (
-        <a
-          className="file-reference-link"
-          aria-haspopup="menu"
-          href={`#file-reference=${encodeURIComponent(JSON.stringify(reference))}`}
-          title={`Open ${path}${lineLabel}`}
-          onClick={(event) => {
-            event.preventDefault();
-            onOpenFileReference(reference);
-          }}
-          onContextMenu={(event) => onFileReferenceContextMenu(event, reference)}
-        >
-          <FileText size={13} aria-hidden="true" />
-          <span>{displayLabel}</span>
-        </a>
-      );
-    },
+    'avi-fileref': FileReferenceDirective,
     'avi-chart': function ChartDirective({ chartType, title, chartData }) {
       return <RichContent part={{ type: 'chart', chartType, title, data: JSON.parse(chartData) }} />;
     },

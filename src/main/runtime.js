@@ -3375,7 +3375,15 @@ function registerIpc() {
     ) {
       throw new Error('A local image, video, or PDF attachment is required.');
     }
-    const path = await realpath(attachment.path);
+    let target = attachment.path;
+    if (attachment.workspacePath !== undefined) {
+      const root = attachment.workspacePath;
+      target = /^file:\/\//i.test(target) ? fileURLToPath(target) : resolve(root, target);
+      if (!await workspaceManager.relativeFilePath(root, target)) {
+        throw new Error('Image is outside the current workspace.');
+      }
+    }
+    const path = await realpath(target);
     if (!(await lstat(path)).isFile() || !attachmentPreviewExtensions.has(extname(path).toLowerCase())) {
       throw new Error('The attachment is not a supported image, video, or PDF file.');
     }

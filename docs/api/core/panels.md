@@ -8,7 +8,9 @@ Files and Git Review share the same unified diff viewer. For chat edits, hidden 
 
 For recorded chat edits, Desktop compares the first `before` and last `after` snapshot for each file in the summary. Line counts and the Files diff treat CRLF and LF as equivalent. Each replaced line counts as one removal and one addition. Unchanged lines between edits can fall inside the **Undo** range but do not contribute to either count.
 
-Chat `:fileref` and `:::avi-file-mention` directives accept workspace-relative paths with or without `./`. The existing confirmation for references outside the workspace still applies.
+Chat `:fileref` and `:::avi-file-mention` directives accept workspace-relative paths with or without `./`. Markdown links to local files use the same actions and retain their labels. The existing confirmation for references outside the workspace still applies.
+
+For Markdown images, Desktop calls `attachments.preview` with `kind: 'image_url'`, `path` and `workspacePath`. The main process resolves relative paths against that workspace and verifies membership, including managed folder links, before issuing a temporary preview URL. No external file permission is granted by embedding an image.
 
 The desktop preload bridge exposes `files.read`, `files.open`, `files.reveal`, and `files.copyPath` through the existing logical `files:*` handlers. Their payload contains `folderPath`, `filePath`, and optional `allowExternalReference`. The local `files.relativePath({ folderPath, filePath })` bridge maps verified absolute paths and `file://` URLs to project-relative paths, including the folder names of active links in managed workspaces. It returns `null` for outside paths. If the mapping fails or returns `null`, Desktop requests confirmation before using `allowExternalReference: true`. The underlying file actions still require this opt-in for absolute paths and traversal outside the root. `files.reveal` resolves the physical path before selecting the item in the OS file manager. `shell.openTerminal(targetPath)` starts the configured interactive shell with that working directory, not a one-shot command.
 

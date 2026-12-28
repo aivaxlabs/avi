@@ -341,6 +341,21 @@ function boundedTitle(value, fallback) {
   return title.length <= MAX_TITLE_LENGTH ? title : null;
 }
 
+export function markdownFileReference(url) {
+  if (!url || url.startsWith('//') || /^[?#]/.test(url)) return null;
+  if (/^file:\/\//i.test(url)) return parseFileReference({ path: url });
+
+  let path;
+  try {
+    path = decodeURIComponent(url.split(/[?#]/, 1)[0]).replaceAll('\\', '/');
+  } catch {
+    return null;
+  }
+  if (path.startsWith('//') || path.endsWith('/')) return null;
+  if (!path.includes('/') && !/\.[^\s.]+$/.test(path)) return null;
+  return parseFileReference({ path });
+}
+
 function parseFileReference(attributes = {}) {
   const path = attributes.path?.trim().replaceAll('\\', '/');
   if (!path || /[\u0000-\u001f]/.test(path)) return null;

@@ -41,7 +41,7 @@ export function useAttachmentPreview(attachment) {
       clearTimeout(renewalTimer);
       if (token) void window.chatApp.attachments.releasePreview(token);
     };
-  }, [attachment?.dataUrl, attachment?.path, attachment?.messageId, attachment?.conversationId, attachment?.id]);
+  }, [attachment?.dataUrl, attachment?.path, attachment?.workspacePath, attachment?.messageId, attachment?.conversationId, attachment?.id]);
 
   return attachment?.dataUrl ?? preview?.url;
 }

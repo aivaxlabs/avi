@@ -35,7 +35,7 @@ import {
   canRetryAssistantMessage,
 } from '../lib/message-actions.js';
 import { useStreamingAutoScroll } from '../lib/use-streaming-auto-scroll.js';
-import { Message, MessageMentionContext } from './Message.jsx';
+import { MarkdownFolder, Message, MessageMentionContext } from './Message.jsx';
 import { MessageMarkers } from './MessageMarkers.jsx';
 import { Overlay, Presence } from './Overlay.jsx';
 import { QuestionForm } from './QuestionForm.jsx';
@@ -1040,6 +1040,7 @@ export const ChatView = memo(function ChatView({
           </div>
         ) : (
           <div className="messages-column">
+            <MarkdownFolder path={currentProject?.path}>
             <MessageMentionContext value={messageMentionContext}>
             {focusedChat && (
               <FocusedMessages
@@ -1156,6 +1157,7 @@ export const ChatView = memo(function ChatView({
               />
             ))}
             </MessageMentionContext>
+            </MarkdownFolder>
             {semaphoreWait && (
               <article
                 className="message-row assistant-row semaphore-inline-row"
