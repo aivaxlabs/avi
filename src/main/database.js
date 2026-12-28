@@ -1,9 +1,11 @@
 import { DatabaseSync } from 'node:sqlite';
+import { Worker } from 'node:worker_threads';
 import { formatCheckpoint, availableSnapshots } from './chat/compaction-snapshots.js';
 import { safeStorage } from 'electron';
 import {
   createCipheriv,
   createDecipheriv,
+  createHash,
   randomBytes,
   randomInt,
 } from 'node:crypto';
@@ -567,9 +569,27 @@ db.exec(`
     work_mode TEXT,
     ultra_mode INTEGER NOT NULL DEFAULT 0,
     draft_text TEXT NOT NULL DEFAULT '',
-    attachments TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT NOT NULL,
     FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+  );
+
+  -- 2026-12-27: Draft attachments live in their own row so the frequent text-only composer saves
+  -- never rewrite a multi-megabyte attachment payload. SQLite rewrites the whole row on UPDATE,
+  -- so the payload cannot share the composer state row. The fingerprint column lets a save skip
+  -- the attachment write without reading the stored payload back.
+  CREATE TABLE IF NOT EXISTS conversation_composer_attachments (
+    conversation_id TEXT PRIMARY KEY,
+    attachments TEXT NOT NULL DEFAULT '[]',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS composer_draft_attachments (
+    draft_key TEXT PRIMARY KEY,
+    attachments TEXT NOT NULL DEFAULT '[]',
+    fingerprint TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
   );
 
   CREATE TABLE IF NOT EXISTS composer_drafts (
@@ -756,6 +776,7 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_messages_delivery ON messages(deliver_at
 if (!db.prepare("PRAGMA table_info('conversation_composer_states')").all().some((column) => column.name === 'delay_minutes')) {
   db.exec('ALTER TABLE conversation_composer_states ADD COLUMN delay_minutes INTEGER');
 }
+migrateComposerAttachments();
 // `updated_at` is stored after the large message columns, so reading it from the table walks every
 // overflow page of the row. The latest-message joins read it from this index instead, and name it
 // with INDEXED BY because the planner otherwise picks the primary key index.
@@ -1340,7 +1361,9 @@ const statements = {
     WHERE c.id = ? AND c.deleted_at IS NULL AND c.archived_at IS NULL
   `),
   getComposerState: db.prepare(`
-    SELECT * FROM conversation_composer_states WHERE conversation_id = ?
+    SELECT conversation_id, permission_mode, model, reasoning_effort, work_mode, ultra_mode,
+      draft_text, delay_minutes, updated_at
+    FROM conversation_composer_states WHERE conversation_id = ?
   `),
   getLastComposerMessage: db.prepare(`
     SELECT model, reasoning_effort, work_mode, ultra_mode, updated_at
@@ -1362,33 +1385,19 @@ const statements = {
     ORDER BY created_at DESC, rowid DESC
     LIMIT 1
   `),
-  upsertComposerState: db.prepare(`
-    INSERT INTO conversation_composer_states (
-      conversation_id, permission_mode, model, reasoning_effort, work_mode,
-      ultra_mode, draft_text, delay_minutes, attachments, updated_at
-    ) VALUES (
-      @conversationId, @permissionMode, @model, @reasoningEffort, @workMode,
-      @ultraMode, @draftText, @delayMinutes, @attachments, @updatedAt
-    )
-    ON CONFLICT(conversation_id) DO UPDATE SET
-      permission_mode = excluded.permission_mode,
-      model = excluded.model,
-      reasoning_effort = excluded.reasoning_effort,
-      work_mode = excluded.work_mode,
-      ultra_mode = excluded.ultra_mode,
-      draft_text = excluded.draft_text,
-      delay_minutes = excluded.delay_minutes,
-      attachments = excluded.attachments,
-      updated_at = excluded.updated_at
+  getConversationComposerAttachmentsFingerprint: db.prepare(`
+    SELECT fingerprint FROM conversation_composer_attachments WHERE conversation_id = ?
+  `),
+  getConversationComposerAttachments: db.prepare(`
+    SELECT attachments FROM conversation_composer_attachments WHERE conversation_id = ?
+  `),
+  getComposerDraftAttachmentsFingerprint: db.prepare(`
+    SELECT fingerprint FROM composer_draft_attachments WHERE draft_key = ?
+  `),
+  getComposerDraftAttachments: db.prepare(`
+    SELECT attachments FROM composer_draft_attachments WHERE draft_key = ?
   `),
   getComposerDraft: db.prepare('SELECT state, updated_at FROM composer_drafts WHERE draft_key = ?'),
-  upsertComposerDraft: db.prepare(`
-    INSERT INTO composer_drafts (draft_key, state, updated_at)
-    VALUES (@draftKey, @state, @updatedAt)
-    ON CONFLICT(draft_key) DO UPDATE SET
-      state = excluded.state,
-      updated_at = excluded.updated_at
-  `),
   archiveConversation: db.prepare(`
     WITH RECURSIVE descendants(id) AS (
       SELECT id FROM conversations WHERE id = ? AND deleted_at IS NULL
@@ -1421,6 +1430,10 @@ const statements = {
   deleteConversationGoals: db.prepare('DELETE FROM goals WHERE conversation_id = ?'),
   deleteConversationComposerState: db.prepare(`
     DELETE FROM conversation_composer_states
+    WHERE conversation_id = ?
+  `),
+  deleteConversationComposerAttachments: db.prepare(`
+    DELETE FROM conversation_composer_attachments
     WHERE conversation_id = ?
   `),
   resetConversationState: db.prepare(`
@@ -2517,7 +2530,18 @@ export async function flushSecureStorage() {
 }
 
 export function closeDatabase() {
+  void closeComposerStateWorker();
   db.close();
+}
+
+export function closeComposerStateWorker() {
+  const worker = composerStateWorker;
+  composerStateWorker = null;
+  if (!worker) return Promise.resolve();
+  return new Promise((resolve) => {
+    worker.once('exit', () => resolve());
+    worker.terminate();
+  });
 }
 
 export function abortInterruptedMessages({ preserveActiveBots = false } = {}) {
@@ -2804,6 +2828,7 @@ export function clearConversationMessages(conversationId, { resetState = false }
     statements.deleteConversationMessages.run(conversationId);
     statements.deleteConversationGoals.run(conversationId);
     statements.deleteConversationComposerState.run(conversationId);
+    statements.deleteConversationComposerAttachments.run(conversationId);
     statements.resetConversationState.run(timestamp(), conversationId);
     db.exec('COMMIT');
   } catch (error) {
@@ -3235,58 +3260,296 @@ export function getConversation(id) {
 
 export function getComposerState(conversationId, { restoreLastMessage = false } = {}) {
   const row = statements.getComposerState.get(conversationId);
+  const pending = pendingComposerWrites.get(composerOwnerKey('conversation', conversationId));
   const conversation = restoreLastMessage ? getConversation(conversationId) : null;
   const message = restoreLastMessage
     ? conversation?.isSideChat
       ? statements.getLastSideChatComposerMessage.get(conversationId, conversationId)
       : statements.getLastComposerMessage.get(conversationId)
     : null;
-  if (!row && !message) return null;
-  const selection = message ?? row;
+  if (!row && !message && !pending) return null;
+  const saved = pending?.row ?? row;
+  const selection = message ?? saved;
   const sideChatWithoutOwnSelection = conversation?.isSideChat && !message && !conversation.goal;
   return {
     conversationId,
-    permissionMode: row?.permission_mode ?? getPreferences().tuning.defaultPermissionMode,
+    permissionMode: saved?.permission_mode ?? getPreferences().tuning.defaultPermissionMode,
     model: selection.model,
     reasoningEffort: selection.reasoning_effort,
     workMode: sideChatWithoutOwnSelection ? null : selection.work_mode,
     ultraMode: sideChatWithoutOwnSelection ? false : Boolean(selection.ultra_mode),
-    draftText: row?.draft_text ?? '',
-    delayMinutes: row?.delay_minutes ?? null,
-    attachments: parse(row?.attachments, []),
-    updatedAt: message?.updated_at ?? row.updated_at,
+    draftText: saved?.draft_text ?? '',
+    delayMinutes: saved?.delay_minutes ?? null,
+    attachments: pending?.attachments ?? readConversationComposerAttachments(conversationId),
+    updatedAt: saved?.updated_at ?? message.updated_at,
   };
 }
 
-export function setComposerState(conversationId, state = {}) {
+// 2026-12-28: Compare and queue synchronously, including edits still waiting for SQLite.
+export async function saveComposerEdit(scope, state) {
+  const conversation = scope === 'conversation';
+  const key = conversation ? state.conversationId : composerDraftKey(state.projectPath);
+  const owner = composerOwnerKey(scope, key);
+  const pending = pendingComposerWrites.get(owner);
+  const select = conversation ? statements.getComposerState : statements.getComposerDraft;
+  const previous = pending?.updatedAt ?? select.get(key)?.updated_at;
+  const edited = Date.parse(state.draftUpdatedAt);
+  if (typeof state.draftUpdatedAt !== 'string' || !Number.isFinite(edited)) {
+    throw new Error('Invalid draftUpdatedAt.');
+  }
+  const updatedAt = new Date(Math.min(edited, Date.now())).toISOString();
+  let result;
+  if (previous && previous >= updatedAt) {
+    result = conversation ? getComposerState(key) : getComposerDraft(state.projectPath);
+  } else {
+    result = conversation
+      ? setComposerState(key, state, updatedAt)
+      : setComposerDraft(state.projectPath, state, updatedAt);
+  }
+  const write = pendingComposerWrites.get(owner);
+  if (write) await pendingComposerAcks.get(write.sequence)?.promise;
+  return result;
+}
+
+export function setComposerState(conversationId, state = {}, updatedAt = timestamp()) {
   if (!getConversation(conversationId)) throw new Error('Conversation not found.');
-  const normalized = normalizeComposerState(state);
-  statements.upsertComposerState.run({
-    conversationId,
-    ...normalized,
-    ultraMode: normalized.ultraMode ? 1 : 0,
-    attachments: stringify(normalized.attachments),
-    updatedAt: timestamp(),
+  const { attachments, ...normalized } = normalizeComposerState(state);
+  const ownerKey = composerOwnerKey('conversation', conversationId);
+  const fingerprint = composerAttachmentsFingerprint(attachments);
+  const writeAttachments = composerAttachmentsChanged(
+    pendingComposerWrites.get(ownerKey)?.fingerprint
+      ?? statements.getConversationComposerAttachmentsFingerprint.get(conversationId)?.fingerprint,
+    fingerprint,
+    attachments,
+  );
+  queueComposerWrite({
+    scope: 'conversation',
+    key: conversationId,
+    state: normalized,
+    row: {
+      permission_mode: normalized.permissionMode,
+      model: normalized.model,
+      reasoning_effort: normalized.reasoningEffort,
+      work_mode: normalized.workMode,
+      ultra_mode: normalized.ultraMode ? 1 : 0,
+      draft_text: normalized.draftText,
+      delay_minutes: normalized.delayMinutes,
+      updated_at: updatedAt,
+    },
+    attachments,
+    writeAttachments,
+    fingerprint,
+    updatedAt,
   });
-  return getComposerState(conversationId);
+  return { conversationId, ...normalized, attachments, updatedAt };
+}
+
+// 2026-12-27: The composer saves on every debounced keystroke, and SQLite rewrites a whole row on
+// UPDATE. Keeping the attachment payload in the state row made every text-only save rewrite
+// multi-megabyte drafts, which blocked the main process for seconds. The payload now lives in its
+// own row, is written only when its fingerprint changes, and every composer write is queued to a
+// worker so the main process never blocks on SQLite.
+function composerAttachmentsFingerprint(attachments) {
+  const parts = attachments.map((attachment) => {
+    if (!attachment || typeof attachment !== 'object') return String(attachment);
+    // Content fields are large and immutable per attachment; identity plus content length detects
+    // a real change without hashing the payload on every save.
+    const { dataUrl, base64, text, ...identity } = attachment;
+    return JSON.stringify([identity, dataUrl?.length ?? 0, base64?.length ?? 0, text?.length ?? 0]);
+  });
+  return createHash('sha256').update(parts.join('\n')).digest('hex');
+}
+
+function composerAttachmentsChanged(storedFingerprint, fingerprint, attachments) {
+  if (storedFingerprint === fingerprint) return false;
+  return attachments.length > 0 || Boolean(storedFingerprint);
+}
+
+function composerOwnerKey(scope, key) {
+  return `${scope}:${key}`;
+}
+
+function readConversationComposerAttachments(conversationId) {
+  return parse(statements.getConversationComposerAttachments.get(conversationId)?.attachments, []);
+}
+
+function readComposerDraftAttachments(draftKey) {
+  return parse(statements.getComposerDraftAttachments.get(draftKey)?.attachments, []);
+}
+
+let composerStateWorker = null;
+let composerWriteSequence = 0;
+// Newest queued composer write per owner, merged into reads until the worker acknowledges it.
+const pendingComposerWrites = new Map();
+const pendingComposerAcks = new Map();
+
+function ensureComposerStateWorker() {
+  if (composerStateWorker) return composerStateWorker;
+  const worker = new Worker(new URL('./composer-state-worker.js', import.meta.url), {
+    workerData: { databasePath: profilePaths().database },
+  });
+  worker.unref();
+  worker.on('message', ({ sequence, error }) => settleComposerWrite(sequence, error));
+  worker.on('error', (error) => {
+    composerStateWorker = null;
+    for (const [sequence, ack] of pendingComposerAcks) {
+      pendingComposerAcks.delete(sequence);
+      ack.reject(error);
+    }
+    traceError('composer-state.worker-error', { error: error instanceof Error ? error.message : String(error) });
+  });
+  worker.on('exit', (code) => {
+    if (composerStateWorker === worker) composerStateWorker = null;
+    for (const [sequence, ack] of pendingComposerAcks) {
+      pendingComposerAcks.delete(sequence);
+      ack.reject(new Error(`Composer state worker exited with code ${code}.`));
+    }
+  });
+  composerStateWorker = worker;
+  return worker;
+}
+
+function queueComposerWrite({ scope, key, state, row, attachments, writeAttachments, fingerprint, updatedAt }) {
+  const worker = ensureComposerStateWorker();
+  const ownerKey = composerOwnerKey(scope, key);
+  const sequence = ++composerWriteSequence;
+  let settle;
+  const promise = new Promise((resolve, reject) => {
+    settle = { resolve, reject };
+  });
+  // Composer saves are fire-and-forget unless shutdown flushes them; a failed write is traced by
+  // settleComposerWrite and must not surface as an unhandled rejection.
+  promise.catch(() => {});
+  pendingComposerAcks.set(sequence, { ownerKey, ...settle, promise });
+  // Reads merge the newest queued write so a save is visible before the worker commits it.
+  pendingComposerWrites.set(ownerKey, {
+    state,
+    row,
+    attachments,
+    fingerprint: writeAttachments ? fingerprint : undefined,
+    updatedAt,
+    sequence,
+  });
+  worker.postMessage({ sequence, scope, key, state, attachments, writeAttachments, fingerprint, updatedAt });
+}
+
+function settleComposerWrite(sequence, error) {
+  const ack = pendingComposerAcks.get(sequence);
+  if (!ack) return;
+  pendingComposerAcks.delete(sequence);
+  if (pendingComposerWrites.get(ack.ownerKey)?.sequence === sequence) pendingComposerWrites.delete(ack.ownerKey);
+  if (error) {
+    traceError('composer-state.write-error', { error });
+    ack.reject(new Error(error));
+  } else {
+    ack.resolve();
+  }
+}
+
+// Awaited on shutdown so queued composer saves reach the database before the worker is terminated.
+export function flushComposerStateWrites() {
+  return Promise.allSettled([...pendingComposerAcks.values()].map((ack) => ack.promise));
+}
+
+// 2026-12-27: Attachments stored inside the composer rows before they moved to their own tables.
+// The legacy `attachments` column is emptied so later saves never touch it again.
+function migrateComposerAttachments() {
+  // Databases created before the split still carry the legacy `attachments` column; fresh ones do not.
+  const legacyColumn = db.prepare("PRAGMA table_info('conversation_composer_states')").all()
+    .some((column) => column.name === 'attachments');
+  const legacyStates = legacyColumn
+    ? db.prepare(`
+      SELECT conversation_id, attachments, updated_at
+      FROM conversation_composer_states
+      WHERE attachments NOT IN ('', '[]')
+    `).all()
+    : [];
+  const legacyDrafts = db.prepare('SELECT draft_key, state, updated_at FROM composer_drafts').all()
+    .map((row) => ({ ...row, state: parse(row.state, {}) }))
+    .filter((row) => Array.isArray(row.state.attachments) && row.state.attachments.length > 0);
+  if (!legacyStates.length && !legacyDrafts.length) return;
+
+  const insertState = db.prepare(`
+    INSERT INTO conversation_composer_attachments (conversation_id, attachments, fingerprint, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(conversation_id) DO UPDATE SET
+      attachments = excluded.attachments, fingerprint = excluded.fingerprint, updated_at = excluded.updated_at
+  `);
+  const insertDraft = db.prepare(`
+    INSERT INTO composer_draft_attachments (draft_key, attachments, fingerprint, updated_at)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(draft_key) DO UPDATE SET
+      attachments = excluded.attachments, fingerprint = excluded.fingerprint, updated_at = excluded.updated_at
+  `);
+  const clearStateAttachments = db.prepare(`
+    UPDATE conversation_composer_states SET attachments = '[]' WHERE conversation_id = ?
+  `);
+  const rewriteDraft = db.prepare('UPDATE composer_drafts SET state = ? WHERE draft_key = ?');
+
+  db.exec('BEGIN');
+  try {
+    for (const row of legacyStates) {
+      insertState.run(
+        row.conversation_id,
+        row.attachments,
+        composerAttachmentsFingerprint(parse(row.attachments, [])),
+        row.updated_at,
+      );
+      clearStateAttachments.run(row.conversation_id);
+    }
+    for (const row of legacyDrafts) {
+      const { attachments, ...state } = row.state;
+      insertDraft.run(
+        row.draft_key,
+        stringify(attachments),
+        composerAttachmentsFingerprint(attachments),
+        row.updated_at,
+      );
+      rewriteDraft.run(stringify(state), row.draft_key);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 const emptyThreadId = '00000000-0000-0000-0000-000000000000';
 
 export function getComposerDraft(projectPath) {
-  const row = statements.getComposerDraft.get(composerDraftKey(projectPath));
-  return row
-    ? { projectPath, ...parse(row.state, {}), updatedAt: row.updated_at }
-    : null;
+  const draftKey = composerDraftKey(projectPath);
+  const pending = pendingComposerWrites.get(composerOwnerKey('draft', draftKey));
+  const row = statements.getComposerDraft.get(draftKey);
+  if (!row && !pending) return null;
+  return {
+    projectPath,
+    ...(pending?.state ?? parse(row.state, {})),
+    attachments: pending?.attachments ?? readComposerDraftAttachments(draftKey),
+    updatedAt: pending?.updatedAt ?? row.updated_at,
+  };
 }
 
-export function setComposerDraft(projectPath, state = {}) {
-  statements.upsertComposerDraft.run({
-    draftKey: composerDraftKey(projectPath),
-    state: stringify(normalizeComposerState(state)),
-    updatedAt: timestamp(),
+export function setComposerDraft(projectPath, state = {}, updatedAt = timestamp()) {
+  const draftKey = composerDraftKey(projectPath);
+  const { attachments, ...normalized } = normalizeComposerState(state);
+  const ownerKey = composerOwnerKey('draft', draftKey);
+  const fingerprint = composerAttachmentsFingerprint(attachments);
+  const writeAttachments = composerAttachmentsChanged(
+    pendingComposerWrites.get(ownerKey)?.fingerprint
+      ?? statements.getComposerDraftAttachmentsFingerprint.get(draftKey)?.fingerprint,
+    fingerprint,
+    attachments,
+  );
+  queueComposerWrite({
+    scope: 'draft',
+    key: draftKey,
+    state: normalized,
+    attachments,
+    writeAttachments,
+    fingerprint,
+    updatedAt,
   });
-  return getComposerDraft(projectPath);
+  return { projectPath, ...normalized, attachments, updatedAt };
 }
 
 function composerDraftKey(projectPath) {

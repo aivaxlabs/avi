@@ -108,7 +108,8 @@ try {
     assert.equal(restored.workMode, 'goal');
     assert.equal(restored.ultraMode, true);
     assert.equal(restored.draftText, 'keep me');
-    assert.equal(restored.updatedAt, getMessage(newest.id).updatedAt);
+    assert.equal(restored.updatedAt, plain.updatedAt);
+    assert.notEqual(restored.updatedAt, getMessage(newest.id).updatedAt);
   }
 
   // A plain newest message clears previously saved model params.
@@ -296,6 +297,24 @@ try {
     assert.equal(reloadedSubject.conversationType, 'thread');
   }
 
+  for (const scope of ['conversation', 'draft']) {
+    const owner = scope === 'conversation'
+      ? { conversationId: newConversation('Offline edits').id }
+      : { projectPath: join(testProfile, 'offline') };
+    const edit = (draftText, draftUpdatedAt) => database.saveComposerEdit(scope, {
+      ...owner, draftText, draftUpdatedAt, attachments: draftText ? [{ name: 'offline.txt' }] : [],
+    });
+    const earlier = new Date(Date.now() - 3000).toISOString();
+    const later = new Date(Date.now() - 2000).toISOString();
+    const saving = edit('new', later);
+    assert.equal((await edit('old', earlier)).draftText, 'new');
+    assert.equal((await saving).updatedAt, later);
+    assert.equal((await edit('tie', later)).draftText, 'new');
+    await edit('', new Date().toISOString());
+    assert.deepEqual((await edit('stale', later)).attachments, []);
+    await assert.rejects(edit('bad', 'invalid'), /draftUpdatedAt/);
+  }
+
   // New-thread drafts are scoped per folder and keep the full composer state.
   {
     const { getComposerDraft, setComposerDraft } = database;
@@ -335,7 +354,85 @@ try {
     assert.deepEqual(kept.map((attachment) => attachment.id), ['present', 'inline']);
   }
 
+  // 2026-12-27: Attachment payloads live apart from the composer state and are rewritten only when
+  // they change, so typing never rewrites a multi-megabyte draft on every debounced save.
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { flushComposerStateWrites, getComposerState, setComposerState } = database;
+    const conversation = newConversation('Composer attachments');
+    const attachment = {
+      id: 'big-image',
+      kind: 'image_url',
+      name: 'big.png',
+      mime: 'image/png',
+      size: 12,
+      dataUrl: `data:image/png;base64,${'A'.repeat(1024 * 1024)}`,
+    };
+    const inspection = new DatabaseSync(join(testProfile, '.aivax', 'aivax.sqlite'));
+    const readAttachmentRow = () => inspection.prepare(
+      'SELECT attachments, updated_at FROM conversation_composer_attachments WHERE conversation_id = ?',
+    ).get(conversation.id);
+    const readStateRow = () => inspection.prepare(
+      'SELECT draft_text, updated_at FROM conversation_composer_states WHERE conversation_id = ?',
+    ).get(conversation.id);
+
+    setComposerState(conversation.id, { model: 'test:model', draftText: 'first', attachments: [attachment] });
+    await flushComposerStateWrites();
+    const firstAttachmentRow = readAttachmentRow();
+    assert.match(firstAttachmentRow.attachments, /big-image/);
+    assert.equal(readStateRow().draft_text, 'first');
+
+    // Text-only saves update the state row and leave the stored attachment payload untouched.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    setComposerState(conversation.id, { model: 'test:model', draftText: 'second', attachments: [attachment] });
+    await flushComposerStateWrites();
+    assert.equal(readStateRow().draft_text, 'second');
+    assert.notEqual(readStateRow().updated_at, firstAttachmentRow.updated_at);
+    assert.equal(readAttachmentRow().updated_at, firstAttachmentRow.updated_at);
+    assert.deepEqual(getComposerState(conversation.id).attachments, [attachment]);
+
+    // A changed attachment is written and replaces the stored payload.
+    const replaced = { ...attachment, id: 'other-image', dataUrl: 'data:image/png;base64,AAAA' };
+    setComposerState(conversation.id, { model: 'test:model', draftText: 'third', attachments: [replaced] });
+    await flushComposerStateWrites();
+    assert.match(readAttachmentRow().attachments, /other-image/);
+    assert.deepEqual(getComposerState(conversation.id).attachments, [replaced]);
+
+    // Clearing the draft attachments removes the stored payload.
+    setComposerState(conversation.id, { model: 'test:model', draftText: '', attachments: [] });
+    await flushComposerStateWrites();
+    assert.deepEqual(getComposerState(conversation.id).attachments, []);
+    inspection.close();
+  }
+
+  // 2026-12-27: Folder drafts keep the same split between state and attachment payload.
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const { flushComposerStateWrites, getComposerDraft, setComposerDraft } = database;
+    const folder = mkdtempSync(join(suiteDir, 'folder-attachments-'));
+    const attachment = { id: 'draft-image', kind: 'image_url', name: 'draft.png', dataUrl: 'data:image/png;base64,AAAA' };
+    const inspection = new DatabaseSync(join(testProfile, '.aivax', 'aivax.sqlite'));
+    const readAttachments = () => inspection.prepare(
+      'SELECT attachments, updated_at FROM composer_draft_attachments WHERE draft_key LIKE ?',
+    ).get(`${folder}%`);
+
+    setComposerDraft(folder, { model: 'test:model', draftText: 'draft one', attachments: [attachment] });
+    await flushComposerStateWrites();
+    const firstAttachmentRow = readAttachments();
+    assert.match(firstAttachmentRow.attachments, /draft-image/);
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    setComposerDraft(folder, { model: 'test:model', draftText: 'draft two', attachments: [attachment] });
+    await flushComposerStateWrites();
+    assert.equal(readAttachments().updated_at, firstAttachmentRow.updated_at);
+    assert.equal(getComposerDraft(folder).draftText, 'draft two');
+    assert.deepEqual(getComposerDraft(folder).attachments, [attachment]);
+    inspection.close();
+  }
+
   console.log('Composer state regression tests passed.');
+  await database.flushComposerStateWrites();
+  await database.closeComposerStateWorker();
   closeDatabase();
 } finally {
   try {

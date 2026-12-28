@@ -76,6 +76,7 @@ import {
   deleteRemoteApiKey,
   deleteSecretVaultEntry,
   forkConversation,
+  flushComposerStateWrites,
   flushSecureStorage,
   getArchiveSettings,
   getBotByConversation,
@@ -134,6 +135,7 @@ import {
   setAivaxSubscriptionModels,
   getChatTags,
   setChatTags,
+  saveComposerEdit,
   setComposerDraft,
   setComposerState,
   setConversationTags,
@@ -476,6 +478,7 @@ app.on('before-quit', (event) => {
     .then(() => mcpManager?.closeAll())
     .then(() => remoteMcpServer?.close())
     .then(() => flushSecureStorage())
+    .then(() => flushComposerStateWrites())
     .catch((error) => traceError('app.shutdown-error', {
       error: error instanceof Error ? error.message : String(error),
     }))
@@ -2485,7 +2488,9 @@ function registerIpc() {
   ));
   applicationIpc.handle('composer-state:get', (_event, conversationId) => loadComposerState(conversationId));
   applicationIpc.handle('composer-state:save', (_event, payload = {}) => (
-    setComposerState(payload.conversationId, payload)
+    payload.draftUpdatedAt === undefined
+      ? setComposerState(payload.conversationId, payload)
+      : saveComposerEdit('conversation', payload)
   ));
   applicationIpc.handle('composer-draft:get', async (_event, projectPath) => {
     const draft = getComposerDraft(projectPath);
@@ -2496,7 +2501,9 @@ function registerIpc() {
       : setComposerDraft(projectPath, { ...draft, attachments });
   });
   applicationIpc.handle('composer-draft:save', (_event, payload = {}) => (
-    setComposerDraft(payload.projectPath, payload)
+    payload.draftUpdatedAt === undefined
+      ? setComposerDraft(payload.projectPath, payload)
+      : saveComposerEdit('draft', payload)
   ));
   applicationIpc.handle('tasks:list', (_event, conversationId) => listTasks(conversationId));
   applicationIpc.handle('task-scheduler:list-tasks', (_event, options = {}) => taskScheduler.listTasks(options ?? {}));
