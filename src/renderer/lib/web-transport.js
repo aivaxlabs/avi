@@ -1,56 +1,16 @@
 import { createChatApp } from '../../preload/preload.cjs?contract';
-import { ORPC_PROTOCOL, OrpcPeer, utf8Text } from '../../shared/orpc.js';
+import { utf8Text } from '../../shared/orpc.js';
 import { installWebAttachments } from './web-attachments.js';
+import { createWebDrafts } from './web-drafts.js';
+import { connectSession } from './web-session.js';
 
 const encoder = new TextEncoder();
 
-export async function openDesktop(token, onDisconnect, forgetSession) {
+export async function openDesktop({ token, expiresAt }, onDisconnect, forgetSession, onStatus) {
   const listeners = new Map();
-  const url = new URL('/desktop/bridge', location.href);
-  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(url, [ORPC_PROTOCOL, `avi-desktop.${token}`]);
-  socket.binaryType = 'arraybuffer';
-  const peer = new OrpcPeer({
-    limits: { retries: 0 },
-    send: (frame) => socket.send(frame),
-    bufferedAmount: () => socket.bufferedAmount,
-    isOpen: () => socket.readyState === WebSocket.OPEN,
-    onError: () => socket.close(),
-    onClose: () => socket.close(),
-    onRequest: (method, bytes) => {
-      if (method !== 'desktop.events') throw new Error('Unexpected desktop message.');
-      for (const { channel, payload } of JSON.parse(utf8Text(bytes))) {
-        for (const callback of listeners.get(channel) ?? []) callback(payload);
-      }
-    },
-  });
-  socket.onmessage = (event) => peer.receive(event.data);
-  await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => socket.close(), 12_000);
-    socket.onopen = () => {
-      clearTimeout(timeout);
-      resolve();
-    };
-    socket.onclose = () => {
-      clearTimeout(timeout);
-      peer.terminate();
-      reject(new Error('Could not connect. Check Remote Control or generate a new code.'));
-    };
-  });
-  let disconnectRequested = false;
-  socket.onclose = (event) => {
-    peer.terminate();
-    listeners.clear();
-    const confirmed = event.code === 4001;
-    const unconfirmed = !confirmed && (disconnectRequested || event.code === 4002);
-    if (confirmed || unconfirmed) forgetSession(token);
-    onDisconnect(confirmed || unconfirmed, unconfirmed);
-  };
-  window.addEventListener('pagehide', () => socket.close(), { once: true });
-
   async function invoke(channel, payload) {
     const request = encoder.encode(JSON.stringify({ channel, payload }));
-    const response = JSON.parse(utf8Text(await peer.call('desktop.invoke', request)));
+    const response = JSON.parse(utf8Text(await session.call(request)));
     if (!response.ok) throw Object.assign(new Error(response.error.message), response.error);
     return response.value;
   }
@@ -66,18 +26,13 @@ export async function openDesktop(token, onDisconnect, forgetSession) {
     reportRendererFatal: (type, operation, error) => console.error(type, operation, error),
     pathForFile: () => null,
   });
-  const capabilities = JSON.parse(utf8Text(await peer.call('desktop.capabilities', new Uint8Array())));
   api.isWeb = true;
   api.isPhone = document.documentElement.hasAttribute('data-phone');
-  api.restrictedBrowser = capabilities.fullAccess !== true;
-  api.browserFullAccess = capabilities.fullAccess === true;
-  api.headless = capabilities.headless;
   api.plugins.reloadWindow = async () => location.reload();
   api.remote.disconnect = () => {
     // 2026-12-26: A lost acknowledgement must not sign this browser back in after an explicit disconnect.
-    disconnectRequested = true;
     forgetSession(token);
-    return peer.call('desktop.disconnect', new Uint8Array()).catch(() => socket.close());
+    return session.disconnect();
   };
   api.plugins.restoreReload = async () => null;
   api.app.openExternal = async (value) => {
@@ -98,5 +53,39 @@ export async function openDesktop(token, onDisconnect, forgetSession) {
   api.bots.chooseFolder = async () => (await api.projects.select())?.path ?? null;
   api.files.copyPath = ({ filePath }) => navigator.clipboard.writeText(filePath);
   installWebAttachments(api, invoke);
-  return api;
+
+  const initial = Promise.withResolvers();
+  const session = connectSession({
+    token,
+    expiresAt,
+    onStatus,
+    onRequest(method, bytes) {
+      if (method !== 'desktop.events') throw new Error('Unexpected desktop message.');
+      for (const { channel, payload } of JSON.parse(utf8Text(bytes))) {
+        for (const callback of listeners.get(channel) ?? []) callback(payload);
+      }
+    },
+    onReady(capabilities, resumed) {
+      api.restrictedBrowser = capabilities.fullAccess !== true;
+      api.browserFullAccess = capabilities.fullAccess === true;
+      api.headless = capabilities.headless;
+      if (resumed) {
+        window.dispatchEvent(new Event('avi:reconnected'));
+      } else {
+        api.webDrafts = createWebDrafts(api, capabilities.draftScope);
+        initial.resolve(api);
+      }
+    },
+    onEnd(unconfirmed) {
+      forgetSession(token);
+      if (!api.webDrafts) {
+        initial.reject(new Error('Session ended. Generate a new pairing code in Avi Desktop.'));
+        return;
+      }
+      listeners.clear();
+      api.webDrafts.dispose();
+      onDisconnect(unconfirmed);
+    },
+  });
+  return initial.promise;
 }

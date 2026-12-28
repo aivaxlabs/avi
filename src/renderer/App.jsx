@@ -548,7 +548,8 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([
+    let initialized = false;
+    const loadDesktop = () => Promise.all([
       api.app.state(),
       api.conversations.list(),
       api.providers.list(),
@@ -595,6 +596,11 @@ export default function App() {
         setCapacityWaiting(Object.fromEntries(
           (nextChatState.capacityWaits ?? []).map((wait) => [wait.conversationId, wait.position]),
         ));
+        if (initialized) {
+          await loadMessagePage(selectedConversationIdRef.current);
+          return;
+        }
+        initialized = true;
         if (restoredReload) {
           await Promise.all(restoredReload.conversationIds.map((id) => loadMessagePage(id)));
           if (!active) return;
@@ -649,8 +655,15 @@ export default function App() {
         setAppState((current) => current ?? {});
       });
 
+    const reconnect = () => {
+      liveRunEventsRef.current = {};
+      void loadDesktop();
+    };
+    void loadDesktop();
+    if (api.isWeb) window.addEventListener('avi:reconnected', reconnect);
     return () => {
       active = false;
+      window.removeEventListener('avi:reconnected', reconnect);
     };
   }, []);
 

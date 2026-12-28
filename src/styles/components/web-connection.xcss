@@ -35,3 +35,22 @@
     }
   }
 }
+
+.web-connection-status {
+  position: fixed;
+  z-index: 1000;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  inset-inline: 12px;
+  margin-inline: auto;
+  width: fit-content;
+  padding: 7px 14px;
+  pointer-events: none;
+  user-select: none;
+  text-align: center;
+  font-size: var(--font-sm);
+  font-weight: 500;
+  color: var(--text-1);
+  background: var(--background-2);
+  border: 1px solid var(--warn-color);
+  border-radius: var(--control-radius);
+}

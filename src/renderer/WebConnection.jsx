@@ -9,7 +9,7 @@ const sessionKey = 'avi.desktop.session';
 const phone = document.documentElement.hasAttribute('data-phone');
 const installed = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
-function readSessionToken() {
+function readSession() {
   try {
     const saved = localStorage.getItem(sessionKey);
     if (saved === null) return null;
@@ -25,7 +25,7 @@ function readSessionToken() {
       localStorage.removeItem(sessionKey);
       return null;
     }
-    return session.token;
+    return session;
   } catch {
     // 2026-12-26: Blocked site storage must not prevent pairing for the current page.
     return null;
@@ -34,7 +34,7 @@ function readSessionToken() {
 
 function forgetSession(token) {
   // 2026-12-26: Another tab may already have paired with a new session.
-  if (readSessionToken() !== token) return;
+  if (readSession()?.token !== token) return;
   try {
     localStorage.removeItem(sessionKey);
   } catch {
@@ -71,7 +71,7 @@ function ConnectionForm({ connect, initialError }) {
       } catch {
         console.warn('Avi cannot remember this session. Allow site storage to stay paired.');
       }
-      await connect(token);
+      await connect({ token, expiresAt });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -107,7 +107,21 @@ function ConnectionForm({ connect, initialError }) {
   );
 }
 
-function disconnected(ended, unconfirmed) {
+const status = document.createElement('div');
+status.className = 'web-connection-status';
+status.setAttribute('role', 'status');
+
+function showStatus(state) {
+  if (!state) {
+    status.remove();
+    return;
+  }
+  if (!status.isConnected) document.body.append(status);
+  const message = state === 'slow' ? 'Connection is slow' : 'Connection lost. Reconnecting…';
+  if (status.textContent !== message) status.textContent = message;
+}
+
+function disconnected(unconfirmed) {
   window.dispatchEvent(new Event('avi:disconnected'));
   const notice = document.getElementById('root');
   createRoot(notice).render(
@@ -121,12 +135,12 @@ function disconnected(ended, unconfirmed) {
           </>
         ) : (
           <>
-            <h1>{ended ? 'Session ended' : 'Connection lost'}</h1>
-            <p>{ended ? 'Generate a new pairing code in Avi Desktop.' : 'Check that Avi is running. Reconnecting reloads your chats without resending actions.'}</p>
+            <h1>Session ended</h1>
+            <p>Generate a new pairing code in Avi Desktop.</p>
           </>
         )}
         <button className="button primary" type="button" onClick={() => location.reload()}>
-          {ended ? 'Pair again' : 'Reconnect'}
+          Pair again
         </button>
       </section>
     </main>,
@@ -135,11 +149,11 @@ function disconnected(ended, unconfirmed) {
 
 export async function connectBrowser() {
   applyTheme(readAppearance());
-  const token = readSessionToken();
+  const saved = readSession();
   let error = '';
-  if (token) {
+  if (saved) {
     try {
-      window.chatApp = await openDesktop(token, disconnected, forgetSession);
+      window.chatApp = await openDesktop(saved, disconnected, forgetSession, showStatus);
       return;
     } catch (failure) {
       error = failure.message;
@@ -148,7 +162,7 @@ export async function connectBrowser() {
   await new Promise((resolve) => {
     const root = createRoot(document.getElementById('root'));
     async function connect(credential) {
-      window.chatApp = await openDesktop(credential, disconnected, forgetSession);
+      window.chatApp = await openDesktop(credential, disconnected, forgetSession, showStatus);
       root.unmount();
       resolve();
     }

@@ -229,12 +229,13 @@ Persists the composer draft for the URL conversation.
 | `workMode` | `"plan"` \| `"goal"` \| null | No | Work mode. Invalid values become `null`. |
 | `ultraMode` | boolean | No | Ultra mode flag. Defaults to `false` and is forced to `false` when `workMode` is `"plan"`. |
 | `draftText` | string | No | Draft text. Defaults to an empty string. |
+| `draftUpdatedAt` | string | No | ISO 8601 edit time for conditional saves. Desktop caps future times at its current time. An older or equal edit returns the existing draft unchanged. Omit to replace unconditionally with the server time. |
 | `delayMinutes` | integer | No | Selected delay for the next send. Saving a draft does not schedule delivery. |
 | `attachments` | [`Attachment[]`](types.md#attachment) | No | Draft attachments. Defaults to `[]`. |
 
 ### Result
 
-The re-read [`ComposerState`](types.md#composerstate).
+The saved [`ComposerState`](types.md#composerstate), including the persisted draft attachments.
 
 ### Errors
 

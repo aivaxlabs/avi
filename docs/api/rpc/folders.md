@@ -86,8 +86,8 @@ Returns the new-thread composer draft for a working folder. Drafts are keyed int
 
 Replaces the new-thread composer draft for a working folder. Attachments are stored as given; local files are referenced by `path`, never copied. Remote calls accept embedded attachments up to 10 MiB per file, as for `composer-state:save`.
 
-**Params:** `{ projectPath: string, permissionMode?, model?, reasoningEffort?, workMode?, ultraMode?, draftText?, attachments? }`. `projectPath` must be absolute; other fields are normalized like [`composer-state:save`](conversations.md#composer-statesave).
+**Params:** `{ projectPath: string, permissionMode?, model?, reasoningEffort?, workMode?, ultraMode?, draftText?, draftUpdatedAt?, attachments? }`. `projectPath` must be absolute; other fields are normalized like [`composer-state:save`](conversations.md#composer-statesave).
 
-**Result:** the re-read draft, as returned by `composer-draft:get`.
+**Result:** the saved draft, as returned by `composer-draft:get`.
 
 **Errors:** `An absolute projectPath is required.`

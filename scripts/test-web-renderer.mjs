@@ -13,7 +13,7 @@ process.env.USERPROFILE = profile;
 process.env.HOME = profile;
 app.setPath('userData', profile);
 app.setAppPath(fileURLToPath(new URL('..', import.meta.url)));
-const { setRemoteSettings, insertMessage } = await import('../src/main/database.js');
+const { setRemoteSettings, insertMessage, getComposerState, setComposerState } = await import('../src/main/database.js');
 const { RemoteMcpServer } = await import('../src/main/remote-mcp-server.js');
 setRemoteSettings({ enabled: true });
 let server;
@@ -25,7 +25,8 @@ RemoteMcpServer.prototype.start = function () {
   return listening;
 };
 
-const timeout = setTimeout(() => app.exit(1), 45_000);
+// 2026-12-28: Allow time for two interrupted WebSocket handshakes.
+const timeout = setTimeout(() => app.exit(1), 60_000);
 app.whenReady().then(runTest).then(() => app.exit(0));
 
 async function runTest() {
@@ -142,6 +143,160 @@ try {
     return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && menu.contains(document.elementFromPoint(rect.x + 30, rect.y + 30));
   })()`), true);
   await click('.permission-mode-trigger');
+  // 2026-12-28: Offline reconnect regression for the phone fixture. Terminating the bridge
+  // socket and shadowing WebDesktop.upgrade drops the connection without revoking the browser
+  // session; deleting the shadow restores the prototype upgrade for the automatic reconnect.
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const interruptWebSocket = () => {
+    let interrupted = 0;
+    for (const clients of server.webDesktop.connections.values()) {
+      for (const client of clients.keys()) {
+        client.terminate();
+        interrupted += 1;
+      }
+    }
+    return interrupted;
+  };
+  const blockWebSocketHandshake = () => {
+    server.webDesktop.upgrade = (_server, _request, socket) => socket.destroy();
+  };
+  const allowWebSocketHandshake = () => {
+    delete server.webDesktop.upgrade;
+  };
+  const waitForServerDraft = async (predicate, label) => {
+    const deadline = Date.now() + 12_000;
+    let state = getComposerState(thread.id);
+    while (!predicate(state) && Date.now() < deadline) {
+      await sleep(100);
+      state = getComposerState(thread.id);
+    }
+    assert.ok(predicate(state), `${label}: ${JSON.stringify(state)}`);
+    return state;
+  };
+  const typeInComposer = async (text) => {
+    await evaluate('document.querySelector(".composer textarea").focus()');
+    await contents.insertText(text);
+  };
+  await evaluate(`(() => {
+    window.__aviReconnects = 0;
+    window.addEventListener('avi:reconnected', () => { window.__aviReconnects += 1; });
+    document.querySelector('.composer textarea').dataset.offlineProbe = 'preserved';
+    return true;
+  })()`);
+  const onlineDraftText = 'offline draft v1';
+  await typeInComposer(onlineDraftText);
+  await waitForServerDraft(
+    (state) => state?.draftText === onlineDraftText,
+    'Online composer save should reach the server draft',
+  );
+  blockWebSocketHandshake();
+  assert.ok(interruptWebSocket() > 0, 'Expected a live phone bridge socket to interrupt');
+  const firstDropAt = Date.now();
+  await sleep(2_500);
+  assert.equal(
+    await evaluate('!!document.querySelector(".web-connection-status")'),
+    false,
+    'Connection status must not appear within 3s of losing the socket',
+  );
+  assert.equal(server.webDesktop.state().sessions, 1, 'Interruption must not revoke the browser session');
+  assert.equal(await evaluate('JSON.parse(localStorage.getItem("avi.desktop.session")).token.length'), 43);
+  assert.equal(await evaluate('document.body.innerText.includes("Session ended")'), false);
+  assert.ok(await evaluate('document.querySelector(".messages-column")?.innerText.includes("Browser fixture")'));
+  const offlineDraftText = `${onlineDraftText} offline edit`;
+  await typeInComposer(' offline edit');
+  await waitFor(`document.querySelector('.composer textarea')?.value === ${JSON.stringify(offlineDraftText)}`);
+  await evaluate(`(() => {
+    const textarea = document.querySelector('.composer textarea');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['offline attachment body'], 'offline-note.txt', { type: 'text/plain' }));
+    textarea.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: transfer }));
+    return true;
+  })()`);
+  await waitFor('document.querySelector(".attachment-chip .attachment-name")?.textContent === "offline-note.txt"');
+  await waitFor('!!document.querySelector(".web-connection-status")');
+  assert.ok(Date.now() - firstDropAt > 3_000, 'Connection status should only appear after more than 3s');
+  assert.equal(await evaluate('getComputedStyle(document.querySelector(".web-connection-status")).pointerEvents'), 'none');
+  assert.ok(await evaluate('document.querySelector(".web-connection-status").innerText.includes("Reconnecting")'));
+  const readBackup = () => evaluate(`(async () => {
+    const databases = await indexedDB.databases();
+    const entry = databases.find(item => item.name.startsWith('avi.desktop.drafts.'));
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(entry.name);
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const db = request.result;
+        const tx = db.transaction(['drafts', 'attachments']);
+        const draft = tx.objectStore('drafts').get('${thread.id}');
+        const files = tx.objectStore('attachments').get('${thread.id}');
+        tx.oncomplete = () => {
+          db.close();
+          resolve([draft.result?.draftText ?? null, files.result?.[0]?.name ?? null]);
+        };
+      };
+    });
+  })()`);
+  assert.deepEqual(await readBackup(), [offlineDraftText, 'offline-note.txt']);
+  const editableOfflineText = `${offlineDraftText} still editable`;
+  await typeInComposer(' still editable');
+  await waitFor(`document.querySelector('.composer textarea')?.value === ${JSON.stringify(editableOfflineText)}`);
+  assert.equal(getComposerState(thread.id)?.draftText, onlineDraftText, 'Offline edits must not reach the server draft yet');
+  allowWebSocketHandshake();
+  await waitFor('window.__aviReconnects >= 1');
+  await waitFor('!document.querySelector(".web-connection-status")');
+  assert.equal(await evaluate('document.querySelector(".composer textarea").dataset.offlineProbe'), 'preserved', 'Reconnect must preserve the composer DOM instead of reloading');
+  const flushedDraft = await waitForServerDraft(
+    (state) => state?.draftText === editableOfflineText,
+    'Offline draft should be flushed to the server after reconnect',
+  );
+  assert.ok(Date.parse(flushedDraft.updatedAt) >= firstDropAt, 'Flushed draft should carry the offline edit timestamp');
+  assert.ok(flushedDraft.attachments.some((attachment) => attachment.name === 'offline-note.txt'), 'Offline attachment should be flushed with the draft');
+  const flushedFixture = await evaluate(`window.chatApp.composerState.get('${thread.id}')`);
+  assert.equal(flushedFixture.draftText, editableOfflineText);
+  assert.equal(flushedFixture.updatedAt, flushedDraft.updatedAt);
+  assert.equal(
+    await evaluate(`window.chatApp.conversations.messages({ conversationId: '${thread.id}', limit: 10 }).then(page => page.messages.length)`),
+    1,
+    'Reconnect must recover the draft without replaying a send',
+  );
+  assert.deepEqual(await readBackup(), [null, null]);
+  const reconnectsBeforeSecondDrop = await evaluate('window.__aviReconnects');
+  blockWebSocketHandshake();
+  assert.ok(interruptWebSocket() > 0, 'Expected a live phone bridge socket to interrupt again');
+  const staleLocalText = `${editableOfflineText} stale local edit`;
+  await typeInComposer(' stale local edit');
+  await waitFor(`document.querySelector('.composer textarea')?.value === ${JSON.stringify(staleLocalText)}`);
+  await sleep(800);
+  const serverNewerText = 'server newer draft';
+  const serverBeforeSecondSave = getComposerState(thread.id);
+  const serverSaved = setComposerState(thread.id, { ...serverBeforeSecondSave, draftText: serverNewerText });
+  assert.ok(Date.parse(serverSaved.updatedAt) > Date.parse(serverBeforeSecondSave.updatedAt));
+  allowWebSocketHandshake();
+  await waitFor(`window.__aviReconnects > ${reconnectsBeforeSecondDrop}`);
+  await waitFor(`document.querySelector('.composer textarea')?.value === ${JSON.stringify(serverNewerText)}`);
+  await sleep(500);
+  assert.equal(
+    getComposerState(thread.id)?.draftText,
+    serverNewerText,
+    'A stale offline draft must not overwrite a newer server draft on reconnect',
+  );
+  const serverFixture = await evaluate(`window.chatApp.composerState.get('${thread.id}')`);
+  assert.equal(serverFixture.draftText, serverNewerText);
+  assert.equal(serverFixture.updatedAt, serverSaved.updatedAt);
+  assert.equal(await evaluate('document.querySelector(".composer textarea").dataset.offlineProbe'), 'preserved');
+  const fixtureThread = await evaluate(`window.chatApp.conversations.create({ title: 'Draft fixture' })`);
+  // 2026-12-28: Creating a conversation can also create its initial composer state.
+  const fixtureSavedAt = new Date().toISOString();
+  const fixtureSaved = await evaluate(`window.chatApp.composerState.save({ conversationId: '${fixtureThread.id}', draftText: 'fixture draft', attachments: [], draftUpdatedAt: '${fixtureSavedAt}' })`);
+  assert.equal(fixtureSaved.updatedAt, fixtureSavedAt);
+  const fixtureLoaded = await evaluate(`window.chatApp.composerState.get('${fixtureThread.id}')`);
+  assert.equal(fixtureLoaded.draftText, 'fixture draft');
+  assert.equal(fixtureLoaded.updatedAt, fixtureSavedAt);
+  const projectDraftSavedAt = new Date(Date.now() - 1_000).toISOString();
+  const projectDraftSaved = await evaluate(`window.chatApp.composerDraft.save({ projectPath: ${JSON.stringify(profile)}, draftText: 'project fixture draft', attachments: [], draftUpdatedAt: '${projectDraftSavedAt}' })`);
+  assert.equal(projectDraftSaved.updatedAt, projectDraftSavedAt);
+  const projectDraftLoaded = await evaluate(`window.chatApp.composerDraft.get(${JSON.stringify(profile)})`);
+  assert.equal(projectDraftLoaded.draftText, 'project fixture draft');
+  assert.equal(projectDraftLoaded.updatedAt, projectDraftSavedAt);
   await click('.navigation-toggle');
   await waitFor('document.querySelector(".navigation-open")');
   await click('.activity-bar button[aria-label="Settings"]');

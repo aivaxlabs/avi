@@ -513,6 +513,10 @@ export function Composer({
   const promptExpandingRef = useRef(false);
   const composerStatesRef = useRef(new Map());
   const hydratedScopeRef = useRef(null);
+  const restoringDraftRef = useRef(false);
+  const draftRevisionRef = useRef(0);
+  const editedAtRef = useRef(null);
+  const webDrafts = window.chatApp.webDrafts;
   const moveDraftRef = useRef(false);
   const movedDraftRef = useRef(null);
   textRef.current = text;
@@ -815,6 +819,8 @@ export function Composer({
   useEffect(() => {
     let active = true;
     hydratedScopeRef.current = null;
+    editedAtRef.current = null;
+    restoringDraftRef.current = false;
     const movedDraft = movedDraftRef.current;
     movedDraftRef.current = null;
     if (!persistState) return () => { active = false; };
@@ -831,11 +837,30 @@ export function Composer({
 
     if (!persistenceScope) return () => { active = false; };
 
-    (conversationId
+    const read = () => conversationId
       ? window.chatApp.composerState.get(conversationId)
-      : window.chatApp.composerDraft.get(draftProjectPath))
+      : window.chatApp.composerDraft.get(draftProjectPath);
+    const applyRemote = (state) => {
+      if (!active || !state) return;
+      restoringDraftRef.current = true;
+      setText(state.draftText ?? '');
+      setDelayMinutes(state.delayMinutes ?? null);
+      setAttachments(state.attachments ?? []);
+      setCommandDraft(null);
+      setCommandStage(null);
+    };
+    const refresh = async () => {
+      const revision = draftRevisionRef.current;
+      const state = await webDrafts.load(persistenceScope, read);
+      if (revision === draftRevisionRef.current) applyRemote(state);
+    };
+    const unsubscribe = webDrafts?.subscribe(persistenceScope, applyRemote);
+    if (webDrafts) window.addEventListener('avi:reconnected', refresh);
+    const initialRevision = draftRevisionRef.current;
+    (webDrafts ? webDrafts.load(persistenceScope, read) : read())
       .then((state) => {
-        if (!active) return;
+        if (!active || initialRevision !== draftRevisionRef.current) return;
+        restoringDraftRef.current = !movedDraft;
         const savedModel = models.some((model) => model.id === state?.model) ? state.model : null;
         const movedText = movedDraft?.draftText ?? '';
         const mergedText = [state?.draftText, movedText].filter(Boolean).join('\n\n');
@@ -865,12 +890,15 @@ export function Composer({
 
     return () => {
       active = false;
+      unsubscribe?.();
+      window.removeEventListener('avi:reconnected', refresh);
       const moving = moveDraftRef.current;
       moveDraftRef.current = false;
       const state = composerStatesRef.current.get(persistenceScope);
       if (hydratedScopeRef.current !== persistenceScope || !state) return;
       if (moving) movedDraftRef.current = state;
-      saveComposerSnapshot(moving ? { ...state, draftText: '', delayMinutes: null, attachments: [] } : state);
+      if (moving) saveComposerSnapshot({ ...state, draftText: '', delayMinutes: null, attachments: [] }, true);
+      else if (editedAtRef.current) saveComposerSnapshot({ ...state, draftUpdatedAt: editedAtRef.current });
     };
   }, [persistenceScope]);
 
@@ -894,10 +922,19 @@ export function Composer({
   }, [currentModel, currentModelConfig, persistState, reasoningEffort]);
 
   useEffect(() => {
-    if (!persistenceScope || hydratedScopeRef.current !== persistenceScope) return undefined;
+    if (!persistenceScope) return undefined;
+    const snapshot = composerStatesRef.current.get(persistenceScope);
+    if (hydratedScopeRef.current !== persistenceScope) return undefined;
+    if (restoringDraftRef.current) {
+      restoringDraftRef.current = false;
+      return undefined;
+    }
+    draftRevisionRef.current++;
+    editedAtRef.current = new Date().toISOString();
+    webDrafts?.edit(persistableComposerState(snapshot));
     const timer = window.setTimeout(() => {
       const state = composerStatesRef.current.get(persistenceScope);
-      if (state) saveComposerSnapshot(state);
+      if (state) saveComposerSnapshot({ ...state, draftUpdatedAt: editedAtRef.current });
     }, 250);
     return () => window.clearTimeout(timer);
   }, [
@@ -909,6 +946,7 @@ export function Composer({
     reasoningEffort,
     text,
     ultraMode,
+    webDrafts,
     workMode,
   ]);
 
@@ -916,7 +954,9 @@ export function Composer({
     if (!persistenceScope) return undefined;
     const saveOnClose = () => {
       const state = composerStatesRef.current.get(persistenceScope);
-      if (state && hydratedScopeRef.current === persistenceScope) saveComposerSnapshot(state);
+      if (state && hydratedScopeRef.current === persistenceScope && editedAtRef.current) {
+        saveComposerSnapshot({ ...state, draftUpdatedAt: editedAtRef.current });
+      }
     };
     window.addEventListener('beforeunload', saveOnClose);
     return () => window.removeEventListener('beforeunload', saveOnClose);
@@ -1208,7 +1248,7 @@ export function Composer({
     if (state) {
       const cleared = { ...state, draftText: '', delayMinutes: null, attachments: [] };
       composerStatesRef.current.set(persistenceScope, cleared);
-      saveComposerSnapshot(cleared);
+      saveComposerSnapshot(cleared, true);
     }
     if (await onSend({ ...payload, sendOrigin }) === false) {
       setText(payload.text);
@@ -2455,6 +2495,11 @@ export function Composer({
                 autoFocus={!window.chatApp.isPhone && autoFocus}
                 enterKeyHint={window.chatApp.isPhone ? 'enter' : undefined}
                 onChange={(event) => {
+                  // 2026-12-28: Typing can beat the initial draft read over a slow connection.
+                  if (webDrafts && hydratedScopeRef.current !== persistenceScope) {
+                    hydratedScopeRef.current = persistenceScope;
+                    draftRevisionRef.current++;
+                  }
                   editDraft(event.target.value, event.target.selectionStart);
                 }}
                 onSelect={(event) => {
@@ -3473,8 +3518,18 @@ function ComposerStrip({
   );
 }
 
-function saveComposerSnapshot(state) {
-  state = { ...state, attachments: state.attachments.filter((item) => !pendingSecrets.has(item)) };
+function persistableComposerState(state) {
+  return { ...state, attachments: state.attachments.filter((item) => !pendingSecrets.has(item)) };
+}
+
+function saveComposerSnapshot(state, explicitEdit = false) {
+  state = persistableComposerState(state);
+  const drafts = window.chatApp.webDrafts;
+  if (drafts) {
+    if (explicitEdit) drafts.edit(state);
+    void drafts.flush(state.conversationId ?? `draft:${state.projectPath}`);
+    return;
+  }
   (state.conversationId
     ? window.chatApp.composerState.save(state)
     : window.chatApp.composerDraft.save(state)).catch(() => {});

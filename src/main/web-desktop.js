@@ -144,6 +144,13 @@ export class WebDesktop {
         return;
       }
     }
+    // 2026-12-28: Browsers hide upgrade HTTP status. Signal a revoked session without attaching a bridge.
+    if (!session && id && origin && protocols.includes('avi-resume') && protocols.includes(ORPC_PROTOCOL)) {
+      server.handleUpgrade(request, socket, head, (client) => {
+        client.close(browserAccessBlocked(id) ? 4002 : 4001, 'Browser session ended');
+      });
+      return;
+    }
     const clients = this.connections.get(id) ?? new Map();
     if (!session || clients.size >= 4 || !protocols.includes(ORPC_PROTOCOL)) {
       socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
@@ -152,6 +159,7 @@ export class WebDesktop {
     server.handleUpgrade(request, socket, head, (client) => {
       const publish = attachDesktopBridge(client, {
         invoke: this.invoke,
+        draftScope: digest(`draft:${id}`),
         // 2026-12-26: Restarting with full access must not promote a previously restricted browser.
         fullAccess: session.fullAccess === 1 && startup.fullAccess === true,
         headless: startup.headless,

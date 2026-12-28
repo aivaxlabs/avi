@@ -103,7 +103,7 @@ function encode(value) {
   return Buffer.from(JSON.stringify(value));
 }
 
-export function attachDesktopBridge(socket, { invoke, active, disconnect, validateUploads, fullAccess = false, headless = false }) {
+export function attachDesktopBridge(socket, { invoke, active, disconnect, validateUploads, draftScope, fullAccess = false, headless = false }) {
   const owner = { dispose: new Set(), active: () => active() && socket.readyState === 1 };
   socket.once('close', () => {
     for (const dispose of owner.dispose) dispose();
@@ -118,7 +118,7 @@ export function attachDesktopBridge(socket, { invoke, active, disconnect, valida
     onRequest: async (method, bytes) => {
       if (!active()) throw new Error('Browser session ended.');
       if (method === 'desktop.disconnect') return disconnect();
-      if (method === 'desktop.capabilities') return encode({ fullAccess, headless });
+      if (method === 'desktop.capabilities') return encode({ fullAccess, headless, draftScope });
       const { channel, payload } = JSON.parse(utf8Text(bytes));
       const privileged = fullAccess && privilegedChannels.has(channel);
       if (method !== 'desktop.invoke' || !(channels.has(channel) || privileged)) {
