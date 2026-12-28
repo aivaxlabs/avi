@@ -96,7 +96,7 @@ After a successful visit, supported browsers can show a retry page if the comput
 
 ### Testing the web renderer
 
-For development, run `bun run build` before testing. The HTTP server serves the last compiled renderer, not Vite's dev server. `bun run test:web-desktop` checks attachment handling, authorization and the built UI in Chromium without a preload. Run `bun run test:remote` for settings precedence and invalid saves. `bun run test:cli` covers options, cancellation, the Windows launcher, management commands and headless session recovery and revocation across restarts.
+Run `bun run build` before `bun run test:cli` or `bun run test:web-desktop`. The headless server serves `/desktop/` from `dist/index.html`, not Vite's dev server. `bun run test:web-desktop` checks attachment handling, authorization and the built UI in Chromium without a preload. Run `bun run test:remote` for settings precedence and invalid saves. `bun run test:cli` covers options, cancellation, the Windows launcher, management commands and headless session recovery and revocation across restarts.
 
 ## Pair Avi App
 

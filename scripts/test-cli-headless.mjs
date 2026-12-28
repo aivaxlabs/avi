@@ -94,7 +94,10 @@ async function check(flags, fullAccess, browserEnabled) {
     assert.equal(response.status, 200);
     const { token } = await response.json();
     const call = await connect(token);
-    assert.deepEqual(await call('desktop.capabilities'), { fullAccess, headless: true });
+    const capabilities = await call('desktop.capabilities');
+    assert.equal(capabilities.fullAccess, fullAccess);
+    assert.equal(capabilities.headless, true);
+    assert.match(capabilities.draftScope, /^[a-f0-9]{64}$/);
     for (const channel of ['remote:state', 'secret-vault:list', 'plugins:list']) {
       const result = await call('desktop.invoke', { channel, fullAccess: true });
       assert.equal(result.ok, fullAccess, channel);
@@ -107,7 +110,7 @@ async function check(flags, fullAccess, browserEnabled) {
     assert.equal((await fetch(`${origin}/desktop/`)).status, 200);
     assertRunning();
     const reconnectCall = await connect(token);
-    assert.deepEqual(await reconnectCall('desktop.capabilities'), { fullAccess, headless: true });
+    assert.deepEqual(await reconnectCall('desktop.capabilities'), capabilities);
     const disconnected = once(socket, 'close');
     cli('remote', 'revoke-browsers', '--yes');
     await disconnected;

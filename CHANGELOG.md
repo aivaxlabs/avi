@@ -91,7 +91,7 @@
 - **Chat opening** — opening a thread whose turn heavily rewrote large files no longer freezes the renderer while edit counts are computed for a summary that is not shown, and repeated visits reuse the cached counts.
 
 ### Tests
-- **Remote Control and CLI** — Cover temporary settings, failed saves and revocations, full-access transitions and unavailable browser storage. The Windows x64 desktop build runs CLI integration tests.
+- **Remote Control and CLI** — Cover temporary settings, failed saves and revocations, full-access transitions and unavailable browser storage. Windows x64 CI builds the renderer before running CLI integration tests so headless sessions can load `/desktop/` on a clean checkout.
 - **Browser pairing** — Simplified the bridge test setup and documented how to check session recovery and revocation across restarts.
 - **Memory search** — `test:aivax` covers the `detailed` off/on v2 query payloads and summarized output; `test:quick-chat` covers per-mode tool-output truncation in live results and history.
 - **File search** — `test:aivax` covers the always-on v2 summary payload and summary-first output; `test:quick-chat` covers the 6,000-character forced truncation.
