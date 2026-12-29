@@ -2,6 +2,8 @@
 
 ## [Canary]
 
+## [0.17.0] — 2026-12-28
+
 ### Added
 - **Import bot** — Bring an existing bot’s instructions, memory and routines into Avi, including working hours when specified. Choose **Import bot** from the **Bots** menu or, for your first bot, from **New bot**. See [Bots](docs/Bots.md#import-bot).
 - **Avi on phones** — Add the browser interface to your Home Screen, switch chats from a touch drawer and compose above the keyboard. A disconnected launch offers a retry instead of caching conversations. Small desktop windows keep the desktop interface.
@@ -89,6 +91,9 @@
 - **Ultra Goals** — replacing the initial request refreshes the map and automatically prepared specification. Avi retries an incomplete or echoed specification once and preserves manual edits.
 - **Tool calls** — Avi recognizes unambiguous invocation goals and approval flags without changing tool parameters or permissions. Missing, conflicting or invalid metadata is rejected.
 - **Chat opening** — opening a thread whose turn heavily rewrote large files no longer freezes the renderer while edit counts are computed for a summary that is not shown, and repeated visits reuse the cached counts.
+
+### Chores
+- Added `/publish-avi-release` for maintainers to build desktop installers and publish verified assets with the matching changelog notes through GitHub CLI.
 
 ### Tests
 - **Remote Control and CLI** — Cover temporary settings, failed saves and revocations, full-access transitions and unavailable browser storage. Windows x64 CI builds the renderer before running CLI integration tests so headless sessions can load `/desktop/` on a clean checkout.

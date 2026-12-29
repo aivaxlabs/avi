@@ -22,6 +22,8 @@ The updater supports x64 and ARM64. On an emulated installation it follows the a
 
 ## Release publishing
 
+Maintainers can select [/publish-avi-release](../.agents/workflows/publish-avi-release.md) in the Avi Desktop checkout with GitHub CLI authenticated. Specify `vX.Y.Z` or omit it to select the newest unpublished stable version. The remote commit must contain matching versions in `package.json` and `CHANGELOG.md`. Ask for a dry run to preview the selection without starting CI or publishing.
+
 `.github/workflows/build-desktop.yml` builds each platform and architecture on a matching native runner, then merges their installer artifacts into the flat **avi-release** Actions ZIP. Publish the **contents** of that ZIP as assets on a stable GitHub release in `aivaxlabs/avi`, not just the ZIP itself. Use a semantic version tag such as `v0.7.0` and ensure packaged `package.json` has the same version.
 
 | Platform | Current Actions filename | Recognized legacy filename |
