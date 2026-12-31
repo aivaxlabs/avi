@@ -19,7 +19,7 @@ const channels = new Set([
   'side-chats:list', 'side-chats:create', 'side-chats:close', 'subagents:list', 'rubber-ducks:list',
   'bots:settings', 'bots:save-settings', 'bots:statistics', 'bots:list', 'bots:reorder', 'bots:snooze',
   'bots:snooze-one', 'bots:create', 'bots:update', 'bots:save-routines', 'bots:save-instructions',
-  'bots:delete', 'bots:remove-priority-item', 'bots:reorder-priority-queue', 'bots:clear-thread',
+  'bots:delete', 'bots:clear-thread',
   'bots:full-reset', 'bots:activate', 'providers:list', 'providers:types', 'providers:usages',
   'providers:usage', 'providers:auxiliary-panels', 'providers:auxiliary-panel', 'providers:auxiliary-panel-action',
   'routers:list', 'models:list', 'models:metadata', 'models:favorites', 'models:favorite',
@@ -121,7 +121,10 @@ export function attachDesktopBridge(socket, { invoke, active, disconnect, valida
       if (method === 'desktop.capabilities') return encode({ fullAccess, headless, draftScope });
       const { channel, payload } = JSON.parse(utf8Text(bytes));
       const privileged = fullAccess && privilegedChannels.has(channel);
-      if (method !== 'desktop.invoke' || !(channels.has(channel) || privileged)) {
+      const movesThread = channel === 'conversations:set-project'
+        || (channel === 'composer-state:save' && payload?.destinationPath !== undefined)
+        || (['chat:send', 'goals:start'].includes(channel) && payload?.changeDirectory === true);
+      if (method !== 'desktop.invoke' || !(channels.has(channel) || privileged) || (movesThread && !fullAccess)) {
         return encode({ ok: false, error: { code: 'DESKTOP_ONLY', message: 'Use Avi Desktop for this action.' } });
       }
       try {

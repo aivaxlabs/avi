@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';import { tmpdir } from 'node:os';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const root = join(tmpdir(), '.avi', 'visualizations', `${new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '-')}-UTC`, 'bot-priority-queue');
+const root = join(tmpdir(), '.avi', 'visualizations', `${new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '-')}-UTC`, 'bot-delivery');
 mkdirSync(root, { recursive: true });
 process.env.USERPROFILE = mkdtempSync(join(root, 'profile-'));
 const database = await import('../src/main/database.js');
 const { BotManager, resolveBotDataFolder } = await import('../src/main/bot-manager.js');
+const { ChatRunner } = await import('../src/main/chat-runner.js');
+const { CLIENT_TOOLS } = await import('../src/main/client-tools.js');
 
 try {
   const requests = [];
@@ -24,11 +27,65 @@ try {
   manager.attachChatRunner(chatRunner);
   database.setBotSettings({ maxConcurrentBots: 4, activationWindow: null });
   const bot = await manager.createBotFromConfig({
-    name: 'Queue bot',
+    name: 'Receiving bot',
     model: 'test:model',
+    permissionMode: 'read_only',
     workingFolder: join(process.env.USERPROFILE, 'work'),
   });
-  // Scheduled activations come only from routines; seed a pending occurrence for each priority test.
+  const sender = await manager.createBotFromConfig({ name: 'Sender', model: 'test:sender' });
+  const runner = new ChatRunner({
+    registry: { resolve: (id) => ({ model: { id, capabilities: {} } }) },
+    sendEvent() {},
+  });
+  const started = [];
+  runner.start = (request) => {
+    started.push(request);
+    runner.runs.set(request.conversationId, { assistantMessageId: 'test-assistant', queue: [] });
+  };
+  const tool = CLIENT_TOOLS.find(({ name }) => name === 'chat_send_prompt');
+  const send = (prompt, options) => tool.execute(
+    { threadId: bot.conversationId, prompt, ...options },
+    { conversationId: sender.conversationId, chatRunner: runner, permissionMode: 'full_access' },
+  );
+  assert.match(await send('Start now'), /Status: running$/);
+  assert.equal(started[0].permissionMode, 'read_only');
+  assert.equal(started[0].model, bot.model);
+  const initial = database.getMessage(started[0].userMessageId);
+  assert.ok(initial.content.includes(`from_thread_id="${sender.conversationId}"`));
+  assert.equal(initial.fromAgent, true);
+  assert.match(await send('First'), /Status: queued$/);
+  let cancelled = false;
+  runner.pendingQuestions.set('question', {
+    conversationId: bot.conversationId,
+    finish: (answer) => { cancelled = answer.cancelled; },
+  });
+  assert.match(await send('Second', { mode: 'queue' }), /Status: queued_waiting_for_input$/);
+  assert.equal(cancelled, false);
+  assert.match(await send('Correction', { mode: 'steer' }), /Status: steered$/);
+  assert.equal(cancelled, true);
+  const queue = runner.runs.get(bot.conversationId).queue;
+  const messages = queue.map((item) => database.getMessage(item.userMessageId));
+  assert.deepEqual(messages.map((message) => message.status), ['steered', 'queued', 'queued']);
+  assert.ok(messages[0].content.includes('Correction'));
+  assert.ok(messages[1].content.includes('First'));
+  assert.ok(messages[2].content.includes('Second'));
+  assert.ok(queue.every((item) => item.permissionMode === 'read_only'));
+  await assert.rejects(send('Invalid', { mode: 'other' }), /mode must be/);
+  await assert.rejects(send('Ambiguous', { mode: 'steer', low_priority: true }), /not both/);
+  const mention = {
+    conversationId: sender.conversationId,
+    messageId: 'source-mention',
+    content: `:mention{bot-id="${bot.id}"} Review this.`,
+  };
+  await runner.forwardMentions(mention);
+  await runner.forwardMentions(mention);
+  const pending = runner.runs.get(bot.conversationId).queue;
+  assert.equal(pending.length, 4, 'repeated mentions are delivered only once');
+  assert.equal(database.getMessage(pending.at(-1).userMessageId).status, 'queued');
+  assert.equal(started.length, 1);
+  assert.equal(manager.activationQueue.size, 0);
+  runner.runs.clear();
+
   await manager.saveBotRoutines(bot.id, [
     { id: 'minute', name: 'Minute', cron: '* * * * *', prompt: 'Run the routine.' },
   ]);
@@ -40,126 +97,21 @@ try {
       routines: { minute: { cron: '* * * * *', pending: Math.floor(Date.now() / 60_000) * 60_000 } },
     });
   };
-  const finishRun = (messageId = 'run') => {
-    chatRunner.runs.delete(bot.conversationId);
-    database.updateBotScheduler(bot.id, { activeAssistantMessageId: messageId });
-    manager.noteRunFinished(bot.conversationId, messageId);
-  };
-  const enqueue = (sourceKey, text) => manager.enqueuePriorityWork(database.getBot(bot.id), {
-    sourceKey,
-    kind: 'inbox',
-    title: sourceKey,
-    text,
-  });
-
-  // A due routine without priority items activates as a routine run.
-  makeDue();
-  await manager.tick();
-  assert.equal(requests.length, 1);
-  assert.match(requests[0].text, /kind="routine"[\s\S]*<routine id="minute"[\s\S]*Run the routine\./);
-  finishRun();
-  await manager.drainActivationQueue();
-  assert.equal(requests.length, 1, 'nothing is chained without priority items');
-
-  // Priority items merge by source and outrank the due routine.
-  const first = enqueue('pendency:one', 'first reply');
-  assert.equal(enqueue('pendency:one', 'second reply').id, first.id);
-  enqueue('pendency:two', 'other reply');
-  assert.equal(manager.describePriorityQueue(bot.id)[0].messageCount, 2);
-  makeDue();
-  await manager.tick();
-  assert.equal(requests.length, 2);
-  assert.match(requests[1].text, /kind="priority"[\s\S]*first reply[\s\S]*second reply/);
-  assert.doesNotMatch(requests[1].text, /<routine/);
-
-  // A message from the source being processed creates a new item instead of joining the running one.
-  const reopened = enqueue('pendency:one', 'late reply');
-  assert.notEqual(reopened.id, first.id);
-
-  // Auto-continue disabled: finishing does not chain the next priority item.
-  await manager.updateBotConfig(bot.id, { priorityAutoContinue: false });
-  finishRun();
-  await manager.drainActivationQueue();
-  assert.equal(requests.length, 2, 'disabled auto-continuation waits for the next activation');
-  makeDue();
-  await manager.tick();
-  assert.match(requests[2].text, /kind="priority"[\s\S]*other reply/, 'the due routine still delivers priority work first');
-  finishRun();
-
-  // Auto-continue enabled: every finished run consumes the next priority item until empty.
-  await manager.updateBotConfig(bot.id, { priorityAutoContinue: true });
-  await manager.drainActivationQueue();
-  assert.match(requests[3].text, /kind="priority"[\s\S]*late reply/);
-  finishRun();
-  await manager.drainActivationQueue();
-  assert.equal(requests.length, 4, 'chaining stops when the priority queue is empty');
-  assert.equal(manager.describePriorityQueue(bot.id).length, 0);
-  makeDue();
-  await manager.tick();
-  assert.equal(requests.length, 5, 'a due routine runs once the priority queue is empty');
-  assert.match(requests[4].text, /kind="routine"/);
-  finishRun();
-  await manager.drainActivationQueue();
-  assert.equal(requests.length, 5, 'nothing is chained after a routine run');
-  assert.equal(manager.describePriorityQueue(bot.id).length, 0);
-  requests.length = 0;
-
-  // A run stopped by the user does not chain.
-  enqueue('thread:x', 'prompt');
-  database.insertMessage({ id: 'stopped-run', conversationId: bot.conversationId, role: 'assistant', status: 'aborted', stoppedByUser: true });
-  finishRun('stopped-run');
-  await manager.drainActivationQueue();
-  assert.equal(requests.length, 0, 'stopped runs do not consume the priority queue');
-  assert.equal(manager.continueAfterRun.has(bot.id), false);
-  database.clearBotPriorityQueue(bot.id);
-
-  // Snooze blocks scheduled routine activations but not manual ones.
   manager.setBotSnooze(bot.id, { durationMinutes: 60 });
   makeDue();
   await manager.tick();
   assert.equal(requests.length, 0, 'Snooze blocks due routines');
   assert.equal(await manager.activateBot(bot.id, { trigger: 'manual', force: true }), true);
   assert.match(requests[0].text, /kind="review"/);
-  finishRun();
+  chatRunner.runs.delete(bot.conversationId);
   manager.setBotSnooze(bot.id, { reset: true });
 
-  // Paused bots do not run scheduled routines.
   await manager.updateBotConfig(bot.id, { status: 'paused' });
   makeDue();
   await manager.tick();
   assert.equal(requests.length, 1, 'a paused bot does not run its routines');
   assert.equal(database.getBot(bot.id).status, 'paused');
   await manager.updateBotConfig(bot.id, { status: 'active' });
-
-  // Explicit activation runs right after the current run and before priority items.
-  enqueue('thread:z', 'queued prompt');
-  chatRunner.runs.set(bot.conversationId, {});
-  assert.deepEqual(await manager.activateBot(bot.id, { trigger: 'manual', force: true }), { queued: true, reason: 'working' });
-  assert.equal(manager.describePriorityQueue(bot.id)[0].kind, 'activation');
-  finishRun();
-  await manager.drainActivationQueue();
-  assert.match(requests[1].text, /kind="priority"[\s\S]*queued prompt/, 'priority work outranks the bare review');
-  finishRun();
-  await manager.drainActivationQueue();
-  assert.equal(requests.length, 2, 'nothing else is queued after the priority item');
-
-  // Anti-concurrency: one claim wins, removal and reorder skip claimed items.
-  const contested = enqueue('pendency:race', 'race');
-  const claims = ['a', 'b', 'c'].map((claimId) => database.claimBotPriorityItem(contested.id, claimId));
-  assert.equal(claims.filter(Boolean).length, 1);
-  assert.throws(() => database.removeBotPriorityItem(bot.id, contested.id), /already running/);
-  enqueue('pendency:race', 'arrived while claimed');
-  database.releaseBotPriorityItem(contested.id);
-  const merged = manager.describePriorityQueue(bot.id);
-  assert.equal(merged.length, 1, 'released claims merge with new messages from the same source');
-  assert.equal(database.getBotPriorityItem(merged[0].id).entries.map((entry) => entry.text).join(','), 'race,arrived while claimed');
-  database.claimBotPriorityItem(merged[0].id, 'stale');
-  database.releaseStaleBotPriorityClaims();
-  assert.equal(manager.describePriorityQueue(bot.id)[0].claimed, false, 'startup releases interrupted claims');
-
-  // Duplicate source messages (mentions) are delivered once.
-  assert.ok(manager.enqueueThreadMessage(bot.conversationId, { sourceConversationId: 's', kind: 'mention', title: 'm', text: 'x', sourceMessageId: 'msg-1' }));
-  assert.equal(manager.enqueueThreadMessage(bot.conversationId, { sourceConversationId: 's', kind: 'mention', title: 'm', text: 'x', sourceMessageId: 'msg-1' }), null);
 
   broadcasts.length = 0;
   manager.noteRunStarted(bot.conversationId, 'started-run');
@@ -168,7 +120,6 @@ try {
   database.updateBotScheduler(bot.id, { activeAssistantMessageId: null });
 
   await manager.fullResetBot(bot.id);
-  assert.equal(manager.describePriorityQueue(bot.id).length, 0, 'full reset clears the priority queue');
   assert.deepEqual(database.getBot(bot.id).routineRuns, {}, 'full reset does not resurrect routine run history');
 
   // 2026-12-11: A weekly occurrence yesterday keeps today's tick from
@@ -184,7 +135,6 @@ try {
     version: 1,
     routines: [{ id: 'minute', name: 'Minute', cron, prompt: 'Run the routine.' }],
   }), 'utf8');
-  database.clearBotPriorityQueue(bot.id);
   requests.length = 0;
   manager.stop();
   const recoveryManager = new BotManager();
@@ -246,7 +196,7 @@ try {
   }
 
   recoveryManager.stop();
-  console.log('Bot priority queue tests passed.');
+  console.log('Bot delivery and routine recovery tests passed.');
 } finally {
   database.closeDatabase();
 }

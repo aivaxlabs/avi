@@ -80,6 +80,7 @@ import { ChatSecret, SecretMessageScope } from './ChatSecret.jsx';
 import { ScrollFollow } from '../lib/scroll-follow.js';
 import { classNames, formatMetricDuration } from '../lib/format.js';
 import { AttachmentImage, AttachmentVideo, useAttachmentPreview } from './AttachmentVideo.jsx';
+import { BlobAvatar } from './BlobAvatar.jsx';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
 import { CopyablePanel, RichContent } from './RichContent.jsx';
 import {
@@ -335,25 +336,51 @@ function ReplyQuote({ text, onSelect }) {
   );
 }
 
+function CrossMessageSender({ bot, fromBot, source, mention }) {
+  if (fromBot) {
+    return (
+      <>
+        {bot ? (
+          <BlobAvatar name={bot.id} shape={bot.avatarShape} color={bot.avatarColor} size={28} fps={0} />
+        ) : (
+          <span className="subagent-report-icon" aria-hidden="true"><Bot size={15} /></span>
+        )}
+        <span className="subagent-report-heading">
+          <strong title={source}>{source}</strong>
+          <small>{mention ? 'Mentioned you' : 'Bot message'}</small>
+        </span>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <span className="subagent-report-icon" aria-hidden="true">
+        {mention ? <AtSign size={15} /> : <ArrowRightLeft size={15} />}
+      </span>
+      <span className="subagent-report-heading">
+        <small>{mention ? 'Mentioned you' : 'Cross-thread message'}</small>
+        <strong>{mention ? source : 'From thread'}</strong>
+      </span>
+    </>
+  );
+}
+
 function CrossThreadMessageCard({ message }) {
-  const { onOpenThread } = useContext(MentionContext);
-  const source = message.sourceName ?? 'thread';
-  const label = message.mention
-    ? `${message.sourceRole === 'bot' ? 'The bot' : 'The thread'} ${source} mentioned this thread`
-    : `Message from thread ${source}`;
+  const { bots, onOpenThread } = useContext(MentionContext);
+  const bot = bots.find((item) => item.conversationId === message.sourceThreadId);
+  const fromBot = Boolean(bot) || message.sourceRole === 'bot';
+  const source = bot?.name ?? message.sourceName ?? message.sourceThreadId.slice(0, 8);
+  const sender = `${fromBot ? 'bot' : 'thread'} ${source}`;
+  const label = message.mention ? `The ${sender} mentioned this thread` : `Message from ${sender}`;
+
   return (
     <section
       className={classNames('subagent-report-card cross-thread-message-card', message.mention && 'mention')}
       aria-label={label}
     >
       <header className="subagent-report-header">
-        <span className="subagent-report-icon" aria-hidden="true">
-          {message.mention ? <AtSign size={15} /> : <ArrowRightLeft size={15} />}
-        </span>
-        <span className="subagent-report-heading">
-          <small>{message.mention ? 'Mentioned you' : 'Cross-thread message'}</small>
-          <strong>{message.mention ? source : 'From thread'}</strong>
-        </span>
+        <CrossMessageSender bot={bot} fromBot={fromBot} source={source} mention={message.mention} />
         {onOpenThread ? (
           <button
             type="button"
@@ -368,7 +395,7 @@ function CrossThreadMessageCard({ message }) {
         )}
         <button
           type="button"
-          aria-label={`Copy ${label.toLowerCase()}`}
+          aria-label={`Copy message from ${sender}`}
           title="Copy message"
           onClick={() => copyText(message.body)}
         >
@@ -1897,6 +1924,12 @@ function MutedSegment({ segment }) {
         </button>
         <div className="tool-details" inert={!detailsOpen || undefined}>
           <div className="tool-details-inner">
+            {detailsMounted && segment.workspacePath && (
+              <section>
+                <span>Thread folder at invocation</span>
+                <pre dir="auto">{segment.workspacePath}</pre>
+              </section>
+            )}
             {formattedDetails?.loading ? (
               <span className="tool-details-pending" role="status">
                 <LoaderCircle className="tool-line-spinner" size={13} aria-hidden="true" />

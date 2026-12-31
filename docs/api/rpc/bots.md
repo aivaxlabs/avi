@@ -4,8 +4,8 @@ Bot methods are available only on the global `WS /rpc` endpoint. Scalar bot IDs 
 
 ## Global activation settings and statistics
 
-- `bots:settings` (no payload): returns `{ maxConcurrentBots, executionMode, activationWindow, catchUpMissedRoutines, proactiveActivations }` from the existing `botSettings` preferences.
-- `bots:save-settings`: accepts partial settings. `maxConcurrentBots` is an integer 1–128; `executionMode` is `direct` or `orchestrator`; `activationWindow` is null or `{ days: number[], startMinute: number | null, endMinute: number | null }`. Days are 0–6, minutes 0–1439, equal bounds are invalid. `catchUpMissedRoutines` is a global boolean and defaults to `true`. `proactiveActivations` accepts only `disabled`, `few` (default, every 3 hours) or `more` (hourly). The interval is global, not per bot. Each review uses the configured auxiliary model with recent visible bot replies, routine timing and up to five delivered proactive suggestions per bot (internal history, not an RPC field), and may activate zero to three eligible bots. Reviews consider both follow-ups and new initiatives within each bot’s responsibilities, excluding results already scheduled in time. A proactive run can bypass an enabled bot’s individual Snooze, pause or activation window without resetting them. Global Snooze, global hours and concurrency still apply. Review counts, rejection stages and reason codes are local diagnostics, not settings fields. Invalid values reject the patch. Returns normalized settings and reevaluates pending activations without interrupting work.
+- `bots:settings` (no payload): returns `{ maxConcurrentBots, executionMode, activationWindow, catchUpMissedRoutines, proactiveActivations, botCollaboration }` from the existing `botSettings` preferences.
+- `bots:save-settings`: accepts partial settings. `maxConcurrentBots` is an integer 1–128; `executionMode` is `direct` or `orchestrator`; `activationWindow` is null or `{ days: number[], startMinute: number | null, endMinute: number | null }`. Days are 0–6, minutes 0–1439, equal bounds are invalid. `catchUpMissedRoutines` is a global boolean and defaults to `true`. `botCollaboration` (boolean, default `true`) encourages collaboration with available bots in the model context. It does not change messaging permissions or activation schedules. `proactiveActivations` accepts only `disabled`, `few` (default, every 3 hours) or `more` (hourly). The interval is global, not per bot. Each review uses the configured auxiliary model with recent visible bot replies, routine timing and up to five delivered proactive suggestions per bot (internal history, not an RPC field), and may activate zero to three eligible bots. Reviews consider both follow-ups and new initiatives within each bot’s responsibilities, excluding results already scheduled in time. A proactive run can bypass an enabled bot’s individual Snooze, pause or activation window without resetting them. Global Snooze, global hours and concurrency still apply. Review counts, rejection stages and reason codes are local diagnostics, not settings fields. Invalid values reject the patch. Returns normalized settings and reevaluates pending activations without interrupting work.
 - `bots:statistics`: accepts `{ days: 1 | 7 | 30 }` (default 7). Returns `{ days, from, to, totals, bots, timeline }`. Concurrent requests for the same profile and period share one background calculation. Bot rows include `id`, `name`, `conversationId`, `descendants`, `scheduleState`, `running`, and `totals`. Totals include tokens, input/cached/output/reasoning tokens, responses, createdThreads, cost, pricedResponses and unpricedResponses. Timeline entries contain UTC date, usageMessages, tokens, cost and per-bot consumption. Costs are null for incomplete pricing; timestamps describe response usage, not activation duration. Archived descendants with retained messages are included.
 
 `bots:list` additionally exposes `queued`, `effectiveExecutionMode`, `importantUnreadCount` (unread important messages), and distinct `scheduleState` values `queued` and `outside-window`. These are activation admission states, not model inference. `bots:activate` can return `{ queued: true, reason }` instead of true when deferred; null means it did not start. Requests are deduplicated and do not create assistant placeholders until admitted. Global restrictions never gate existing work or restart resumptions. Pending requests are in-memory and do not survive restart.
@@ -48,7 +48,6 @@ The stored bot record returned by `bots:create` and `bots:update`.
 | `status` | `"active"` \| `"paused"` | Persisted scheduler status. |
 | `snoozeUntil` | ISO 8601 string \| null | Per-bot timed snooze deadline. |
 | `activeAssistantMessageId` | string \| null | Active run's assistant message ID. |
-| `priorityAutoContinue` | boolean | Whether a finished run immediately continues with the next priority queue item. Defaults to `true`. |
 | `routineRuns` | `Record<string, ISO 8601 string>` | Last run time per routine ID. |
 | `lastActivationAt` | ISO 8601 string \| null | Start time of the latest activation. |
 | `createdAt` | ISO 8601 string | Creation time. |
@@ -67,29 +66,9 @@ Avi refreshes the snapshot before notifying clients of watched file edits, inclu
 | `conversation` | [`Conversation`](types.md#conversation) \| null | Bot's current main conversation. |
 | `running` | boolean | Whether the bot currently has an active run. |
 | `snooze` | [`SnoozeState`](#snoozestate) | Per-bot snooze state. |
-| `scheduleState` | `"working"` \| `"disabled"` \| `"sleep"` \| `"active"` | Derived scheduler state. A paused, idle, or limited bot is `"active"` while it has waiting priority items. |
-| `priorityQueue` | [`PriorityQueueItem[]`](#priorityqueueitem) | System-generated priority queue in execution order. |
+| `scheduleState` | `"working"` \| `"disabled"` \| `"sleep"` \| `"active"` | Derived scheduler state. |
 | `activationWindowDescription` | string | Human-readable activation-window summary. |
 | `importantUnreadCount` | number | Unread important messages sent through `send_user_message`. Present in bot snapshots; cleared when the conversation is viewed. |
-
-### `PriorityQueueItem`
-
-Work generated by Avi for a bot, separate from its routines. Mentions, sub-agent reports, prompts from other threads, and explicit activations enter this queue instead of interrupting the bot; messages from the same origin merge into one waiting item.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `id` | string | Queue item ID. |
-| `botId` | string | Owning bot ID. |
-| `sourceKey` | string | Origin used to merge items, such as `thread:<id>` or `activation`. |
-| `kind` | `"activation"` \| `"mention"` \| `"subagent"` \| `"thread"` | Item type. `activation` is an explicit activation and always runs first. |
-| `title` | string | Display title. |
-| `position` | number | Ordering key; lower runs first. |
-| `claimed` | boolean | Whether an activation is starting with this item; claimed items cannot be removed or reordered. |
-| `messageCount` | number | Number of merged messages. |
-| `createdAt` | ISO 8601 string | Creation time. |
-| `updatedAt` | ISO 8601 string | Last merge or reorder time. |
-
-Priority items always run before routines: the next activation of any kind delivers the first waiting item. Paused bots stop their routines; waiting priority items still activate them when `priorityAutoContinue` applies. Disabled bots and activation windows still apply. When `priorityAutoContinue` is `true`, a run that finishes without a user Stop is followed by the next priority item, subject to global capacity. Items persist across restarts.
 
 ### `ActivityEntry`
 
@@ -274,7 +253,7 @@ Partially updates a bot. Changes to `workingFolder`, `model`, or `name` are sync
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | Yes | Bot ID. |
-| `changes` | object | Yes | Partial object using `bots:create` configuration fields. It may also contain `status`, `enabled`, and `priorityAutoContinue`. Instructions and routines are not configuration fields: they live in `BOT.md` and `routines.json` in the bot data folder. |
+| `changes` | object | Yes | Partial object using `bots:create` configuration fields. It may also contain `status` and `enabled`. Instructions and routines are not configuration fields: they live in `BOT.md` and `routines.json` in the bot data folder. |
 
 ### Result
 
@@ -340,7 +319,7 @@ Performs a destructive bot reset: stops descendant work, clears pending approval
 
 ## `bots:activate`
 
-Adds an explicit activation at the front of the priority queue and starts it immediately, bypassing enabled, individual and global activation-window, Snooze, routine schedule, and FIFO capacity checks. When the bot is working, the activation starts right after the current run. Repeated requests merge into one item. A waiting priority item runs first; otherwise the bot reviews its full scope. It does not start a duplicate run. If it fails to start, the item is discarded.
+Starts an explicit activation separately from prompts sent to the bot's thread, bypassing enabled, individual and global activation-window, Snooze, routine schedule, and FIFO capacity checks. When the bot is free it starts immediately; when the bot is working, one explicit activation waits once in memory and starts right after the current run. Repeated requests while working keep that single waiting activation; the bot reviews its full scope. It does not start a duplicate run. If it fails to start, the waiting activation is discarded.
 
 ### Params
 
@@ -358,46 +337,6 @@ Adds an explicit activation at the front of the priority queue and starts it imm
 
 - `Bot not found.`
 
-## `bots:remove-priority-item`
-
-Removes a waiting item from a bot's priority queue. Its messages stay in the source thread but are not delivered to the bot.
-
-### Params
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `botId` | string | Yes | Bot ID. |
-| `itemId` | string | Yes | Priority queue item ID. |
-
-### Result
-
-The updated [`PriorityQueueItem[]`](#priorityqueueitem).
-
-### Errors
-
-- `Bot not found.`
-- `Priority queue item not found or already running.`
-
-## `bots:reorder-priority-queue`
-
-Reorders the waiting items of a bot's priority queue.
-
-### Params
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `botId` | string | Yes | Bot ID. |
-| `itemIds` | string[] | Yes | Every waiting (unclaimed) item ID exactly once, in the new order. |
-
-### Result
-
-The updated [`PriorityQueueItem[]`](#priorityqueueitem).
-
-### Errors
-
-- `Bot not found.`
-- `itemIds must list every waiting priority queue item exactly once.`
-
-The former `bots:resolve-approval`, `bots:reply-pendency`, `bots:complete-pendency`, and `bots:update-work-item` operations have been removed.
+The former `bots:resolve-approval`, `bots:reply-pendency`, `bots:complete-pendency`, `bots:update-work-item`, `bots:remove-priority-item`, and `bots:reorder-priority-queue` operations have been removed. Prompts to a bot's main thread use the ordinary chat queue: `chat_send_prompt` queues by default for bot destinations and steers only when `mode: "steer"` is explicit (`low_priority: true` remains compatible as queue, `false` as steer; do not combine `mode` with `low_priority`). On upgrade, each pending prompt becomes a `queued` message with `fromAgent: true` on the bot’s main thread. The migration preserves order and attachments and removes the former queue in the same transaction.
 
 Bot scheduler broadcasts such as `bots:updated`, `bots:snooze`, and `bots:work-state` are internal Electron events and are not remote RPC notifications.

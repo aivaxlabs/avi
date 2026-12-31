@@ -60,6 +60,40 @@ try {
   assert.equal(handle.approvals, undefined);
   assert.deepEqual(await handle.activity.list(), []);
 
+  const { dynamicContextInjectors } = await import('../src/main/context-injection.js');
+  const botContext = () => dynamicContextInjectors.get('bot')({ bot: manager.describeInvocationBot(bot.conversationId) });
+  assert.doesNotMatch(botContext(), /## Other bots/);
+  const reviewBot = await avi.bots.create({
+    name: 'Reviewer',
+    description: 'Checks <reports>\nand invoices.',
+    instructions: 'Private reviewer instructions',
+    workingFolder: join(profile, 'review'),
+    model: 'test:model',
+  });
+  const reviewer = await reviewBot.getSnapshot();
+  const context = botContext();
+  assert.ok(context.includes(`- Reviewer [enabled]\n  Checks &lt;reports&gt; and invoices.\n  Thread id: ${reviewer.conversationId}`));
+  assert.ok(!context.includes(bot.conversationId));
+  assert.doesNotMatch(context, /Private reviewer instructions/);
+  const collaboration = /proactively use chat_send_prompt/;
+  assert.match(context, collaboration);
+  database.setBotSettings({ botCollaboration: false });
+  assert.doesNotMatch(botContext(), collaboration);
+  assert.ok(botContext().includes(`Thread id: ${reviewer.conversationId}`));
+  database.setBotSettings({ botCollaboration: true, proactiveActivations: 'disabled' });
+  assert.match(botContext(), collaboration);
+  await reviewBot.pause();
+  assert.ok(botContext().includes('- Reviewer [sleeping]'));
+  assert.doesNotMatch(botContext(), collaboration);
+  await reviewBot.update({ enabled: false });
+  const withoutReviewer = botContext();
+  assert.doesNotMatch(withoutReviewer, /## Other bots|Reviewer|Checks &lt;reports&gt;/);
+  assert.ok(!withoutReviewer.includes(reviewer.conversationId));
+  await reviewBot.update({ enabled: true, description: '' });
+  assert.ok(botContext().includes(`  Thread id: ${reviewer.conversationId}`));
+  await reviewBot.delete();
+  assert.doesNotMatch(botContext(), /## Other bots/);
+
   const tools = manager.getBotRuntimeContext(bot.conversationId).tools;
   const dataFolder = join(bot.workingFolder, '.avi-bots', bot.id);
   writeFileSync(join(dataFolder, 'activity.json'), '[{"legacy":true}]');
@@ -98,9 +132,7 @@ try {
   server = new RemoteMcpServer({
     subscribeChatEvents: () => () => {},
     getApiKeys: () => [{ value: 'bot-activity-test-key', expiresAt: null }],
-    invokeApplicationRequest: async (channel, payload) => {
-      if (channel === 'bots:remove-priority-item') return manager.removePriorityItem(payload.botId, payload.itemId);
-      if (channel === 'bots:reorder-priority-queue') return manager.reorderPriorityQueue(payload.botId, payload.itemIds);
+    invokeApplicationRequest: async (channel) => {
       throw new Error(`Unexpected test channel: ${channel}`);
     },
   });
@@ -130,32 +162,10 @@ try {
   assert.ok(!discovery.result.methods.includes('bots:complete-pendency'));
   assert.ok(!discovery.result.methods.includes('bots:resolve-approval'));
   assert.ok(!discovery.result.methods.includes('bots:update-work-item'));
-  assert.ok(discovery.result.methods.includes('bots:remove-priority-item'));
-  assert.ok(discovery.result.methods.includes('bots:reorder-priority-queue'));
-
-  manager.chatRunner.runs.set(bot.conversationId, {});
-  const firstQueue = manager.enqueuePriorityWork(bot, {
-    sourceKey: 'thread:first',
-    kind: 'thread',
-    title: 'First thread prompt',
-    text: 'First message.',
-  });
-  const secondQueue = manager.enqueuePriorityWork(bot, {
-    sourceKey: 'thread:second',
-    kind: 'thread',
-    title: 'Second thread prompt',
-    text: 'Second message.',
-  });
-  const reordered = await rpc('bots:reorder-priority-queue', {
-    botId: bot.id,
-    itemIds: [secondQueue.id, firstQueue.id],
-  });
-  assert.deepEqual(reordered.result.map((item) => item.id), [secondQueue.id, firstQueue.id]);
-  assert.ok((await rpc('bots:reorder-priority-queue', { botId: bot.id, itemIds: [secondQueue.id] })).error);
-  const removed = await rpc('bots:remove-priority-item', { botId: bot.id, itemId: secondQueue.id });
-  assert.deepEqual(removed.result.map((item) => item.id), [firstQueue.id]);
-  assert.ok((await rpc('bots:remove-priority-item', { botId: bot.id, itemId: secondQueue.id })).error);
+  assert.ok(!discovery.result.methods.includes('bots:remove-priority-item'));
+  assert.ok(!discovery.result.methods.includes('bots:reorder-priority-queue'));
   assert.equal((await rpc('bots:reply-pendency', { botId: bot.id })).error.code, -32601);
+  assert.equal((await rpc('bots:remove-priority-item', { botId: bot.id, itemId: 'missing' })).error.code, -32601);
 
   await handle.delete();
   await assert.rejects(handle.activity.list(), { code: 'NOT_FOUND' });

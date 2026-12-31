@@ -25,7 +25,6 @@ const BOT_CONFIG_PROPERTIES = Object.freeze({
     },
     additionalProperties: false,
   },
-  priorityAutoContinue: { type: 'boolean', description: 'When true (default), the bot consumes waiting priority-queue items right after each finished run. When false, priority items run only at scheduled activations.' },
   enabled: { type: 'boolean', description: 'Whether automatic scheduling may activate the bot.' },
 });
 
@@ -92,8 +91,6 @@ export const botTools = [
           contextSize: bot.contextSize,
           personality: bot.personality,
           instructions: bot.instructions,
-          priorityQueue: bot.priorityQueue,
-          priorityAutoContinue: bot.priorityAutoContinue,
           enabled: bot.enabled,
           running: bot.running,
           scheduleState: bot.scheduleState,
@@ -216,7 +213,7 @@ export const botTools = [
   },
   {
     name: 'bots_activate',
-    description: 'Activate a bot explicitly. The activation starts immediately when the bot is free, or right after its current run otherwise, and runs before any scheduled routine on the next tick. Explicit activation ignores every automatic scheduling rule: enabled state, individual and global activation hours, Snoozes, and FIFO capacity. A waiting priority item runs first; otherwise the bot reviews its full scope.',
+    description: 'Activate a bot explicitly, separately from messages queued or steered to its thread with chat_send_prompt (queue by default for bot destinations; steer only when explicitly requested). The activation starts immediately when the bot is free, or waits once in memory to start right after its current run otherwise. Explicit activation ignores every automatic scheduling rule: enabled state, individual and global activation hours, Snoozes, and FIFO capacity; the bot reviews its full scope.',
     canEditFile: false,
     canPerformDestructiveActions: false,
     inputSchema: {

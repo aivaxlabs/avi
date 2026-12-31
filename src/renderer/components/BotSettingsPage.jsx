@@ -103,6 +103,14 @@ export function BotSettingsPage({ footerTarget }) {
               <small>The auxiliary model reviews instructions, routines and recent work every 3 hours (Few) or every hour (More). It can activate up to 3 bots per review.</small>
             </label>
             <label className="settings-toggle-row">
+              <span>
+                <strong>Bot collaboration</strong>
+                <small>Encourage bots to share ideas, divide tasks and check each other’s results when it helps.</small>
+              </span>
+              <input type="checkbox" className="toggle" name="botCollaboration" disabled={busy} checked={draft.botCollaboration}
+                onChange={(event) => { setNotice(''); setDraft({ ...draft, botCollaboration: event.target.checked }); }} />
+            </label>
+            <label className="settings-toggle-row">
               <span><strong>Global activation window</strong><small>Complements each bot’s schedule, including manual new activations. It does not restrict ongoing work.</small></span>
               <input type="checkbox" className="toggle" disabled={busy} checked={windowDraft !== null}
                 onChange={(event) => { setNotice(''); setDraft({ ...draft, activationWindow: event.target.checked ? { days: [], startMinute: null, endMinute: null } : null }); }} />

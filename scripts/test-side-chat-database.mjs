@@ -711,7 +711,7 @@ try {
   const sendPromptTool = CLIENT_TOOLS.find((tool) => tool.name === 'chat_send_prompt');
   assert.deepEqual(sendPromptTool.inputSchema.required, ['threadId', 'prompt']);
   assert.equal(sendPromptTool.inputSchema.properties.low_priority.type, 'boolean');
-  assert.equal(sendPromptTool.inputSchema.properties.mode, undefined);
+  assert.deepEqual(sendPromptTool.inputSchema.properties.mode.enum, ['queue', 'steer']);
   assert.deepEqual(spawnTool.inputSchema.required, ['prompt']);
   assert.equal(spawnTool.inputSchema.properties.response_mode, undefined);
   database.updateUltraState(parent.id, {
@@ -1260,13 +1260,6 @@ try {
     workingFolder: process.cwd(),
     model: 'test/bot-model',
   });
-  const botQueue = [];
-  forwardingRunner.getBotManager = () => ({
-    enqueueThreadMessage: (conversationId, item) => {
-      botQueue.push({ conversationId, ...item });
-      return { id: 'queued-report' };
-    },
-  });
   const botSubagent = forkConversation(botParent.id, {
     subagent: true,
     subagentPrompt: 'Return the bot result.',
@@ -1280,17 +1273,15 @@ try {
     content: 'Bot sub-agent result.',
   });
   await forwardingRunner.forwardSubagentResult(botResult, 'full_access');
-  assert.equal(forwardingCalls.length, 2);
-  assert.equal(botQueue.length, 1);
-  assert.equal(botQueue[0].conversationId, botParent.id);
-  assert.equal(botQueue[0].kind, 'subagent');
-  assert.equal(botQueue[0].sourceMessageId, botResult.id);
-  assert.match(botQueue[0].text, /Bot sub-agent result\./);
+  const idleReport = forwardingCalls.pop();
+  assert.equal(idleReport.conversationId, botParent.id);
+  assert.equal(idleReport.permissionMode, reportBot.permissionMode);
+  assert.ok(idleReport.text.includes(`source_message_id="${botResult.id}"`));
+  assert.match(idleReport.text, /Bot sub-agent result\./);
 
   forwardingRunner.runs.set(botParent.id, {});
   await forwardingRunner.forwardSubagentResult(botResult, 'full_access');
   forwardingRunner.runs.delete(botParent.id);
-  assert.equal(botQueue.length, 1);
   assert.equal(forwardingCalls.length, 3);
   assert.equal(forwardingCalls[2].conversationId, botParent.id);
   assert.equal(forwardingCalls[2].model, reportBot.model);

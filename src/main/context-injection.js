@@ -274,7 +274,7 @@ export const dynamicContextInjectors = new Map([
       ? [
         '## Semantic file search',
         'file_search searches indexed files under the current chat directory by meaning, including indexed subfolders. Git-ignored files are not indexed, and each repository is indexed once: in a linked Git worktree, results come from the indexed worktree of the same repository and are mapped to paths in the current worktree, so their line ranges can be approximate. It is recommended as the first search, before rg, when you do not already know the exact text, symbol, or file.',
-        'Results start with a summary of the matches, followed by one line per file: a score, a relative path, and the source line ranges of the matching chunks, as `score  path:start-end`. They do not include file contents. Read those lines when you need the text.',
+        'Results show one line per file: a score, a relative path, and the source line ranges of the matching chunks, as `score  path:start-end`. They do not include file contents. Read those lines when you need the text.',
         'Use rg, or an equivalent exact search, for symbols, strings, configuration keys, and whenever file_search returns no matches.',
       ].join('\n')
       : ''
@@ -330,6 +330,7 @@ export const dynamicContextInjectors = new Map([
       ...(String(bot.instructions ?? '').trim()
         ? ['', '<bot_owner_instructions>', String(bot.instructions).trim(), '</bot_owner_instructions>']
         : []),
+      ...otherBotLines(bot.otherBots, bot.botCollaboration),
       '</bot_context>',
     ].join('\n');
   }],
@@ -1237,6 +1238,21 @@ export async function writeContextItem(filePath, content) {
   await writeFile(target, content, 'utf8');
   contextItemCache.delete(normalizePathKey(target));
   return { path: target };
+}
+
+function otherBotLines(bots, botCollaboration) {
+  if (!bots?.length) return [];
+  const lines = ['', '## Other bots'];
+  if (botCollaboration && bots.some((bot) => bot.status === 'enabled')) {
+    lines.push('When another bot’s expertise would help, proactively use chat_send_prompt to share useful ideas, split tasks, or ask an enabled bot to independently verify a result. Keep each exchange focused on moving the work forward.');
+  }
+  lines.push('');
+  for (const { name, status, description, threadId } of bots) {
+    lines.push(`- ${escapeXml(name).replace(/\s+/g, ' ')} [${status}]`);
+    if (description) lines.push(`  ${escapeXml(description).replace(/\s+/g, ' ')}`);
+    lines.push(`  Thread id: ${escapeXml(threadId)}`);
+  }
+  return lines;
 }
 
 function escapeXml(value) {

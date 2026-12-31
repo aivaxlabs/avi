@@ -15,7 +15,8 @@ try {
   database = await import('../src/main/database.js');
   assert.equal(database.getBotSettings().catchUpMissedRoutines, true, 'new profiles enable missed routine recovery');
   assert.equal(database.getBotSettings().proactiveActivations, 'few', 'new profiles enable a few proactive activations');
-  database.setBotSettings({ catchUpMissedRoutines: false, proactiveActivations: 'disabled' });
+  assert.equal(database.getBotSettings().botCollaboration, true);
+  database.setBotSettings({ catchUpMissedRoutines: false, proactiveActivations: 'disabled', botCollaboration: false });
   const { BotManager, resolveBotDataFolder } = await import('../src/main/bot-manager.js');
   const {
     createBot,
@@ -248,6 +249,8 @@ try {
   legacy.prepare('UPDATE bots SET permission_mode = ? WHERE id = ?').run('invalid', bot.id);
   legacy.close();
   database = await import('../src/main/database.js?permission-normalization');
+  assert.equal(database.getBotSettings().botCollaboration, false, 'collaboration opt-out survives reopening');
+  assert.throws(() => database.setBotSettings({ botCollaboration: 'false' }), /true or false/);
   assert.equal(database.getBotSettings().catchUpMissedRoutines, false, 'stored recovery opt-out survives reopening');
   assert.equal(database.getBotSettings().proactiveActivations, 'disabled', 'stored proactive opt-out survives reopening');
   assert.equal(database.getBot(bot.id).permissionMode, 'approve_for_me', 'invalid stored modes use the safe default');
@@ -271,7 +274,7 @@ try {
     reorderedBotIds,
     'display order survives closing and reopening the database',
   );
-  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'catchUpMissedRoutines', 'executionMode', 'maxConcurrentBots', 'proactiveActivations']);
+  assert.deepEqual(Object.keys(database.getBotSettings()).sort(), ['activationWindow', 'botCollaboration', 'catchUpMissedRoutines', 'executionMode', 'maxConcurrentBots', 'proactiveActivations']);
   assert.equal(database.getBotSettings().catchUpMissedRoutines, true);
   assert.equal(database.getBotSettings().proactiveActivations, 'disabled', 'stored proactive opt-out survives unrelated settings updates');
   assert.equal(database.setBotSettings({ catchUpMissedRoutines: false }).catchUpMissedRoutines, false);

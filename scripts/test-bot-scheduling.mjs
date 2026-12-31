@@ -111,7 +111,9 @@ for (const channel of preloadBotChannels) {
   );
 }
 // The retired work queue must not surface in either boundary again.
-assert.ok(!preloadBotChannels.includes('bots:remove-priority-item') === false, 'priority queue channel remains');
+assert.ok(!preloadBotChannels.includes('bots:remove-priority-item'), 'preload must not expose the removed priority queue channel');
+assert.ok(!preloadBotChannels.includes('bots:reorder-priority-queue'), 'preload must not expose the removed priority queue channel');
+assert.doesNotMatch(runtimeSource, /bots:remove-priority-item|bots:reorder-priority-queue/, 'runtime must not register priority queue handlers');
 assert.doesNotMatch(runtimeSource, /workQueueId/, 'runtime must not reference the removed work queue focus');
 assert.doesNotMatch(preloadSource, /workQueueId/, 'preload must not reference the removed work queue focus');
 

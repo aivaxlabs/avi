@@ -671,7 +671,7 @@ try {
   assert.deepEqual(globalDiscovery.methods, [
     'app:check-for-updates', 'app:install-update', 'app:update-state',
     'bots:activate', 'bots:clear-thread', 'bots:create', 'bots:delete', 'bots:full-reset',
-    'bots:list', 'bots:remove-priority-item', 'bots:reorder', 'bots:reorder-priority-queue', 'bots:save-instructions', 'bots:save-routines', 'bots:save-settings', 'bots:settings',
+    'bots:list', 'bots:reorder', 'bots:save-instructions', 'bots:save-routines', 'bots:save-settings', 'bots:settings',
     'bots:snooze', 'bots:snooze-one', 'bots:statistics', 'bots:update',
     'composer-draft:get', 'composer-draft:save',
     'conversations:archive', 'conversations:create', 'conversations:delete',

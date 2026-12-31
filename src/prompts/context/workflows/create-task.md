@@ -18,7 +18,7 @@ Use a **scheduled task** for work that must run once, now or later. Use a **recu
 
 ## Boundaries
 
-- Do not create recurring jobs that activate, wake, or steer bots; bots have their own schedule and queues. A one-off scheduled task that activates a bot at a specific moment is acceptable.
+- Do not create recurring jobs that activate, wake, or steer bots; bots have their own FIFO routine schedule, and prompts to a bot's thread use `chat_send_prompt` (queue by default for bot destinations, steer only explicitly), separate from manual `bots_activate`. A one-off scheduled task that activates a bot at a specific moment is acceptable.
 - Deleting a recurring job requires approval. Cancel tasks instead of deleting them when history should be kept.
 - Do not claim a task succeeded until `task_scheduler_view_task` reports `completed`.
 

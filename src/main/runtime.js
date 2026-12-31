@@ -151,7 +151,6 @@ import {
   setThreadSearchManifest,
   setTuningSettings,
   updateConversation,
-  updateConversationProject,
   updateMessage,
 } from './database.js';
 import {
@@ -2580,12 +2579,6 @@ function registerIpc() {
     botManager.saveBotInstructions(String(payload?.botId ?? ''), payload?.instructions, payload?.expectedInstructions)
   ));
   applicationIpc.handle('bots:delete', (_event, botId) => botManager.deleteBotById(botId));
-  applicationIpc.handle('bots:remove-priority-item', (_event, payload = {}) => (
-    botManager.removePriorityItem(String(payload.botId ?? ''), payload.itemId)
-  ));
-  applicationIpc.handle('bots:reorder-priority-queue', (_event, payload = {}) => (
-    botManager.reorderPriorityQueue(String(payload.botId ?? ''), payload.itemIds)
-  ));
   applicationIpc.handle('bots:clear-thread', (_event, botId) => (
     botManager.clearBotThread(botId)
   ));
@@ -3696,16 +3689,8 @@ function registerIpc() {
     return { ...await inspectProjectFolder(workspace.path), folders: workspace.folders };
   });
   applicationIpc.handle('conversations:set-project', async (_event, payload = {}) => {
-    const conversation = getConversation(payload.conversationId);
-    if (!conversation?.isQuickChat) {
-      throw new Error('Only a Quick chat can change its directory.');
-    }
-    const info = await lstat(resolve(String(payload.projectPath ?? ''))).catch(() => null);
-    if (!info?.isDirectory()) throw new Error('Quick chat directory does not exist.');
-    return refreshConversationProject(updateConversationProject(
-      conversation.id,
-      payload.projectPath,
-    ));
+    const conversation = await chatRunner.setDirectory(payload.conversationId, payload.projectPath);
+    return refreshConversationProject(conversation);
   });
   applicationIpc.handle('projects:inspect', async (_event, path) => {
     if (typeof path !== 'string' || !isAbsolute(path) || !(await lstat(path).catch(() => null))?.isDirectory()) {

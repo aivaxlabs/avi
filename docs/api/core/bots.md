@@ -2,7 +2,7 @@
 
 The bots namespace delegates all state changes to BotManager, preserving scheduling, runtime markers, folders, and thread ownership.
 
-Create and update accept `description`, a profile summary of up to two lines and 160 characters. Snapshots return `''` for bots without a description. Omit it to preserve the current value or pass `''` to clear it. This does not change the bot’s instructions.
+Create and update accept `description`, a profile summary of up to two lines and 160 characters. Snapshots return `''` for bots without a description. Omit it to preserve the current value or pass `''` to clear it. This does not change the bot’s instructions. Each bot’s main thread automatically receives the `name`, optional `description`, `conversationId` (thread ID) and scheduling availability (`enabled` or `sleeping`) of other enabled bots in its model context. Disabled bots are excluded. This does not add fields to Core snapshots.
 
 The model-callable `send_user_message` accepts optional `important: boolean` (default `false`) alongside `content`. An important message increments the bot's persisted `importantUnreadCount` and emits a desktop notification independently of completion-notification preferences. Viewing the conversation through Desktop, RPC, or a compatible client clears the counter.
 
@@ -58,7 +58,7 @@ bot.activity.list(): Promise<BotActivityEntry[]>
 bot.tools.register(tool): Disposable
 ```
 
-`activate()` uses BotManager's normal activation path. A waiting priority item runs first; otherwise the bot reviews its full scope. When it advances the conversation's history boundary, it clears the previous compaction summary and token counter; memory provides cross-activation continuity. It does not execute a custom plugin callback in place of the bot runtime. `update({ priorityAutoContinue })` controls whether a finished run continues with the next priority queue item. When the bot is working, `activate()` queues the explicit activation to start right after the current run.
+`activate()` uses BotManager's normal activation path, separately from prompts sent to the bot's thread (which queue by default for bot destinations and steer only when explicitly requested); the bot reviews its full scope. When it advances the conversation's history boundary, it clears the previous compaction summary and token counter; memory provides cross-activation continuity. It does not execute a custom plugin callback in place of the bot runtime. When the bot is working, `activate()` waits once in memory and starts right after the current run.
 
 ## Activity
 

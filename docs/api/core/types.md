@@ -226,8 +226,6 @@ interface BotSnapshot {
   activeAssistantMessageId: string | null;
   /** Unread important bot messages; cleared when the conversation is viewed. */
   importantUnreadCount: number;
-  /** Continue with the next priority queue item after a finished run. */
-  priorityAutoContinue: boolean;
   /** Recover eligible routines missed during downtime; defaults to false. */
   /** Last run time per routine ID, keyed from routines.json. */
   routineRuns: Record<string, string>;

@@ -1,4 +1,4 @@
-import { ArrowLeft, FolderOpen, GripVertical, MoreHorizontal, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { ArrowLeft, FolderOpen, MoreHorizontal, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { parseCron } from '../../shared/cron.js';
@@ -470,130 +470,7 @@ function BotServers({ bot }) {
   );
 }
 
-const PRIORITY_KIND_LABELS = {
-  activation: 'Explicit activation',
-  mention: 'Mention',
-  subagent: 'Sub-agent report',
-  thread: 'Thread prompt',
-};
-
-function PriorityQueue({ bot, onRemovePriorityItem, onReorderPriorityQueue }) {
-  const [priorityDrag, setPriorityDrag] = useState(null);
-  const [priorityError, setPriorityError] = useState('');
-  const priorityQueue = bot.priorityQueue ?? [];
-  const waitingPriorityIds = priorityQueue.filter((item) => !item.claimed).map((item) => item.id);
-
-  async function changePriorityQueue(action) {
-    setPriorityError('');
-    try {
-      await action();
-    } catch (failure) {
-      setPriorityError(failure.message);
-    }
-  }
-
-  function movePriorityItem(fromIndex, toIndex) {
-    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || toIndex >= waitingPriorityIds.length) return;
-    const itemIds = [...waitingPriorityIds];
-    const [itemId] = itemIds.splice(fromIndex, 1);
-    itemIds.splice(toIndex, 0, itemId);
-    void changePriorityQueue(() => onReorderPriorityQueue(bot.id, itemIds));
-  }
-
-  return (
-    <div className="bot-settings-field">
-      <h3>Bot priority queue</h3>
-      {priorityQueue.length > 0 && <small>Removing or reordering items takes effect immediately.</small>}
-      {priorityQueue.length > 0 ? (
-        <ol className="bot-settings-work-queue">
-          {priorityQueue.map((item) => {
-            const waitingIndex = waitingPriorityIds.indexOf(item.id);
-            const label = item.title || PRIORITY_KIND_LABELS[item.kind] || item.kind;
-            return (
-              <li
-                key={item.id}
-                className={classNames(
-                  'bot-settings-work-queue-item',
-                  'bot-settings-priority-item',
-                  priorityDrag?.id === item.id && 'dragging',
-                  priorityDrag?.overId === item.id && (priorityDrag.after ? 'drop-after' : 'drop-before'),
-                )}
-                onDragOver={(event) => {
-                  if (!priorityDrag || priorityDrag.id === item.id || item.claimed) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const after = event.clientY > rect.top + rect.height / 2;
-                  if (priorityDrag.overId !== item.id || priorityDrag.after !== after) {
-                    setPriorityDrag({ ...priorityDrag, overId: item.id, after });
-                  }
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (!priorityDrag || priorityDrag.id === item.id || item.claimed) return;
-                  const fromIndex = waitingPriorityIds.indexOf(priorityDrag.id);
-                  const targetIndex = waitingIndex + (priorityDrag.after ? 1 : 0);
-                  movePriorityItem(fromIndex, fromIndex < targetIndex ? targetIndex - 1 : targetIndex);
-                  setPriorityDrag(null);
-                }}
-              >
-                <button
-                  className="bot-settings-work-queue-grip"
-                  type="button"
-                  draggable={!item.claimed}
-                  disabled={item.claimed}
-                  title="Drag or use the arrow keys to reorder"
-                  aria-label={`Reorder priority item ${label}`}
-                  onKeyDown={(event) => {
-                    if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
-                    event.preventDefault();
-                    movePriorityItem(waitingIndex, waitingIndex + (event.key === 'ArrowUp' ? -1 : 1));
-                  }}
-                  onDragStart={(event) => {
-                    const row = event.currentTarget.closest('li');
-                    event.dataTransfer.effectAllowed = 'move';
-                    event.dataTransfer.setData('text/plain', item.id);
-                    event.dataTransfer.setDragImage(row, 16, 16);
-                    setPriorityDrag({ id: item.id, overId: null, after: false });
-                  }}
-                  onDragEnd={() => setPriorityDrag(null)}
-                >
-                  <GripVertical size={14} aria-hidden="true" />
-                </button>
-                <span className="bot-settings-work-queue-index" aria-hidden="true">
-                  {item.claimed ? '•' : waitingIndex + 1}
-                </span>
-                <span className="bot-settings-priority-item-content">
-                  <strong title={label}>{label}</strong>
-                  <small>
-                    {item.claimed
-                      ? 'Starting now'
-                      : `${PRIORITY_KIND_LABELS[item.kind] ?? item.kind}${item.messageCount > 1 ? ` · ${item.messageCount} messages` : ''}`}
-                  </small>
-                </span>
-                <button
-                  className="bot-settings-work-queue-remove"
-                  type="button"
-                  disabled={item.claimed}
-                  title="Remove from queue"
-                  aria-label={`Remove priority item ${label}`}
-                  onClick={() => changePriorityQueue(() => onRemovePriorityItem?.(bot.id, item.id))}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      ) : (
-        <p className="bot-settings-work-queue-empty">No pending priority items.</p>
-      )}
-      {priorityError && <p className="bot-settings-error" role="alert">{priorityError}</p>}
-    </div>
-  );
-}
-
-function Advanced({ bot, draft, update, onRemovePriorityItem, onReorderPriorityQueue, onOpenDirectory, onClearThread, onFullReset, runAction, onClose }) {
+function Advanced({ bot, draft, update, onOpenDirectory, onClearThread, onFullReset, runAction, onClose }) {
   function resetBot() {
     const fileScope = bot.workingFolder
       ? 'Project files outside the bot directory stay intact.'
@@ -611,13 +488,6 @@ function Advanced({ bot, draft, update, onRemovePriorityItem, onReorderPriorityQ
         <span>Context size</span>
         <input className="input" type="number" min={1000} step={1000} value={draft.contextSize} placeholder="Model default"
           onChange={(event) => update({ contextSize: event.target.value })} />
-      </label>
-      <PriorityQueue bot={bot} onRemovePriorityItem={onRemovePriorityItem} onReorderPriorityQueue={onReorderPriorityQueue} />
-      <label className="settings-field">
-        <span>Continue with priority items</span>
-        <small>When off, queued items wait for the next activation.</small>
-        <input type="checkbox" className="toggle" checked={draft.priorityAutoContinue}
-          onChange={(event) => update({ priorityAutoContinue: event.target.checked })} />
       </label>
       <div className="bot-settings-actions">
         <button className="button" type="button" disabled={!bot.resolvedDataFolder} onClick={() => runAction(() => onOpenDirectory(bot.resolvedDataFolder))}>
@@ -681,7 +551,6 @@ export function BotSettingsDialog({
     windowDays: bot?.activationWindow?.days ?? [],
     windowStart: minuteToTimeString(bot?.activationWindow?.startMinute),
     windowEnd: minuteToTimeString(bot?.activationWindow?.endMinute),
-    priorityAutoContinue: bot?.priorityAutoContinue !== false,
   }));
   if (!bot) return null;
   const hasErrors = Boolean(bot.routinesErrors?.length);
@@ -734,7 +603,6 @@ export function BotSettingsDialog({
         startMinute: timeStringToMinute(draft.windowStart),
         endMinute: timeStringToMinute(draft.windowEnd),
       } : { days: [], startMinute: null, endMinute: null },
-      priorityAutoContinue: draft.priorityAutoContinue,
     });
     if (instructions !== originalInstructions) {
       await onSaveInstructions(bot.id, instructions, originalInstructions);

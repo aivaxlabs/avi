@@ -7341,6 +7341,52 @@ body.panel-resizing * {
         animation: none;
     }
 }
+/* components\button.xcss */
+button {
+    border: 0;
+    border-radius: 9999px;
+    padding: 4px 10px;
+}
+
+button svg {
+    display: inline-block;
+    margin: 0 4px;
+}
+
+.icon-button, .round-button, .recent-filter-button, .user-message-action, .favorite-button, .sidebar-toggle, .attachment-chip button {
+    border-radius: 9999px;
+    padding: 0;
+}
+
+.icon-button, .round-button {
+    display: inline-grid;
+    place-items: center;
+    color: var(--text-2);
+    background: var(--background-2);
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+}
+
+.icon-button {
+    width: 34px;
+    height: 34px;
+}
+
+.icon-button.tiny {
+    width: 26px;
+    height: 26px;
+    background: transparent;
+    border: 0;
+}
+
+.icon-button:hover, .round-button:hover, .model-pill:hover, .message-actions button:hover, .continuations button:hover {
+    background: var(--item-hover);
+}
+
+.primary-mini {
+    color: var(--text-5) !important;
+    background: var(--background-5) !important;
+}
 /* components\markdown.xcss */
 .markdown-body {
     min-width: 0;
@@ -7579,52 +7625,6 @@ body.panel-resizing * {
     .markdown-body .file-reference-link {
         transition: none;
     }
-}
-/* components\button.xcss */
-button {
-    border: 0;
-    border-radius: 9999px;
-    padding: 4px 10px;
-}
-
-button svg {
-    display: inline-block;
-    margin: 0 4px;
-}
-
-.icon-button, .round-button, .recent-filter-button, .user-message-action, .favorite-button, .sidebar-toggle, .attachment-chip button {
-    border-radius: 9999px;
-    padding: 0;
-}
-
-.icon-button, .round-button {
-    display: inline-grid;
-    place-items: center;
-    color: var(--text-2);
-    background: var(--background-2);
-    border: 1px solid var(--border-color);
-    border-radius: 999px;
-}
-
-.icon-button {
-    width: 34px;
-    height: 34px;
-}
-
-.icon-button.tiny {
-    width: 26px;
-    height: 26px;
-    background: transparent;
-    border: 0;
-}
-
-.icon-button:hover, .round-button:hover, .model-pill:hover, .message-actions button:hover, .continuations button:hover {
-    background: var(--item-hover);
-}
-
-.primary-mini {
-    color: var(--text-5) !important;
-    background: var(--background-5) !important;
 }
 /* components\bots.xcss */
 .bot-settings-page .bot-activation-days {
@@ -8384,164 +8384,6 @@ button svg {
     margin-right: auto;
     max-height: 15vh;
     overflow-y: auto;
-}
-
-.bot-settings-work-queue {
-    display: grid;
-    margin: 0;
-    padding: 4px;
-    list-style: none;
-    background: var(--background-1);
-    border: 1px solid var(--border-color);
-    border-radius: 10px;
-}
-
-.bot-settings-work-queue-item {
-    position: relative;
-    display: grid;
-    grid-template-columns: 22px 18px minmax(0, 1fr) 28px;
-    gap: 6px;
-    align-items: start;
-    padding: 6px;
-    border-radius: 8px;
-    transition: background 160ms var(--base-transition),
-    opacity 160ms var(--base-transition);
-}
-
-.bot-settings-work-queue-item + .bot-settings-work-queue-item {
-    border-top: 1px solid var(--border-color);
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
-}
-
-.bot-settings-work-queue-item:hover, .bot-settings-work-queue-item:focus-within {
-    background: var(--item-hover);
-}
-
-.bot-settings-work-queue-item:hover > button.bot-settings-work-queue-grip, .bot-settings-work-queue-item:focus-within > button.bot-settings-work-queue-grip, .bot-settings-work-queue-item:hover > button.bot-settings-work-queue-remove, .bot-settings-work-queue-item:focus-within > button.bot-settings-work-queue-remove {
-    opacity: 1;
-}
-
-.bot-settings-work-queue-item.dragging {
-    opacity: .45;
-}
-
-.bot-settings-work-queue-item.drop-before::before, .bot-settings-work-queue-item.drop-after::after {
-    content: "";
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    height: 2px;
-    background: var(--control-accent);
-    border-radius: 2px;
-    pointer-events: none;
-}
-
-.bot-settings-work-queue-item.drop-before::before {
-    top: -1px;
-}
-
-.bot-settings-work-queue-item.drop-after::after {
-    bottom: -1px;
-}
-
-.bot-settings-work-queue-item > textarea.input:not([readonly]) {
-    min-height: var(--control-height);
-    max-height: 240px;
-    padding-block: 5px;
-    field-sizing: content;
-    resize: none;
-    line-height: 18px;
-}
-
-.bot-settings-work-queue-item > .bot-settings-work-queue-index {
-    height: var(--control-height);
-    display: grid;
-    place-items: center;
-    color: var(--text-4);
-    font-size: var(--font-xs);
-    font-variant-numeric: tabular-nums;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-grip, .bot-settings-work-queue-item > button.bot-settings-work-queue-remove {
-    width: 22px;
-    height: var(--control-height);
-    min-height: 0;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    color: var(--text-3);
-    background: transparent;
-    border: 0;
-    border-radius: 6px;
-    opacity: .5;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-grip > svg, .bot-settings-work-queue-item > button.bot-settings-work-queue-remove > svg {
-    margin: 0;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-grip:hover, .bot-settings-work-queue-item > button.bot-settings-work-queue-remove:hover, .bot-settings-work-queue-item > button.bot-settings-work-queue-grip:focus-visible, .bot-settings-work-queue-item > button.bot-settings-work-queue-remove:focus-visible {
-    color: var(--text-1);
-    background: var(--item-active);
-    opacity: 1;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-grip:focus-visible, .bot-settings-work-queue-item > button.bot-settings-work-queue-remove:focus-visible {
-    outline: 2px solid var(--control-focus-ring);
-    outline-offset: 1px;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-grip {
-    cursor: grab;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-grip:active {
-    cursor: grabbing;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-remove {
-    width: 28px;
-}
-
-.bot-settings-work-queue-item > button.bot-settings-work-queue-remove:hover, .bot-settings-work-queue-item > button.bot-settings-work-queue-remove:focus-visible {
-    color: var(--danger-color);
-}
-
-.bot-settings-priority-item > .bot-settings-priority-item-content {
-    min-width: 0;
-    min-height: var(--control-height);
-    display: grid;
-    align-content: center;
-    gap: 2px;
-}
-
-.bot-settings-priority-item > .bot-settings-priority-item-content > strong {
-    overflow: hidden;
-    color: var(--text-1);
-    font-size: var(--font-sm);
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.bot-settings-priority-item > .bot-settings-priority-item-content > small {
-    color: var(--text-3);
-    font-size: var(--font-xs);
-}
-
-.bot-settings-priority-item > button:disabled {
-    visibility: hidden;
-}
-
-.bot-settings-work-queue-empty {
-    margin: 0;
-    padding: 14px;
-    color: var(--text-4);
-    background: var(--background-1);
-    border: 1px dashed var(--border-color);
-    border-radius: 10px;
-    font-size: var(--font-sm);
 }
 
 .bot-settings-dialog .bot-settings-mcp-scope {
@@ -18832,6 +18674,16 @@ input:not([type="checkbox"]):not([type="radio"]), textarea:not([readonly]), sele
     pointer-events: auto;
 }
 
+.sidebar .conversation-item[data-conversation-id] > .icon-button:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+    outline: 2px solid var(--control-focus-ring);
+}
+
+.sidebar .conversation-item[data-conversation-id]:has( > .icon-button:focus-visible) > .conversation-age {
+    opacity: 0;
+}
+
 .sidebar .conversation-item:hover .conversation-age, .sidebar .conversation-item.menu-open .conversation-age {
     opacity: 0;
 }
@@ -19137,6 +18989,45 @@ input:not([type="checkbox"]):not([type="radio"]), textarea:not([readonly]), sele
 .sidebar .conversation-main {
     padding: 6px 10px;
     padding-left: 29px;
+}
+
+.move-chat-dialog > form > .workspace-dialog-body {
+    padding-bottom: 4px;
+    overflow-wrap: anywhere;
+    font-size: var(--font-sm);
+}
+
+.move-chat-dialog > form > .workspace-dialog-body .move-chat-name {
+    font-weight: 500;
+    font-size: var(--font-md);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.move-chat-dialog > form > .workspace-dialog-body > label {
+    margin-top: 14px;
+}
+
+.move-chat-dialog > form > .workspace-dialog-body > label > .select {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.move-chat-dialog > form > .workspace-dialog-body > label > .select option {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.move-chat-dialog > form > .workspace-dialog-body > [role="alert"] {
+    margin: 10px 0 0;
+    color: var(--danger-color);
+}
+
+.move-chat-dialog > form > .workspace-dialog-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
 }
 
 .conversation-tooltip {

@@ -49,13 +49,17 @@ import { formatCrossMessage } from '../tools/shared.js';
 import {
   partitionPendingItems,
   orderPendingItems,
+  sameDirectoryBatch,
   pendingModelChanges,
   pendingOrder,
   persistPendingOrder,
   queueOrderEvent,
 } from './queue-order.js';
+import { setDirectory, validateThreadDirectory } from '../tools/quick-chat.js';
 
 export const messagingMethods = {
+  setDirectory,
+
   async forwardSubagentResult(message, permissionMode = 'approve_for_me') {
     const subagent = message ? getConversation(message.conversationId) : null;
     if (
@@ -86,18 +90,6 @@ export const messagingMethods = {
       content,
       '</subagent_report>',
     ].join('\n');
-
-    // An idle bot must go through activation admission (enabled state, Snooze, concurrency).
-    if (parentBot && !this.runs.has(parent.id)) {
-      this.getBotManager()?.enqueueThreadMessage(parent.id, {
-        sourceConversationId: subagent.id,
-        kind: 'subagent',
-        title: `Sub-agent report from ${subagent.title}`,
-        text,
-        sourceMessageId: message.id,
-      });
-      return;
-    }
 
     try {
       await this.send({
@@ -176,22 +168,11 @@ export const messagingMethods = {
         mention: 'true',
       }, [`${author} mentioned you in this message${location ? ` (${location})` : ''}:`, '', content]);
       try {
-        if (bot) {
-          this.getBotManager()?.enqueueThreadMessage(conversation.id, {
-            sourceConversationId: source.id,
-            kind: 'mention',
-            title: `Mention from ${sourceBot?.name ?? (source.title || source.id)}`,
-            text,
-            sourceMessageId: messageId,
-          });
-          continue;
-        }
         await this.send({
           conversationId: conversation.id,
-          model: conversation.model,
-          reasoningEffort: null,
-          // Matches chat_send_prompt: threads reached by a bot run unattended.
-          permissionMode: source.isBot && permissionMode !== 'read_only' ? 'full_access' : permissionMode,
+          model: bot?.model ?? conversation.model,
+          reasoningEffort: bot?.reasoningEffort ?? null,
+          permissionMode: bot?.permissionMode ?? (source.isBot && permissionMode !== 'read_only' ? 'full_access' : permissionMode),
           text,
           fromAgent: true,
           project: { path: conversation.projectPath },
@@ -250,6 +231,7 @@ export const messagingMethods = {
     queuePriority = false,
     userInitiated = false,
     project = {},
+    changeDirectory = false,
     messageId = null,
     semaphoreResumeToken = null,
     replacementSendToken = null,
@@ -285,6 +267,10 @@ export const messagingMethods = {
     if (!text && attachments.length === 0) {
       throw new Error('Write a message or attach a file.');
     }
+    let directoryChange = null;
+    if (changeDirectory === true) {
+      directoryChange = { to: await validateThreadDirectory(conversationId, project?.path) };
+    }
     const conversation = ensureConversation(
       conversationId,
       model,
@@ -311,6 +297,7 @@ export const messagingMethods = {
     if (delayMinutes !== null) {
       const message = this.createUserMessage({
         messageId: normalizedMessageId,
+        directoryChange,
         conversationId: conversation.id,
         model,
         reasoningEffort,
@@ -362,6 +349,7 @@ export const messagingMethods = {
     if (this.semaphores.waitSnapshot(conversation.id) && !resumingSemaphore) {
       const queued = this.createUserMessage({
         messageId: normalizedMessageId,
+        directoryChange,
         conversationId: conversation.id,
         model,
         reasoningEffort,
@@ -402,6 +390,7 @@ export const messagingMethods = {
       if (focusedBotMessage || supersedesPendingInput) steer = true;
       const queued = this.createUserMessage({
         messageId: normalizedMessageId,
+        directoryChange,
         conversationId: conversation.id,
         model,
         reasoningEffort,
@@ -462,6 +451,7 @@ export const messagingMethods = {
       : null;
     const userMessage = this.createUserMessage({
       messageId: normalizedMessageId,
+      directoryChange,
       conversationId: conversation.id,
       model,
       reasoningEffort,
@@ -949,7 +939,7 @@ export const messagingMethods = {
       : orderedItems.findIndex((item, index) => item.model !== items[index].model);
     if (!run && (promotedItem || dispatchNext)) {
       if (changedIndex >= 0) this.persistQueueChange(conversationId, orderedItems, changedIndex);
-      const batch = dispatchNext && pending.steer.length ? pending.steer : [orderedItems[0]];
+      const batch = dispatchNext && pending.steer.length ? sameDirectoryBatch(pending.steer) : [orderedItems[0]];
       const remaining = orderedItems.slice(batch.length);
       const order = this.dispatchPendingBatch(conversation, batch, remaining);
       return {
@@ -1180,9 +1170,11 @@ export const messagingMethods = {
     attachments,
     status,
     deliverAt = null,
+    directoryChange = null,
   }) {
     const message = insertMessage({
       deliverAt,
+      directoryChange,
       ...(messageId ? { id: messageId } : {}),
       conversationId,
       role: 'user',

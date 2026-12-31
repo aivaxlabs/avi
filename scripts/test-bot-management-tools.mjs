@@ -91,14 +91,6 @@ try {
     chatRunner,
     models: [model],
   };
-  // Delivers the next waiting priority item through a regular priority activation.
-  const deliverPriority = async (botId) => {
-    const before = activationRequests.length;
-    assert.equal(await botManager.activateBot(botId, { chained: true, admitted: true, force: true }), true);
-    assert.equal(activationRequests.length, before + 1);
-    chatRunner.runs.clear();
-    return activationRequests.at(-1);
-  };
   const tool = (name) => {
     const result = CLIENT_TOOLS.find((item) => item.name === name);
     assert.ok(result, `${name} must be registered`);
@@ -256,6 +248,8 @@ try {
   assert.equal(listedBot.workThreads.length, 1);
   assert.equal(listedBot.workThreads[0].id, workThreadId);
   assert.equal(listedBot.workThreads[0].running, false);
+  assert.equal(listedBot.priorityQueue, undefined, 'the retired priority queue is not exposed in bot snapshots');
+  assert.equal(listedBot.priorityAutoContinue, undefined, 'priorityAutoContinue is not exposed in bot snapshots');
 
   const activated = await tool('bots_activate').execute({ id: created.bot.id }, context);
   assert.deepEqual(activated, {
@@ -269,7 +263,7 @@ try {
   assert.match(
     activationRequests[0].text,
     /<bot-activation[^>]*kind="review"/,
-    'explicit activation without priority work reviews the bot\'s full scope',
+    'explicit activation reviews the bot\'s full scope',
   );
   assert.doesNotMatch(activationRequests[0].text, /<focus-task>/, 'the retired work queue focus is gone');
   assert.deepEqual(getBot(created.bot.id).routineRuns, {}, 'explicit activation does not record routine runs');
@@ -355,49 +349,22 @@ try {
     'Never acquire semaphore permits for this bot',
   ]) assert.ok(botInstructions.includes(instruction), `Missing bot instruction: ${instruction}`);
 
-  chatRunner.runs.set(created.bot.conversationId, {});
-  botManager.enqueuePriorityWork(getBot(created.bot.id), {
-    sourceKey: 'thread:release-followup',
-    kind: 'thread',
-    title: 'Current release & follow-up',
-    text: 'Ship it.',
-  });
-  chatRunner.runs.delete(created.bot.conversationId);
-  const flowchartBot = { ...getBot(created.bot.id), enabled: true };
-  assert.equal(botManager.selectActivation(flowchartBot).kind, 'priority', 'priority work is selected first');
-  assert.equal(
-    botManager.selectActivation({ ...flowchartBot, status: 'paused' }).kind,
-    'priority',
-    'a paused bot still lets the priority queue run',
-  );
-  const explicitActivation = await tool('bots_activate').execute({ id: created.bot.id }, context);
-  assert.equal(explicitActivation.activated, true);
-  chatRunner.runs.clear();
-  const priorityActivation = activationRequests[2];
-  assert.match(
-    priorityActivation.text,
-    /kind="priority"/,
-    'an explicit activation selects waiting priority work first',
-  );
-  assert.doesNotMatch(priorityActivation.text, /<focus-task>/);
-  assert.match(priorityActivation.text, /title="Current release &amp; follow-up"/);
-  assert.match(priorityActivation.text, /Ship it\./);
-  assert.equal(database.listBotPriorityItems(created.bot.id).length, 0, 'delivered items leave the queue');
-  assert.deepEqual(getBot(created.bot.id).routineRuns, {}, 'priority activations do not record routine runs');
   activationRequests.length = 0;
 
-  const noPriority = await tool('bots_activate').execute({ id: created.bot.id }, context);
-  assert.deepEqual(noPriority, {
+  const manualActivation = await tool('bots_activate').execute({ id: created.bot.id }, context);
+  assert.deepEqual(manualActivation, {
     id: created.bot.id,
     activated: true,
     status: 'started',
   });
-  assert.equal(activationRequests.length, 1, 'activation without priority work still runs');
+  assert.equal(activationRequests.length, 1, 'manual activation is separate from thread prompts and still runs');
   assert.match(
     activationRequests[0].text,
     /kind="review"/,
-    'activation without priority work reviews the bot\'s full scope',
+    'manual activation reviews the bot\'s full scope',
   );
+  assert.doesNotMatch(activationRequests[0].text, /kind="priority"/, 'the retired priority queue is gone');
+  assert.deepEqual(getBot(created.bot.id).routineRuns, {}, 'manual activations do not record routine runs');
 
   chatRunner.runs.set(created.bot.conversationId, {});
   const duplicate = await tool('bots_activate').execute({ id: created.bot.id }, context);
@@ -405,7 +372,7 @@ try {
   assert.equal(duplicate.status, 'queued_next');
   assert.equal(activationRequests.length, 1, 'explicit activation must not start duplicate runs');
   chatRunner.runs.clear();
-  await botManager.continueQueues();
+  await botManager.drainActivationQueue();
   assert.equal(activationRequests.length, 2, 'the queued explicit activation runs after the current run');
   assert.match(activationRequests.at(-1).text, /kind="review"/);
   chatRunner.runs.clear();

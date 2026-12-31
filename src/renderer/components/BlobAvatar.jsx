@@ -78,6 +78,11 @@ export function BlobAvatar({
       });
     };
 
+    if (fps === 0) {
+      draw(0);
+      return undefined;
+    }
+
     draw(performance.now() / 1000);
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !svgRef.current) return undefined;
     if (followPointer) trackPointer();

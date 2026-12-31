@@ -33,7 +33,7 @@ The same tools are available through Remote control MCP, `/commands/<tool>`, RPC
 
 ## Bots
 
-Bots have their own routines (`routines.json` in the bot data folder) and priority queue. **Do not use recurring jobs to activate, wake, or otherwise control bots**: add or change a routine in the bot's `routines.json` instead. A one-off scheduled task that calls `bots_activate` or messages a bot at a specific moment is acceptable.
+Bots have their own routines (`routines.json` in the bot data folder), admitted FIFO. Prompts to a bot's thread use `chat_send_prompt` (queue by default for bot destinations, steer only explicitly), separate from manual `bots_activate`. **Do not use recurring jobs to activate, wake, or otherwise control bots**: add or change a routine in the bot's `routines.json` instead. A one-off scheduled task that calls `bots_activate` or messages a bot at a specific moment is acceptable.
 
 ## Creation sequence
 

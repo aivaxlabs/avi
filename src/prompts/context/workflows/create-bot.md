@@ -16,13 +16,13 @@ Create the smallest bot configuration that can reliably own the requested respon
 6. **Create the bot.** Call `bots_create` with the agreed configuration and, when available, the initial `instructions`, `memory`, and `routines` fields. Those fields are validated and written to the new bot's isolated data folder before the bot is registered; omit a field to keep its default. Use an absolute working folder when the bot manages a project; omit it only when a dedicated isolated bot folder is appropriate.
 7. **Add or revise files when needed.** If the bot already exists or you need to change files later, write `routines.json` in the bot's data folder (returned by `bots_list` as `dataFolder`) with a `version: 1` document; each routine needs a unique `id`, a short `name`, a five-field `cron`, and a `prompt`. Avi validates and reloads the file automatically. `bots_update` does not accept file contents.
 8. **Validate configuration.** Call `bots_list` and verify the returned bot ID, main thread, resolved folders, model, routines with their next run times, enabled state, and that `routinesErrors` is empty.
-9. **Activate when ready.** Call `bots_activate` for a first run when the user requested an immediately usable bot. This explicit activation ignores automatic scheduling rules, including a disabled state, but does not duplicate an already-running activation.
+9. **Activate when ready.** Call `bots_activate` for a first run when the user requested an immediately usable bot. This explicit activation is separate from `chat_send_prompt` to the bot's thread (queue by default for bot destinations, steer only explicitly), ignores automatic scheduling rules including a disabled state, and when the bot is already running waits once in memory instead of duplicating the run.
 10. **Report the result.** Provide the bot ID, main thread ID, working and data folders, model, routines, activation result, and any remaining setup or unverified behavior.
 
 ## Safety
 
 - `bots_delete` removes the bot conversation and requires the normal destructive-action approval path. Bot memory and Activity files remain on disk.
 - Do not let one autonomous bot create, edit, delete, or activate other bots. Bot-management tools are for normal and Quick Chat coordination.
-- Do not claim a first activation succeeded unless `bots_activate` returned `started`.
+- Do not claim a first activation succeeded unless `bots_activate` returned `started`; `queued_next` means it will start after the current run, not that it already ran.
 
 Use [the bot-management reference](../skills/agent-customization/references/bots.md) for field semantics and lifecycle constraints.

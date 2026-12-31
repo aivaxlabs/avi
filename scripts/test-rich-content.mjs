@@ -29,6 +29,34 @@ function renderMessage(content) {
   return renderToStaticMarkup(createElement(MentionContext, { value }, message));
 }
 
+function renderCrossMessage(attributes) {
+  const message = createElement(Message, {
+    message: {
+      id: 'incoming',
+      role: 'user',
+      fromAgent: true,
+      attachments: [],
+      content: `<cross-message ${attributes}>Review complete</cross-message>`,
+    },
+  });
+  const bots = [{ id: 'reviewer', conversationId: 'bot-thread', name: 'Reviewer' }];
+  return renderToStaticMarkup(createElement(MentionContext, { value: { bots } }, message));
+}
+
+const botMessage = renderCrossMessage('from_thread_id="bot-thread" from_role="bot" from_name="Old title"');
+assert.match(botMessage, /Message from bot Reviewer/);
+assert.match(botMessage, /blob-avatar/);
+assert.doesNotMatch(botMessage, /From thread/);
+
+const botMention = renderCrossMessage('from_thread_id="deleted" from_role="bot" from_name="Ops" mention="true"');
+assert.match(botMention, /Mentioned you/);
+assert.match(botMention, />Ops</);
+assert.doesNotMatch(botMention, /blob-avatar/);
+
+const threadMessage = renderCrossMessage('from_thread_id="other" from_name="Reviewer"');
+assert.match(threadMessage, /From thread/);
+assert.doesNotMatch(threadMessage, /blob-avatar/);
+
 for (const content of [
   '[Local file](file:///C:/My%20Files/example.txt)',
   ':fileref{path="C:/My Files/example.txt"}',

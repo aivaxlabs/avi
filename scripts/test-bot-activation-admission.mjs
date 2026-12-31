@@ -107,23 +107,21 @@ try {
   assert.deepEqual(await manager.activateBot(bots[2].id, { force: true }), { queued: true, reason: 'working' });
   assert.equal(requests.length, requestsBeforeBusy);
   assert.equal(manager.describeBots()[2].scheduleState, 'working');
-  assert.equal(database.listBotPriorityItems(bots[2].id).filter((item) => item.kind === 'activation').length, 1);
+  assert.equal(manager.activationQueue.get(bots[2].id)?.force, true);
   manager.chatRunner.runs.delete(nestedWorker.id);
   manager.chatRunner.semaphores = {
     waitSnapshot: (conversationId) => (conversationId === bots[2].conversationId ? { position: 1 } : null),
   };
   assert.deepEqual(await manager.activateBot(bots[2].id, { force: true }), { queued: true, reason: 'working' });
   assert.equal(requests.length, requestsBeforeBusy);
-  assert.equal(
-    database.listBotPriorityItems(bots[2].id).filter((item) => item.kind === 'activation').length,
-    1,
-    'repeated explicit activations merge into one next item',
-  );
+  await manager.drainActivationQueue();
+  assert.equal(requests.length, requestsBeforeBusy, 'manual activation still waits for the semaphore');
   delete manager.chatRunner.semaphores;
   await manager.drainActivationQueue();
   assert.equal(requests.length, requestsBeforeBusy + 1, 'queued explicit activation starts once the bot is free');
   assert.equal(requests.at(-1).conversationId, bots[2].conversationId);
-  assert.equal(database.listBotPriorityItems(bots[2].id).length, 0);
+  assert.match(requests.at(-1).text, /kind="review"/);
+  assert.equal(manager.activationQueue.has(bots[2].id), false);
   manager.chatRunner.runs.delete(bots[2].conversationId);
 
   const lostThreadId = database.getBot(bots[1].id).conversationId;

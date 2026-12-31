@@ -70,8 +70,6 @@ const GLOBAL_RPC_METHODS = new Set([
   'bots:save-routines',
   'bots:save-instructions',
   'bots:delete',
-  'bots:remove-priority-item',
-  'bots:reorder-priority-queue',
   'bots:clear-thread',
   'bots:full-reset',
   'bots:activate',
@@ -943,6 +941,12 @@ export class RemoteMcpServer {
       assertRemoteUploadSizes(next.attachments);
     }
     if (method === 'side-chats:create') return { ...next, parentConversationId: conversationId };
+    if (
+      (['chat:send', 'goals:start'].includes(method) && next.changeDirectory === true)
+      || (method === 'composer-state:save' && next.destinationPath !== undefined)
+    ) {
+      throw new Error('Use Avi Desktop to move a thread.');
+    }
     if (method === 'chat:send' && next.goalId !== undefined && next.goalId !== null) {
       throw new Error('Set workMode to goal or use goals:start instead of supplying goalId.');
     }

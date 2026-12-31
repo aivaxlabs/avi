@@ -5,10 +5,7 @@ import { availableParallelism } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import {
-  claimBotPriorityItem,
-  clearBotPriorityQueue,
   clearConversationMessages,
-  completeBotPriorityItem,
   createBot,
   createConversation,
   deleteBot,
@@ -27,16 +24,10 @@ import {
   getRecentTurnMessages,
   getMessage,
   getMessages,
-  enqueueBotPriorityItem,
   incrementBotImportantUnread,
   listAllConversations,
-  listBotPriorityItems,
   listBots,
   listModelRouters,
-  releaseBotPriorityItem,
-  releaseStaleBotPriorityClaims,
-  removeBotPriorityItem,
-  reorderBotPriorityQueue,
   setBotConversation,
   setBotRoutineSchedule,
   setBotSchedulerSnoozeUntil,
@@ -177,7 +168,6 @@ export class BotManager {
     this.timer = null;
     this.activating = new Map();
     this.activationQueue = new Map();
-    this.continueAfterRun = new Set();
     this.botSnoozeUntilRestart = new Set();
     this.schedulerSnoozeUntil = getBotSchedulerSnoozeUntil();
     this.schedulerSnoozeUntilRestart = false;
@@ -193,7 +183,6 @@ export class BotManager {
 
   async start() {
     if (this.timer) return;
-    releaseStaleBotPriorityClaims();
     await this.migrateLegacyBots();
     for (const bot of listBots()) {
       await this.getBotFiles(bot);
@@ -219,7 +208,6 @@ export class BotManager {
     this.timer = null;
     this.cancelProactiveRound();
     this.activationQueue.clear();
-    this.continueAfterRun.clear();
     this.activating.clear();
     for (const dispose of this.botFileWatchers.values()) dispose();
     this.botFileWatchers.clear();
@@ -530,14 +518,19 @@ export class BotManager {
   getBotSnooze(botId, now = Date.now()) {
     const bot = getBot(botId);
     if (!bot) throw new Error('Bot not found.');
-    if (this.botSnoozeUntilRestart.has(botId)) {
+    const snooze = this.describeBotSnooze(bot, now);
+    if (!snooze.active && bot.snoozeUntil) updateBotScheduler(botId, { snoozeUntil: 'clear' });
+    return snooze;
+  }
+
+  describeBotSnooze(bot, now) {
+    if (this.botSnoozeUntilRestart.has(bot.id)) {
       return { active: true, mode: 'until-restart', until: null };
     }
     const until = new Date(bot.snoozeUntil ?? '').getTime();
     if (Number.isFinite(until) && until > now) {
       return { active: true, mode: 'until', until: bot.snoozeUntil };
     }
-    if (bot.snoozeUntil) updateBotScheduler(botId, { snoozeUntil: 'clear' });
     return { active: false, mode: null, until: null };
   }
 
@@ -583,7 +576,6 @@ export class BotManager {
     const bot = getBotByConversation(conversationId);
     if (!bot || bot.activeAssistantMessageId !== assistantMessageId) return;
     updateBotScheduler(bot.id, { activeAssistantMessageId: null });
-    if (!getMessage(assistantMessageId)?.stoppedByUser) this.continueAfterRun.add(bot.id);
     this.broadcast('bots:updated');
   }
 
@@ -686,9 +678,21 @@ export class BotManager {
     this.sendEvent('bots:event', { type, ...payload });
   }
 
+  botScheduleState(bot, settings, now, snooze) {
+    if (!bot.enabled) return 'disabled';
+    if (!isWithinActivationWindow(settings.activationWindow, now) || !isWithinActivationWindow(bot.activationWindow, now)) {
+      return 'outside-window';
+    }
+    if (bot.status === 'paused' || snooze.active || this.getSchedulerSnooze(now.getTime()).active) return 'sleep';
+    return this.activationQueue.has(bot.id) ? 'queued' : 'active';
+  }
+
   describeBots(options) {
     const bots = listBots(options);
+    const settings = getBotSettings();
+    const now = new Date();
     return bots.map((bot) => {
+      const snooze = this.getBotSnooze(bot.id, now.getTime());
       const workingFolder = resolveBotWorkingFolder(bot);
       const files = this.botFiles.get(bot.id);
       const routines = this.getBotRoutines(bot);
@@ -696,14 +700,13 @@ export class BotManager {
         ...bot,
         legacy: undefined,
         instructions: files?.instructions ?? '',
-        effectiveExecutionMode: bot.executionMode ?? getBotSettings().executionMode,
+        effectiveExecutionMode: bot.executionMode ?? settings.executionMode,
         resolvedWorkingFolder: workingFolder,
         resolvedDataFolder: resolveBotDataFolder(bot),
         conversation: getConversation(bot.conversationId),
         running: Boolean(this.chatRunner?.runs?.has(bot.conversationId)),
-        snooze: this.getBotSnooze(bot.id),
+        snooze,
         queued: this.activationQueue.has(bot.id),
-        priorityQueue: this.describePriorityQueue(bot.id),
         routines: files
           ? routines.map((routine) => ({
             ...routine,
@@ -719,18 +722,7 @@ export class BotManager {
           : null,
         scheduleState: this.isBotBusy(bot)
           ? 'working'
-          : bot.enabled === false
-            ? 'disabled'
-            : !isWithinActivationWindow(getBotSettings().activationWindow, new Date())
-              || !isWithinActivationWindow(bot.activationWindow, new Date())
-              ? 'outside-window'
-              : this.getSchedulerSnooze().active || this.getBotSnooze(bot.id).active
-                ? 'sleep'
-                : bot.status === 'paused'
-                  ? 'sleep'
-                  : this.activationQueue.has(bot.id)
-                    ? 'queued'
-                    : 'active',
+          : this.botScheduleState(bot, settings, now, snooze),
         activationWindowDescription: describeActivationWindow(bot.activationWindow),
       };
     });
@@ -846,7 +838,6 @@ export class BotManager {
         executionMode: config?.executionMode ?? null,
         permissionMode: config?.permissionMode ?? 'approve_for_me',
         activationWindow: config?.activationWindow ?? {},
-        priorityAutoContinue: config?.priorityAutoContinue ?? true,
         enabled: config?.enabled ?? true,
       });
       await this.getBotFiles(bot);
@@ -1010,8 +1001,6 @@ export class BotManager {
       clearProactiveHistory: true,
     });
     setBotRoutineSchedule(bot.id, {});
-    clearBotPriorityQueue(bot.id);
-    this.continueAfterRun.delete(id);
     this.botSnoozeUntilRestart.delete(id);
     const conversation = clearConversationMessages(bot.conversationId, { resetState: true });
     clearBotImportantUnread(bot.conversationId);
@@ -1033,9 +1022,17 @@ export class BotManager {
     this.drainingActivations = true;
     let queued = true;
     try {
-      await this.continueQueues();
       queued = this.activationQueue.size > 0;
+      // Manual requests wait for their own bot, not for the scheduler's hours or capacity.
       for (const [botId, options] of this.activationQueue) {
+        if (!options.force) continue;
+        const bot = getBot(botId);
+        if (bot && (this.activating.has(botId) || this.isBotBusy(bot))) continue;
+        this.activationQueue.delete(botId);
+        if (bot) await this.activateBot(botId, options);
+      }
+      for (const [botId, options] of this.activationQueue) {
+        if (options.force) continue;
         const bot = getBot(botId);
         const now = new Date();
         const blocked = options.proactive
@@ -1147,7 +1144,6 @@ export class BotManager {
     }
     if (!files || files.instructionsError || files.routinesErrors.length) return 'invalid_files';
     if (this.isBotBusy(bot)) return 'busy';
-    if (listBotPriorityItems(bot.id).length) return 'priority';
     if (this.observeBotRoutines(bot, files.routines, now).due.length) return 'routine_due';
     if (proactive && getLatestMessage(bot.conversationId, { visibleOnly: true })?.id !== proactive.messageId) {
       return 'message_changed';
@@ -1247,126 +1243,24 @@ export class BotManager {
     }
   }
 
-  hasWaitingPriorityWork(botId) {
-    return listBotPriorityItems(botId).some((item) => !item.claimed && item.kind !== 'activation');
-  }
-
-  describePriorityQueue(botId) {
-    return listBotPriorityItems(botId).map(({ entries, ...item }) => ({
-      ...item,
-      messageCount: entries.length,
-    }));
-  }
-
-  enqueuePriorityWork(bot, { sourceKey, kind, title, text, attachments = [], sourceMessageId = null }) {
-    if (sourceMessageId && listBotPriorityItems(bot.id).some((item) => (
-      item.entries.some((entry) => entry.sourceMessageId === sourceMessageId)
-    ))) return null;
-    const item = enqueueBotPriorityItem({
-      botId: bot.id,
-      sourceKey,
-      kind,
-      title,
-      entry: {
-        text,
-        attachments,
-        ...(sourceMessageId ? { sourceMessageId } : {}),
-        receivedAt: new Date().toISOString(),
-      },
-    });
-    traceInfo('bots.priority-enqueued', { bot_id: bot.id, queue_item_id: item.id, kind });
-    this.broadcast('bots:updated');
-    return item;
-  }
-
-  enqueueThreadMessage(conversationId, { sourceConversationId, kind, title, text, sourceMessageId }) {
-    const bot = getBotByConversation(conversationId);
-    if (!bot) return null;
-    return this.enqueuePriorityWork(bot, {
-      sourceKey: `thread:${sourceConversationId}`,
-      kind,
-      title,
-      text,
-      sourceMessageId,
-    });
-  }
-
-  removePriorityItem(botId, itemId) {
-    if (!getBot(botId)) throw new Error('Bot not found.');
-    removeBotPriorityItem(botId, String(itemId ?? ''));
-    this.broadcast('bots:updated');
-    return this.describePriorityQueue(botId);
-  }
-
-  reorderPriorityQueue(botId, itemIds) {
-    if (!getBot(botId)) throw new Error('Bot not found.');
-    reorderBotPriorityQueue(botId, itemIds);
-    this.broadcast('bots:updated');
-    return this.describePriorityQueue(botId);
-  }
-
-  // Runs when bots become free: explicit activations start immediately and bypass admission;
-  // after a finished run, waiting priority items are admitted next when auto-continuation is on.
-  async continueQueues() {
-    for (const bot of listBots()) {
-      if (this.activating.has(bot.id) || this.isBotBusy(bot)) continue;
-      const waiting = listBotPriorityItems(bot.id).filter((item) => !item.claimed);
-      const continuing = this.continueAfterRun.delete(bot.id);
-      if (waiting.some((item) => item.kind === 'activation')) {
-        await this.activateBot(bot.id, { trigger: 'explicit', force: true, admitted: true });
-      } else if (
-        continuing
-        && bot.enabled
-        && bot.priorityAutoContinue
-        && waiting.length > 0
-        && !this.activationQueue.has(bot.id)
-      ) {
-        this.activationQueue.set(bot.id, { trigger: 'priority-continuation', chained: true });
-      }
-    }
-  }
-
-  selectActivation(bot, { chained = false, dueRoutines = null } = {}) {
-    const waiting = listBotPriorityItems(bot.id).filter((item) => !item.claimed);
-    const explicit = waiting.find((item) => item.kind === 'activation');
-    const priority = waiting.filter((item) => item.kind !== 'activation');
-    const due = dueRoutines ?? [];
-    if (chained) return priority[0] ? { kind: 'priority', item: priority[0] } : null;
-    // Priority work always outranks routines: a waiting priority item runs first and carries the
-    // due routines in the same activation. An explicit activation reviews the bot's full scope.
-    if (explicit) {
-      if (priority.length > 0) return { kind: 'priority', item: priority[0], explicit, dueRoutines: due };
-      return { kind: 'review', item: explicit, dueRoutines: due };
-    }
-    if (priority.length > 0) return { kind: 'priority', item: priority[0], dueRoutines: due };
-    return due.length > 0 ? { kind: 'routine', dueRoutines: due } : null;
-  }
-
   async activateBot(botId, {
     trigger = 'scheduler',
     force = false,
     admitted = false,
-    chained = false,
     dueRoutines = null,
     observedRoutines = false,
     proactive = null,
   } = {}) {
     const bot = this.ensureBotConversation(getBot(botId));
     if (!bot) throw new Error('Bot not found.');
-    if (force && !admitted) {
-      enqueueBotPriorityItem({
-        botId: bot.id,
-        sourceKey: 'activation',
-        kind: 'activation',
-        title: '',
-        front: true,
-      });
-      this.broadcast('bots:updated');
-    }
     if (!bot.enabled && !force) return null;
-    if (this.activating.has(bot.id)) return force ? { queued: true, reason: 'working' } : null;
-    if (this.isBotBusy(bot)) {
-      if (force) return { queued: true, reason: 'working' };
+    if (this.activating.has(bot.id) || this.isBotBusy(bot)) {
+      if (force) {
+        this.activationQueue.set(botId, { trigger: 'explicit', force: true });
+        this.broadcast('bots:updated');
+        return { queued: true, reason: 'working' };
+      }
+      if (this.activating.has(bot.id)) return null;
       const due = (dueRoutines ?? []).filter((entry) => !entry.recovered);
       const canQueueInChat = Boolean(
         this.chatRunner?.runs?.has(bot.conversationId)
@@ -1382,7 +1276,7 @@ export class BotManager {
       this.activationQueue.delete(botId);
     } else if (!admitted) {
       if (!this.activationQueue.has(botId)) {
-        this.activationQueue.set(botId, { trigger, chained, dueRoutines, observedRoutines });
+        this.activationQueue.set(botId, { trigger, dueRoutines, observedRoutines });
       }
       const request = this.activationQueue.get(botId);
       await this.drainActivationQueue();
@@ -1392,27 +1286,16 @@ export class BotManager {
     }
     const activation = {};
     this.activating.set(bot.id, activation);
-    let claimedItem = null;
-    let claimedExplicit = null;
     try {
       const folders = await ensureBotFolders(bot);
       if (proactive && this.rejectProactiveSuggestion(bot.id, proactive, new Date(), 'delivery')) return null;
-      const selection = proactive ? { kind: 'proactive' } : this.selectActivation(bot, { chained, dueRoutines });
-      if (!selection) return null;
-      if (selection.item) {
-        claimedItem = claimBotPriorityItem(selection.item.id, randomUUID());
-        if (!claimedItem) return null;
-      }
-      if (selection.explicit) {
-        claimedExplicit = claimBotPriorityItem(selection.explicit.id, randomUUID());
-      }
-      const due = (selection.dueRoutines ?? []).filter((entry) => selection.kind === 'routine' || !entry.recovered);
+      const kind = proactive ? 'proactive' : force ? 'review' : 'routine';
+      const due = kind === 'routine' ? dueRoutines ?? [] : [];
+      if (kind === 'routine' && !due.length) return null;
       const activationPrompt = [
-        `<bot-activation at="${new Date().toISOString()}" kind="${selection.kind}" trigger="${trigger}"${claimedItem
-          ? ` queue-item-id="${escapeMarkupText(claimedItem.id)}"`
-          : ''}>`,
+        `<bot-activation at="${new Date().toISOString()}" kind="${kind}" trigger="${trigger}">`,
       ];
-      if (selection.kind === 'routine') {
+      if (kind === 'routine') {
         for (const { routine, scheduledFor } of due) {
           activationPrompt.push(
             `<routine id="${escapeMarkupText(routine.id)}" name="${escapeMarkupText(routine.name).replaceAll('"', '&quot;')}" scheduled-for="${scheduledFor}">`,
@@ -1420,13 +1303,6 @@ export class BotManager {
             '</routine>',
           );
         }
-      }
-      if (selection.kind === 'priority') {
-        activationPrompt.push(
-          `<priority-item kind="${escapeMarkupText(claimedItem.kind)}" title="${escapeMarkupText(claimedItem.title).replaceAll('"', '&quot;')}">`,
-          ...claimedItem.entries.map((entry) => entry.text),
-          '</priority-item>',
-        );
       }
       if (proactive) {
         activationPrompt.push(`<proactive-suggestion>${escapeMarkupText(proactive.text)}</proactive-suggestion>`);
@@ -1447,12 +1323,10 @@ export class BotManager {
         reasoningEffort: bot.reasoningEffort,
         permissionMode: bot.permissionMode,
         text: activationPrompt.join('\n'),
-        attachments: (claimedItem?.entries ?? []).flatMap((entry) => entry.attachments ?? []),
         fromAgent: true,
         project: { path: folders.workingFolder },
       });
       if (proactive) traceInfo('bots.proactive-activated', { round_id: proactive.roundId, bot_id: bot.id });
-      if (claimedItem) completeBotPriorityItem(claimedItem.id);
       const activatedAt = new Date();
       const currentBot = getBot(bot.id);
       const routineRuns = { ...currentBot.routineRuns };
@@ -1472,9 +1346,8 @@ export class BotManager {
       traceInfo('bots.activated', {
         bot_id: bot.id,
         trigger,
-        kind: selection.kind,
+        kind,
         ...(due.length > 0 ? { routine_ids: due.map(({ routine }) => routine.id) } : {}),
-        ...(claimedItem ? { queue_item_id: claimedItem.id, queue_item_kind: claimedItem.kind } : {}),
       });
       this.broadcast('bots:updated');
       return true;
@@ -1486,13 +1359,6 @@ export class BotManager {
       this.broadcast('bots:updated');
       return null;
     } finally {
-      // Delivered items were already deleted; anything still claimed here was not delivered.
-      // Failed explicit activations are dropped (the caller sees the failure); messages are kept.
-      if (claimedItem && getBot(bot.id)) {
-        if (claimedItem.kind === 'activation') completeBotPriorityItem(claimedItem.id);
-        else releaseBotPriorityItem(claimedItem.id);
-      }
-      if (claimedExplicit) completeBotPriorityItem(claimedExplicit.id);
       if (this.activating.get(bot.id) === activation) this.activating.delete(bot.id);
     }
   }
@@ -1748,13 +1614,30 @@ export class BotManager {
     if (!bot) return null;
     const workingFolder = resolveBotWorkingFolder(bot);
     const dataFolder = resolveBotDataFolder(bot);
+    const settings = getBotSettings();
+    const now = new Date();
+    const otherBots = listBots()
+      .filter((other) => other.id !== bot.id && other.enabled)
+      .map((other) => {
+        const snooze = this.describeBotSnooze(other, now.getTime());
+        const state = this.botScheduleState(other, settings, now, snooze);
+        const sleeping = state === 'sleep' || state === 'outside-window';
+        return {
+          name: other.name,
+          description: other.description,
+          threadId: other.conversationId,
+          status: sleeping ? 'sleeping' : 'enabled',
+        };
+      });
     return {
       id: bot.id,
       name: bot.name,
+      otherBots,
+      botCollaboration: settings.botCollaboration,
       workingFolder,
       dataFolder,
       workFiles: Object.keys(WORK_FILES),
-      executionMode: bot.executionMode ?? getBotSettings().executionMode,
+      executionMode: bot.executionMode ?? settings.executionMode,
       permissionMode: bot.permissionMode,
       instructions: this.botFiles.get(bot.id)?.instructions ?? '',
       routines: this.getBotRoutines(bot),

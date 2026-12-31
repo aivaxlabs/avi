@@ -15,6 +15,7 @@ import { answerTextFromTextualBlocks } from '../../shared/textual-blocks.js';
 import {
   createConversation,
   forkConversation,
+  getBotByConversation,
   getComposerState,
   getConversation,
   getLatestMessage,
@@ -1072,7 +1073,7 @@ export const threadActionTools = [
   },
   {
     name: 'chat_send_prompt',
-    description: 'Send a prompt to a chat thread. Messages are prioritized by default; set low_priority to queue behind active work. If the thread is waiting on ask_question, a prioritized message supersedes and cancels the pending question, while a low-priority message remains queued behind it. A prompt to a bot\'s main thread is added to that bot\'s priority queue and delivered in a later activation instead of interrupting it. In Plan mode, messages stay in Plan mode and are limited to the current orchestration team.',
+    description: 'Send a prompt to a chat thread. Idle threads start immediately. For active threads, queue waits for the current work or question to finish; steer redirects work at the next safe boundary and cancels a pending question. Bot threads default to queue; other threads default to steer. In Plan mode, messages stay in Plan mode and are limited to the current orchestration team.',
     canEditFile: false,
     canPerformDestructiveActions: true,
     inputSchema: {
@@ -1086,14 +1087,19 @@ export const threadActionTools = [
           type: 'string',
           description: 'The prompt to send.',
         },
+        mode: {
+          type: 'string',
+          enum: ['queue', 'steer'],
+          description: 'Delivery mode. Defaults to queue for bots and steer for other threads.',
+        },
         low_priority: {
           type: 'boolean',
-          description: 'When true, queue behind active work. Defaults to false, which prioritizes the message at the next safe inference or tool boundary.',
+          description: 'Legacy alternative to mode: true means queue, false means steer. Do not supply both.',
         },
       },
       required: ['threadId', 'prompt'],
     },
-    execute: withMonitorDelivery(async ({ threadId, prompt, low_priority = false, time_budget_seconds }, {
+    execute: withMonitorDelivery(async ({ threadId, prompt, mode, low_priority, time_budget_seconds }, {
       chatRunner,
       conversationId,
       permissionMode,
@@ -1104,9 +1110,16 @@ export const threadActionTools = [
       if (!conversation) throw new Error('The thread was not found.');
       const normalizedPrompt = String(prompt ?? '').trim();
       if (!normalizedPrompt) throw new Error('prompt is required.');
-      if (typeof low_priority !== 'boolean') {
+      if (mode !== undefined && !['queue', 'steer'].includes(mode)) {
+        throw new Error('mode must be queue or steer.');
+      }
+      if (low_priority !== undefined && typeof low_priority !== 'boolean') {
         throw new Error('low_priority must be a boolean.');
       }
+      if (mode !== undefined && low_priority !== undefined) {
+        throw new Error('Specify either mode or low_priority, not both.');
+      }
+      const steer = mode !== undefined ? mode === 'steer' : !(low_priority ?? conversation.isBot);
       const sourceConversation = getConversation(conversationId);
       if (conversation.isSideChat && !sourceConversation?.isSideChat) {
         throw new Error('Side chats are private to side-chat threads.');
@@ -1118,7 +1131,7 @@ export const threadActionTools = [
         throw new Error('Only the Fusion lead can budget its own sidekick.');
       }
       const startingAssignment = ownSidekick && !chatRunner.runs.has(conversation.id);
-      if (ownSidekick && !startingAssignment && (time_budget_seconds !== undefined || low_priority)) {
+      if (ownSidekick && !startingAssignment && (time_budget_seconds !== undefined || !steer)) {
         throw new Error('Sidekick still running. Steer without a new budget or wait for its report.');
       }
       const budgetSeconds = startingAssignment ? sidekickBudgetSeconds(time_budget_seconds) : null;
@@ -1139,24 +1152,12 @@ export const threadActionTools = [
         from_role: sourceConversation?.conversationType ?? 'external_agent',
         ...(sourceConversation?.title ? { from_name: sourceConversation.title } : {}),
       }, [normalizedPrompt]);
-      if (conversation.isBot && conversation.id !== sourceConversation?.id) {
-        const item = chatRunner.getBotManager()?.enqueueThreadMessage(conversation.id, {
-          sourceConversationId: sourceConversation?.id ?? conversationId ?? 'external',
-          kind: 'thread',
-          title: `Prompt from ${sourceConversation?.title || sourceConversation?.id || 'an external agent'}`,
-          text,
-        });
-        if (!item) throw new Error('Bot management is not available.');
-        return [
-          'Prompt queued in the bot\'s priority queue.',
-          `Thread ID: ${conversation.id}`,
-          `Queue item ID: ${item.id}`,
-          'Status: queued_for_bot',
-        ].join('\n');
-      }
+      const targetBot = conversation.isBot ? getBotByConversation(conversation.id) : null;
+      if (conversation.isBot && !targetBot) throw new Error('The target bot was not found.');
       const result = await chatRunner.send({
         conversationId: conversation.id,
-        model: conversation.model,
+        model: targetBot?.model ?? conversation.model,
+        ...(targetBot && { reasoningEffort: targetBot.reasoningEffort }),
         text,
         ...(ownSidekick && {
           reasoningEffort: chatRunner.runs.get(conversation.id)?.reasoningEffort
@@ -1165,10 +1166,10 @@ export const threadActionTools = [
         }),
         // Bot-delegated threads run unattended: permission requests would never be answered.
         // External MCP callers have no run permission, so they follow the target thread's selector.
-        permissionMode: sourceConversation?.isBot && permissionMode !== 'read_only'
+        permissionMode: targetBot?.permissionMode ?? (sourceConversation?.isBot && permissionMode !== 'read_only'
           ? 'full_access'
-          : permissionMode ?? getComposerState(conversation.id)?.permissionMode,
-        steer: !low_priority,
+          : permissionMode ?? getComposerState(conversation.id)?.permissionMode),
+        steer,
         fromAgent: true,
         workMode: planMode ? 'plan' : workMode,
         ultraMode: !(fusion?.role === 'lead' && conversation.isSubagent && !conversation.specializedAgent) && (
@@ -1180,11 +1181,11 @@ export const threadActionTools = [
       }, { sidekickBudgetSeconds: budgetSeconds });
 
       const pendingQuestion = chatRunner.getPendingQuestion?.(conversation.id);
-      if (!low_priority && pendingQuestion) {
+      if (steer && pendingQuestion) {
         chatRunner.answerQuestion({ questionId: pendingQuestion.questionId, cancelled: true });
       }
       const status = result.queued
-        ? low_priority
+        ? !steer
           ? pendingQuestion ? 'queued_waiting_for_input' : 'queued'
           : 'steered'
         : 'running';
