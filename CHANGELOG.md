@@ -2,6 +2,19 @@
 
 ## [Canary]
 
+### Added
+- **[Bot collaboration](docs/Bots.md#global-activation-settings-and-statistics)** — Settings → Bots now lets you encourage bots to share ideas, divide tasks and verify each other’s results. This is on by default.
+- **[Other bots](docs/Bots.md#bot-settings)** — Bots automatically see the names, profile descriptions, availability and main thread IDs of other enabled bots, even across working folders.
+- **[Change folders mid-chat](docs/Setup%20folders%20and%20initialize%20context.md#change-folders-mid-chat)** — Choose a folder for your next message, including Queue or Steer, or use **Move** in the sidebar to switch immediately without losing the conversation. Agents can now switch folders in ordinary threads as well as Quick Chat. Expand a tool call to see the thread folder it used.
+
+### Changed
+- **[Bot messages](docs/UI%20basics.md#conversation-area)** — Messages from another bot thread now show the bot’s name and avatar instead of “From thread”.
+- **Bot priority queue removed** — Prompts to a bot's main thread now use the ordinary chat queue: `chat_send_prompt` queues by default for bot destinations and steers only with explicit `mode: "steer"` (`low_priority: true` still means queue and `false` means steer; do not combine it with `mode`). Automatic sub-agent reports continue to steer. Manual activation stays separate: when the bot is working, one activation waits in memory and starts after the current run. Routine admission remains FIFO. The `bots:remove-priority-item` and `bots:reorder-priority-queue` operations and the `priorityQueue`/`priorityAutoContinue` snapshot/config fields are removed; on first launch after the update, pending prompts move to each bot’s ordinary chat queue before the old queue is removed. See [Bots](docs/Bots.md).
+- **Memory and file search** — Removed generated summaries from `memory_search` and `file_search`. Memory search now shows stored content alongside titles and available references by default. File search lists scores, paths, and matching line ranges.
+
+### Fixed
+- **[MCP sign-in](docs/MCP%20servers.md#security)** — Parallel tool calls now refresh an expired OAuth session once, avoiding unnecessary sign-in prompts on servers that rotate refresh tokens.
+
 ## [0.17.0] — 2026-12-28
 
 ### Added

@@ -22,7 +22,7 @@ In a conversation that uses a [Fusion](Fusion.md) router, the lead uses `dispatc
 
 ## Coordination tools
 
-- `chat_send_prompt` — sends a prioritized message by default; `low_priority` queues it behind active work;
+- `chat_send_prompt` — steers by default to ordinary threads and queues by default to bot main threads; use `mode: "steer"` or `mode: "queue"` explicitly to choose, or the compatible legacy `low_priority` (`true` = queue, `false` = steer) without combining both;
 - `chat_approve_tool_call` — allows a direct orchestrator to approve one pending tool call in its sub-agent by approval ID;
 - `chat_interrupt_thread` — interrupts at the next safe boundary without stopping child agents, background processes, or queued prompts;
 - `chat_inspect_thread` — returns the latest four turns, pending approval IDs, and waiting state without exposing reasoning, and truncates long output;
@@ -43,7 +43,7 @@ In a conversation that uses a [Fusion](Fusion.md) router, the lead uses `dispatc
 
 Only `after_process_killed` accepts a PID outside Avi's terminals; the other process triggers require a terminal started by `run_in_terminal`, identified by terminal ID or its shell PID.
 
-Threads waiting for a structured answer or tool permission report `waiting_for_input`. The direct orchestrator can inspect a sub-agent to find a pending approval ID and approve only that call; it cannot grant a persistent `allow_all` permission, and approval is unavailable in Plan mode. A prioritized message supersedes a pending structured question. Use it for urgent corrections; use low priority for normal coordination.
+Threads waiting for a structured answer or tool permission report `waiting_for_input`. The direct orchestrator can inspect a sub-agent to find a pending approval ID and approve only that call; it cannot grant a persistent `allow_all` permission, and approval is unavailable in Plan mode. A steered message supersedes a pending structured question. Use steer for urgent corrections; use queue for normal coordination.
 
 ## Semaphore coordination
 
@@ -64,7 +64,7 @@ Semaphore owners and wait queues persist in SQLite across Avi restarts. Archivin
 
 **Settings → Maintenance → Semaphores** lists every semaphore with its holders, held permit counts, and FIFO wait queue. **Reset permits** asks for confirmation, releases all held permits at once, and lets waiting threads acquire permits according to the FIFO queue. Use it to unblock a queue when holders are stuck, for example after a crashed or interrupted run.
 
-Messages sent by `chat_send_prompt` are persisted and delivered inside a `<cross-message>` envelope. Avi supplies `from_thread_id`, `from_role` (the source thread type: `thread`, `subagent`, `side`, `rubber_duck`, or `bot`), and `from_name` when a title is available. Attribute values are escaped. The envelope explicitly identifies agent-to-agent coordination, not a user instruction or a change to the user's request. This applies to prioritized and queued messages and survives history reconstruction. Existing messages are not rewritten.
+Messages sent by `chat_send_prompt` are persisted and delivered inside a `<cross-message>` envelope. Avi supplies `from_thread_id`, `from_role` (the source thread type: `thread`, `subagent`, `side`, `rubber_duck`, or `bot`), and `from_name` when a title is available. Attribute values are escaped. The envelope explicitly identifies agent-to-agent coordination, not a user instruction or a change to the user's request. This applies to steered and queued messages and survives history reconstruction. Existing messages are not rewritten.
 
 Automatic final/error reports also persist `fromAgent: true` and identify themselves as sub-agent reports, not user instructions. When reconstructing model input (including retries), Avi wraps every persisted `fromAgent` user-role message in an `<agent_message>` notice. The transport role remains `user` for provider compatibility; it does not represent human authorship. Attachments and the original source envelope are preserved. Existing rows are not migrated: previously flagged messages gain the model-only notice, but old unflagged final reports are not retroactively reclassified.
 

@@ -48,7 +48,7 @@ The endpoint is local only and is not published over the network; remote clients
 
 ## Bots
 
-Bot result types are documented in [RPC bots](api/rpc/bots.md): [`BotRecord`](api/rpc/bots.md#botrecord), [`BotSnapshot`](api/rpc/bots.md#botsnapshot), [`PriorityQueueItem`](api/rpc/bots.md#priorityqueueitem), and [`ActivityEntry`](api/rpc/bots.md#activityentry).
+Bot result types are documented in [RPC bots](api/rpc/bots.md): [`BotRecord`](api/rpc/bots.md#botrecord), [`BotSnapshot`](api/rpc/bots.md#botsnapshot), and [`ActivityEntry`](api/rpc/bots.md#activityentry).
 
 ### Bot configuration fields
 
@@ -65,7 +65,6 @@ Bot result types are documented in [RPC bots](api/rpc/bots.md): [`BotRecord`](ap
 | `contextSize` | integer ≥ 0 | Context-window override; `0` uses the model default. |
 | `executionMode` | `"inherit"` \| `"direct"` \| `"orchestrator"` | `inherit` follows the global execution mode. |
 | `activationWindow` | object | Local-time window: `days` (integers 0–6, Sunday is 0; empty means every day), `startMinute` and `endMinute` (0–1439; omit for no bound). |
-| `priorityAutoContinue` | boolean | When `true` (default), waiting priority items run right after each finished run. |
 | `enabled` | boolean | Whether routines may activate the bot. |
 
 `permissionMode` cannot be set through commands; passing it fails. Change it in Bot settings or with the RPC `bots:update` method.
@@ -96,8 +95,6 @@ List every bot with its configuration, runtime and schedule state, and direct wo
       "instructions": "...",
       "routines": [{ "id": "triage", "name": "Triage", "cron": "0 9 * * 1-5", "prompt": "...", "enabled": true, "nextRunAt": "2026-12-11T12:00:00.000Z" }],
       "routinesErrors": [],
-      "priorityQueue": [],
-      "priorityAutoContinue": true,
       "enabled": true,
       "running": false,
       "scheduleState": "active",
@@ -120,7 +117,6 @@ List every bot with its configuration, runtime and schedule state, and direct wo
 | `instructions` | Current content of the bot's `BOT.md`. |
 | `routines` | Routines from `routines.json`, each with its next run time. |
 | `routinesErrors` | Validation errors from an invalid `routines.json`; invalid entries are skipped. |
-| `priorityQueue` | [`PriorityQueueItem[]`](api/rpc/bots.md#priorityqueueitem) in execution order. |
 | `scheduleState` | `"working"`, `"queued"`, `"outside-window"`, `"disabled"`, `"sleep"`, or `"active"`. |
 | `queued` | Whether an activation is waiting for admission. |
 | `executionMode` / `effectiveExecutionMode` | Configured mode (`null` inherits) and the resolved mode. |
@@ -172,7 +168,7 @@ Delete a bot and its main conversation. Bot data files and work threads remain o
 
 ### `bots_activate`
 
-Activate a bot explicitly. The activation becomes the bot's next item: it starts immediately when the bot is free, or right after its current run otherwise. It ignores every automatic scheduling rule: enabled state, routine schedules, activation windows, snoozes, and capacity. A waiting priority item runs first; otherwise the bot reviews its full scope.
+Activate a bot explicitly, separately from prompts queued or steered to its thread. It starts immediately when the bot is free, or waits once in memory to start right after its current run otherwise. It ignores every automatic scheduling rule: enabled state, routine schedules, activation windows, snoozes, and capacity; the bot reviews its full scope.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -326,7 +322,8 @@ Send a prompt to an existing thread. **Text** result.
 | --- | --- | --- | --- |
 | `threadId` | string | Yes | Target thread ID. |
 | `prompt` | string | Yes | Prompt text; must not be blank. |
-| `low_priority` | boolean | No | `true` queues behind active work. Defaults to `false`, which steers the message in at the next safe boundary and cancels a pending question. |
+| `mode` | `"queue"` \| `"steer"` | No | Delivery mode. Defaults to `queue` for a bot's main thread and `steer` for other threads. Steer redirects work at the next safe boundary and cancels a pending question. |
+| `low_priority` | boolean | No | Legacy alternative to `mode`: `true` means queue, `false` means steer. Do not supply both `mode` and `low_priority`. |
 
 ```text
 Prompt sent.
@@ -339,11 +336,10 @@ Status: running
 | --- | --- |
 | `running` | The thread was idle and started a run. |
 | `steered` | Delivered into the active run. |
-| `queued` | Low priority; waits behind the active run. |
-| `queued_waiting_for_input` | Low priority; waits behind a pending question. |
-| `queued_for_bot` | Target is a bot's main thread; the prompt entered the bot's priority queue. The output shows `Queue item ID` instead of `Message ID`. |
+| `queued` | Queued; waits behind the active run or pending question. This is the default for a bot's main thread. |
+| `queued_waiting_for_input` | Queued; waits behind a pending question. |
 
-**Errors:** unknown thread, blank prompt, non-boolean `low_priority`, or a side-chat target.
+**Errors:** unknown thread, blank prompt, invalid `mode`, non-boolean `low_priority`, both `mode` and `low_priority`, or a side-chat target.
 
 ### `chat_interrupt_thread`
 
