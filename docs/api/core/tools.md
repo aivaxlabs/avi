@@ -2,6 +2,8 @@
 
 Plugins can register tools globally or scope them to one thread or bot thread.
 
+For [remote MCP tools](../../MCP%20servers.md#security), concurrent `401` responses for the same OAuth session share one refresh when a refresh token is available. A late `401` for the old access token uses the updated credentials without another refresh. Each rejected request is retried at most once after refresh.
+
 The built-in `read_terminal_output` returns `terminal <id> | elapsed: 12ms | running` as Avi metadata on the first line. The second line is always `--- terminal output ---`. Accumulated stdout and stderr follow, even without a trailing newline. If nothing has arrived, the response ends at the separator. After exit, elapsed time stops advancing and the header shows, for example, `terminal <id> | elapsed: 6,2s | exitcode=0`. Interrupted processes report `stopped` or `signal=<name>`.
 
 The bundled Computer Use tools preserve the `actions` format on Windows, macOS and Linux. [Computer Use scripts](#computer-use-scripts) add a capability-aware alternative. See [preparation](../../Plugins.md#computer-use).
@@ -16,7 +18,7 @@ The lead prompt defaults to `dispatch_sidekick` before the first edit for new, n
 
 The budget is an integer from 1 to 86400 seconds (24 hours; default 300 seconds), measured in elapsed time including tool and approval waits. Expiry interrupts that run, pauses its queue and sends the lead a `subagent_report` with `status="time_budget_exhausted"`, not a successful result. Changes are not rolled back. External processes may outlive cancellation.
 
-Only the lead's Core `chat_send_prompt` schema adds `time_budget_seconds`. A prompt to its own idle sidekick starts a new assignment with the specified or default budget. To steer a running sidekick, omit both the budget and `low_priority: true`; steering keeps the original deadline. Sidekicks cannot suspend their budget via `sleep_semaphore`. Ordinary threads and remote MCP clients keep their existing schemas. See [Fusion](../../Fusion.md).
+Only the lead's Core `chat_send_prompt` schema adds `time_budget_seconds`. A prompt to its own idle sidekick starts a new assignment with the specified or default budget. To steer a running sidekick, omit the budget and use `mode: "steer"` explicitly (or omit `low_priority: true`); do not combine `mode` with `low_priority`. Steering keeps the original deadline. Bot destinations queue by default, so steering a bot also requires explicit `mode: "steer"`. Sidekicks cannot suspend their budget via `sleep_semaphore`. Ordinary threads and remote MCP clients keep their existing schemas. See [Fusion](../../Fusion.md).
 
 A Fusion lead also keeps `invoke_specialized_agent`. A specialized agent it spawns runs its own model and instructions, is not a sidekick, and receives no sidekick time budget; a prompt to that child does not accept `time_budget_seconds`.
 

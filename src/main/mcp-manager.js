@@ -1,6 +1,6 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { diagnosticFetch as fetch } from './request-diagnostics.js';
-import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
+import { auth, extractWWWAuthenticateParams, UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import {
   getDefaultEnvironment,
@@ -31,6 +31,8 @@ const CLIENT_INFO = Object.freeze({ name: 'Avi', version: packageMetadata.versio
 const MAX_LOG_ENTRIES = 200;
 const PASSIVE_LEASE_MS = 30 * 60 * 1000;
 const CONNECTION_TIMEOUT_MS = 30 * 1000;
+
+const pendingRefreshes = new WeakMap();
 
 class McpOAuthProvider {
   constructor({
@@ -93,6 +95,46 @@ class McpOAuthProvider {
 
   tokens() {
     return this.sessions[this.serverKey]?.tokens;
+  }
+
+  createTransportFetch(serverUrl, fetchFn) {
+    return async (url, init = {}) => {
+      const tokens = this.tokens();
+      const response = await fetchFn(url, init);
+      if (response.status !== 401 || !tokens?.refresh_token) return response;
+
+      const headers = new Headers(init.headers);
+      const authorization = headers.get('authorization');
+      if (!authorization?.startsWith('Bearer ') || new URL(url).origin !== serverUrl.origin) {
+        return response;
+      }
+
+      await response.body?.cancel();
+      init.signal?.throwIfAborted();
+
+      // 2026-12-30: SDK 1.29 starts auth per 401. Share it across transports for the
+      // same token generation, and skip rotation if a late response used an older token.
+      if (tokens === this.tokens() && authorization === `Bearer ${tokens.access_token}`) {
+        if (!pendingRefreshes.has(tokens)) {
+          const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(response);
+          const refresh = auth(this, { serverUrl, resourceMetadataUrl, scope, fetchFn })
+            .finally(() => pendingRefreshes.delete(tokens));
+          pendingRefreshes.set(tokens, refresh);
+        }
+        const result = await pendingRefreshes.get(tokens);
+        if (result !== 'AUTHORIZED') throw new UnauthorizedError();
+      }
+
+      const current = this.tokens();
+      if (!current?.access_token) throw new UnauthorizedError();
+      headers.set('authorization', `Bearer ${current.access_token}`);
+      const retry = await fetchFn(url, { ...init, headers });
+      if (retry.status === 401) {
+        await retry.body?.cancel();
+        throw new Error('MCP server returned 401 after OAuth refresh.');
+      }
+      return retry;
+    };
   }
 
   saveTokens(tokens) {
@@ -774,16 +816,17 @@ export class McpManager {
             },
           });
         }
+        const serverUrl = new URL(record.config.url);
         const options = {
-          fetch: fetchWithHeaders,
-          ...(record.oauthProvider ? { authProvider: record.oauthProvider } : {}),
+          fetch: record.oauthProvider?.createTransportFetch(serverUrl, fetchWithHeaders) ?? fetchWithHeaders,
+          authProvider: record.oauthProvider,
         };
         transport = record.config.type === 'sse'
-          ? new SSEClientTransport(new URL(record.config.url), {
+          ? new SSEClientTransport(serverUrl, {
               ...options,
-              eventSourceInit: { fetch: fetchWithHeaders },
+              eventSourceInit: { fetch: options.fetch },
             })
-          : new StreamableHTTPClientTransport(new URL(record.config.url), options);
+          : new StreamableHTTPClientTransport(serverUrl, options);
       }
 
       traceVerbose('mcp.server-phase-completed', {
@@ -857,7 +900,10 @@ export class McpManager {
       record.resolveReady();
       this.emitState();
     } catch (error) {
-      if (error instanceof UnauthorizedError && record.oauthProvider) {
+      // 2026-12-30: EventSource wraps fetch failures and reconnects automatically.
+      // Keep the OAuth callback active, but stop reconnecting while waiting for sign-in.
+      if (record.oauthProvider && (error instanceof UnauthorizedError || record.authUrl)) {
+        if (record.config.type === 'sse') await record.transport?.close();
         record.status = 'auth-required';
         traceVerbose('mcp.server-connection-completed', {
           operation: 'connect-server',

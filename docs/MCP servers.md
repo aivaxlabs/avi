@@ -92,7 +92,7 @@ Plan mode disables MCP entirely. In other modes, MCP calls follow the active too
 
 `mcpconfig.json` can contain bearer tokens, client secrets, headers, and environment variables in plain text. Treat it as sensitive and do not commit project credentials. Review the executable or package, endpoint, exposed tools, and required access before enabling a server.
 
-Remote OAuth uses a temporary loopback callback. OAuth sessions are persisted through Avi secure storage.
+Remote OAuth uses a temporary loopback callback. Avi saves OAuth sessions in secure storage. If several calls encounter the same expired access token, Avi refreshes the session once and retries each rejected request with the new token. If the server has revoked the session, sign in again.
 
 ## Troubleshooting
 
