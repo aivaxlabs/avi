@@ -31,6 +31,8 @@ interface AviEvent<T> {
 
 Payloads are detached JSON-like snapshots. Listener errors are logged and do not affect the host operation.
 
+For a folder-sensitive view, listen for `thread.updated` and read `projectPath` from the latest [thread snapshot](./threads.md#threadhandle). Compare it with the previous path: the event also covers unrelated updates. A folder selected with Queue or Steer takes effect on delivery, not when the message enters the queue.
+
 ## Implemented event families
 
 ```text

@@ -843,6 +843,7 @@ try {
   });
   assert.ok(quickChatThreadContext.includes('When a working directory is selected'));
   assert.ok(quickChatThreadContext.includes('set_directory'));
+  assert.match(quickChatThreadContext, /starts in \$HOME .*automatically choose .*without asking the user/);
   assert.ok(quickChatThreadContext.includes('# AGENTS.md'));
   assert.ok(quickChatThreadContext.includes('<quick_chat_user_instructions>'));
   assert.ok(quickChatThreadContext.includes('Route folder work locally.'));

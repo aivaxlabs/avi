@@ -115,6 +115,7 @@ export class StreamAccumulator {
         existing.argumentsText = event.replaceArguments
           ? event.argumentsText
           : `${existing.argumentsText}${event.argumentsDelta ?? ''}`;
+        if (event.workspacePath) existing.workspacePath = event.workspacePath;
         existing.invocationGoal = event.invocationGoal ?? existing.invocationGoal;
         existing.requiresHumanApproval =
           event.requiresHumanApproval ?? existing.requiresHumanApproval;
@@ -132,6 +133,7 @@ export class StreamAccumulator {
         callId: event.callId,
         name: event.name,
         argumentsText: event.argumentsText ?? event.argumentsDelta ?? '',
+        ...(event.workspacePath && { workspacePath: event.workspacePath }),
         invocationGoal: event.invocationGoal ?? '',
         requiresHumanApproval: event.requiresHumanApproval ?? false,
         isMcp: event.isMcp ?? false,

@@ -22,6 +22,7 @@ export const SMART_APPROVE_MODEL = '@aivax/auto-lite';
 export const SMART_APPROVE_TIMEOUT_MS = 30_000;
 export const PLAN_TOOL_NAMES = new Set([
   'ask_question',
+  'set_directory',
   'chat_inspect_thread',
   'chat_list_folders',
   'chat_list_threads',

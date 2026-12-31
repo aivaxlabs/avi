@@ -11,6 +11,7 @@ import {
   Filter,
   Folder,
   FolderCog,
+  FolderInput,
   FolderOpen,
   Hash,
   LoaderCircle,
@@ -42,6 +43,7 @@ import { classNames, formatPrice } from '../lib/format.js';
 import { presetColors } from '../lib/palette.js';
 import { BlobAvatar } from './BlobAvatar.jsx';
 import { DropdownMenu, DropdownMenuItem } from './DropdownMenu.jsx';
+import { MoveChatDialog } from './MoveChatDialog.jsx';
 import { TagsManagerDialog } from './TagsManagerDialog.jsx';
 import { WorkspaceDialog } from './WorkspaceDialog.jsx';
 import { Presence } from './Overlay.jsx';
@@ -51,11 +53,22 @@ const GROUP_PAGE_SIZE = 20;
 const emptyList = Object.freeze([]);
 const emptyObject = Object.freeze({});
 const conversationGroupingKey = 'aivax.sidebar.conversation-grouping';
-const botsMenuItemSelector = '[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
+const menuItemSelector = '[role="menuitem"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)';
 const compactTokenFormatter = new Intl.NumberFormat(undefined, {
   notation: 'compact',
   maximumFractionDigits: 1,
 });
+
+function navigateMenu(event) {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const items = [...event.currentTarget.querySelectorAll(menuItemSelector)];
+  if (items.length === 0) return;
+  const index = items.indexOf(document.activeElement);
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+    : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+  items[next].focus();
+}
 
 export const Sidebar = memo(function Sidebar({
   conversations,
@@ -82,6 +95,8 @@ export const Sidebar = memo(function Sidebar({
   onSnoozeBot,
   onSnoozeBots,
   onSearch,
+  onMove,
+  recentProjects = emptyList,
   onFork,
   onArchive,
   onOpenProject,
@@ -155,6 +170,9 @@ export const Sidebar = memo(function Sidebar({
   const [activeTagIds, setActiveTagIds] = useState(() => new Set());
   const [folderMenu, setFolderMenu] = useState(null);
   const [editingWorkspace, setEditingWorkspace] = useState(null);
+  const [movingId, setMovingId] = useState(null);
+  const canMove = onMove && !window.chatApp.restrictedBrowser;
+  const movingConversation = canMove && movingId && conversations.find((item) => item.id === movingId);
   const [tagsManagerOpen, setTagsManagerOpen] = useState(false);
   const [tagsSaving, setTagsSaving] = useState(false);
   const [stickyScrollActive, setStickyScrollActive] = useState(false);
@@ -404,7 +422,7 @@ export const Sidebar = memo(function Sidebar({
   useEffect(() => {
     if (!botsMenuOpen || !botsMenuPosition) return undefined;
     queueMicrotask(() => {
-      const items = [...(botsMenuRef.current?.querySelectorAll(botsMenuItemSelector) ?? [])];
+      const items = [...(botsMenuRef.current?.querySelectorAll(menuItemSelector) ?? [])];
       (botsMenuFocusLastRef.current ? items[items.length - 1] : items[0])?.focus();
     });
     return undefined;
@@ -539,7 +557,7 @@ export const Sidebar = memo(function Sidebar({
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     if (botsMenuOpen) {
-      botsMenuRef.current?.querySelector(botsMenuItemSelector)?.focus();
+      botsMenuRef.current?.querySelector(menuItemSelector)?.focus();
       return;
     }
     openBotsMenu(event.currentTarget, { ...options, focusLast: event.key === 'ArrowUp' });
@@ -561,14 +579,7 @@ export const Sidebar = memo(function Sidebar({
       }
       return;
     }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const items = [...(botsMenuRef.current?.querySelectorAll(botsMenuItemSelector) ?? [])];
-    if (items.length === 0) return;
-    const index = items.indexOf(document.activeElement);
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
-      : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-    items[next]?.focus();
+    navigateMenu(event);
   }
 
   function runBotMenuAction(callback) {
@@ -1161,6 +1172,7 @@ export const Sidebar = memo(function Sidebar({
                     ageHours={ageHours}
                     chatTags={chatTags}
                     onSelect={onSelect}
+                    onRequestMove={canMove ? setMovingId : undefined}
                     onFork={onFork}
                     onArchive={onArchive}
                     onCopyId={onCopyThreadId}
@@ -1200,6 +1212,16 @@ export const Sidebar = memo(function Sidebar({
       </div>
       </div>
       <Presence when={editingWorkspace}>{(editingWorkspace) => <WorkspaceDialog project={editingWorkspace} onClose={() => setEditingWorkspace(null)} />}</Presence>
+      <Presence when={movingConversation}>{(conversation) => (
+        <MoveChatDialog
+          conversation={conversation}
+          homePath={homePath}
+          recentProjects={recentProjects}
+          running={Boolean(running[conversation.id])}
+          onMove={onMove}
+          onClose={() => setMovingId(null)}
+        />
+      )}</Presence>
       <Presence when={tagsManagerOpen}>{() => createPortal(
         <TagsManagerDialog
           tags={chatTags}
@@ -1524,6 +1546,7 @@ const ConversationItem = memo(function ConversationItem({
   ageHours,
   chatTags = emptyList,
   onSelect,
+  onRequestMove,
   onFork,
   onArchive,
   onCopyId,
@@ -1539,6 +1562,7 @@ const ConversationItem = memo(function ConversationItem({
   const [tooltipPosition, setTooltipPosition] = useState(null);
   const [tooltipNow, setTooltipNow] = useState(() => Date.now());
   const menuButtonRef = useRef(null);
+  const menuRef = useRef(null);
   const itemRef = useRef(null);
   const tooltipTimerRef = useRef(null);
   const title = conversation.title || conversation.firstPrompt || 'New chat';
@@ -1601,6 +1625,14 @@ const ConversationItem = memo(function ConversationItem({
     return `${Math.floor(days / 365)}y`;
   })();
 
+  useLayoutEffect(() => {
+    if (!menuOpen) return;
+    const menu = menuRef.current;
+    menu.style.top = `${Math.max(8, Math.min(menuPosition.top, window.innerHeight - menu.offsetHeight - 8))}px`;
+    menu.style.left = `${Math.max(8, Math.min(menuPosition.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+    menu.querySelector('[role="menuitem"]')?.focus();
+  }, [menuOpen, menuPosition]);
+
   useEffect(() => {
     if (!menuOpen && !tagsMenuOpen) return undefined;
 
@@ -1614,6 +1646,7 @@ const ConversationItem = memo(function ConversationItem({
       if (event.key !== 'Escape') return;
       setMenuOpen(false);
       setTagsMenuOpen(false);
+      menuButtonRef.current?.focus();
     };
     const closeOnResize = () => {
       setMenuOpen(false);
@@ -1723,14 +1756,12 @@ const ConversationItem = memo(function ConversationItem({
       ref={itemRef}
       className={classNames('conversation-item', active && 'active', menuOpen && 'menu-open')}
       data-flip-id={flipId}
+      data-conversation-id={conversation.id}
       onMouseEnter={scheduleTooltip}
       onMouseLeave={closeTooltip}
       onContextMenu={(event) => {
         event.preventDefault();
-        setMenuPosition({
-          top: Math.max(8, Math.min(event.clientY, window.innerHeight - 130)),
-          left: Math.max(8, Math.min(event.clientX, window.innerWidth - 160)),
-        });
+        setMenuPosition({ top: event.clientY, left: event.clientX });
         setMenuOpen(true);
       }}
     >
@@ -1772,28 +1803,60 @@ const ConversationItem = memo(function ConversationItem({
         )}
       </button>
       {ageLabel && <span className="conversation-age">{ageLabel}</span>}
-      <button ref={menuButtonRef} className="icon-button tiny" type="button" onClick={toggleMenu}>
+      <button
+        ref={menuButtonRef}
+        className="icon-button tiny"
+        type="button"
+        aria-label={`Chat actions for ${title}`}
+        title="Chat actions"
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={toggleMenu}
+      >
         <MoreHorizontal size={15} />
       </button>
       <Presence when={menuOpen && menuPosition}>{(menuPosition) => createPortal(
-        <DropdownMenu fixed style={{ top: menuPosition.top, left: menuPosition.left }}>
+        <DropdownMenu
+          fixed
+          ref={menuRef}
+          role="menu"
+          aria-label="Chat actions"
+          style={{ top: menuPosition.top, left: menuPosition.left }}
+          onKeyDown={navigateMenu}
+        >
           <DropdownMenuItem
+            role="menuitem"
             icon={<CopyPlus size={14} />}
             onClick={() => runMenuAction(() => onFork(conversation.id))}
           >
             Fork chat
           </DropdownMenuItem>
           <DropdownMenuItem
+            role="menuitem"
             icon={<Hash size={14} />}
             onClick={() => runMenuAction(() => onCopyId(conversation.id))}
           >
             Copy thread ID
           </DropdownMenuItem>
           <div className="dropdown-menu-divider" role="separator" />
-          <DropdownMenuItem icon={<Tags size={14} />} onClick={openTagsMenu}>
+          <DropdownMenuItem role="menuitem" icon={<Tags size={14} />} onClick={openTagsMenu}>
             Tags
           </DropdownMenuItem>
+          {onRequestMove && (
+            <DropdownMenuItem
+              role="menuitem"
+              icon={<FolderInput size={14} />}
+              aria-haspopup="dialog"
+              onClick={() => runMenuAction(() => {
+                menuButtonRef.current?.focus();
+                onRequestMove(conversation.id);
+              })}
+            >
+              Move
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
+            role="menuitem"
             icon={<Archive size={14} />}
             onClick={() => runMenuAction(() => onArchive(conversation.id))}
           >

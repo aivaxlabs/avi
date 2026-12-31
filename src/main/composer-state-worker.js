@@ -11,10 +11,10 @@ const statements = {
   conversationState: db.prepare(`
     INSERT INTO conversation_composer_states (
       conversation_id, permission_mode, model, reasoning_effort, work_mode,
-      ultra_mode, draft_text, delay_minutes, updated_at
+      ultra_mode, draft_text, delay_minutes, destination_path, updated_at
     ) VALUES (
       @conversationId, @permissionMode, @model, @reasoningEffort, @workMode,
-      @ultraMode, @draftText, @delayMinutes, @updatedAt
+      @ultraMode, @draftText, @delayMinutes, @destinationPath, @updatedAt
     )
     ON CONFLICT(conversation_id) DO UPDATE SET
       permission_mode = excluded.permission_mode,
@@ -24,6 +24,7 @@ const statements = {
       ultra_mode = excluded.ultra_mode,
       draft_text = excluded.draft_text,
       delay_minutes = excluded.delay_minutes,
+      destination_path = excluded.destination_path,
       updated_at = excluded.updated_at
   `),
   conversationAttachments: db.prepare(`

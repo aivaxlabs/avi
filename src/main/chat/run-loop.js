@@ -27,6 +27,8 @@ import {
   listSubagents,
   listTasks,
   messageSnapshot,
+  changeThreadDirectory,
+  directoryWarning,
   messageToApiBlock,
   toModelMessages,
   updateConversation,
@@ -46,7 +48,7 @@ import { ENABLE_TOOLS_NAME, applyPassiveToolGroups } from '../tools/passive-grou
 import { composeToolsWithPlugins } from '../tool-composition.js';
 import { mapToolCalls } from '../tool-concurrency.js';
 import { declaredToolInputSchema, parseToolInvocation } from '../tools/invocation.js';
-import { setDirectoryTool } from '../tools/quick-chat.js';
+import { canChangeDirectory, setDirectoryTool } from '../tools/quick-chat.js';
 import { redactSecrets, resolveSecretPlaceholders, withAttachedSecrets } from '../tools/secret-vault.js';
 import {
   minifyToolOutputJson,
@@ -111,7 +113,7 @@ export const runLoopMethods = {
       ? permissionMode
       : 'approve_for_me';
     const controller = new AbortController();
-    const persistedMessagesAtStart = persistedMessages ?? getMessagesSinceCheckpoint(conversationId);
+    let persistedMessagesAtStart = persistedMessages ?? getMessagesSinceCheckpoint(conversationId);
     const accumulator = new StreamAccumulator({
       segments: initialSegments,
       usage: initialUsage,
@@ -247,7 +249,13 @@ export const runLoopMethods = {
         }
         budgetTimer = setTimeout(expireSidekick, remainingMs);
       }
-      const conversationAtStart = getConversation(conversationId);
+      let conversationAtStart = getConversation(conversationId);
+      const request = persistedMessagesAtStart.findLast((message) => message.id === userMessageIds[0]);
+      if (request?.directoryChange && !request.directoryChange.from) {
+        conversationAtStart = changeThreadDirectory(conversationAtStart, request.directoryChange.to, request.id);
+        persistedMessagesAtStart = getMessagesSinceCheckpoint(conversationId);
+        this.emitConversation(conversationId);
+      }
       if (goalId && this.enforceGoalBudget(getGoal(goalId))) {
         throw new Error('Goal budget reached.');
       }
@@ -438,26 +446,9 @@ export const runLoopMethods = {
         ? models.find((item) => item.id === fusion.sidekick.modelId)
         : null;
       const pluginTools = workMode === 'plan' || rubberDuckMode ? [] : this.getPluginTools(conversationId);
-      const specializedAgentsAvailable = workMode !== 'plan' && !rubberDuckMode && await hasSpecializedAgents({
-        workspacePath,
-        ...this.getPluginContext({ conversationId, workspacePath, botId: botRuntime?.bot.id ?? null }),
-      });
-      const providerContributionContext = {
-        model: selection.model,
-        conversation: currentConversation,
-        workspacePath,
-      };
-      const selectedProviderTools = workMode === 'plan' || rubberDuckMode
-        ? []
-        : selection.provider.getContributions(providerContributionContext).tools;
-      const selectedProviderToolNames = new Set(selectedProviderTools.map((tool) => tool.name));
-      const providerTools = workMode === 'plan'
-        ? []
-        : [
-            ...selectedProviderTools,
-            ...(this.registry.listGlobalTools?.(providerContributionContext) ?? [])
-              .filter((tool) => !selectedProviderToolNames.has(tool.name)),
-          ];
+      let catalogPath;
+      let specializedAgentsAvailable = false;
+      let providerTools = [];
       const coreTools = configureGenerationTools(CLIENT_TOOLS, aivax)
           .filter((tool) => rubberDuckMode
             ? [
@@ -528,8 +519,7 @@ export const runLoopMethods = {
           .filter((tool) => (
             tool.name !== 'invoke_specialized_agent'
             || (
-              specializedAgentsAvailable
-              && (!currentConversation?.isSubagent || currentConversation.specializedAgent)
+              (!currentConversation?.isSubagent || currentConversation.specializedAgent)
               && !currentConversation?.isSideChat
             )
           ))
@@ -615,8 +605,11 @@ export const runLoopMethods = {
             }
             return tool;
           });
-      if (conversationAtStart?.isQuickChat && workMode !== 'plan') {
-        coreTools.push(setDirectoryTool);
+      if (canChangeDirectory(conversationAtStart)) {
+        coreTools.push({
+          ...setDirectoryTool,
+          forceApproval: permissionMode === 'ask_for_approval' || permissionMode === 'read_only',
+        });
       }
       const toolHistory = initialToolHistory.map((round) => ({
         ...round,
@@ -791,6 +784,20 @@ export const runLoopMethods = {
             );
           }
         }
+        if (workMode !== 'plan' && catalogPath !== workspacePath) {
+          catalogPath = workspacePath;
+          specializedAgentsAvailable = !rubberDuckMode && await hasSpecializedAgents({
+            workspacePath,
+            ...this.getPluginContext({ conversationId, workspacePath, botId: botRuntime?.bot.id ?? null }),
+          });
+          const context = { model: selection.model, conversation: activeConversation, workspacePath };
+          const selected = rubberDuckMode ? [] : selection.provider.getContributions(context).tools;
+          const names = new Set(selected.map((tool) => tool.name));
+          providerTools = [
+            ...selected,
+            ...(this.registry.listGlobalTools?.(context) ?? []).filter((tool) => !names.has(tool.name)),
+          ];
+        }
         const pendingRoundIndex = toolHistory.findIndex((round) => {
           const resultCallIds = new Set(round.results.map((result) => result.callId));
           return round.toolCalls.some((toolCall) => !resultCallIds.has(toolCall.callId));
@@ -816,7 +823,10 @@ export const runLoopMethods = {
         const goalContext = workMode !== 'plan' && latestGoal && CONTINUING_GOAL_STATUSES.has(latestGoal.status)
           ? latestGoal
           : null;
-        const roundCoreTools = goalContext ? coreTools : coreTools.filter((tool) => tool.name !== 'get_goal_status');
+        const roundCoreTools = coreTools.filter((tool) => (
+          (goalContext || tool.name !== 'get_goal_status')
+          && (specializedAgentsAvailable || tool.name !== 'invoke_specialized_agent')
+        ));
         const composedTools = composeToolsWithPlugins(roundCoreTools, pluginTools, extensionTools);
         const visibleTools = tuning.passiveToolGroups && workMode !== 'plan' && !rubberDuckMode
           ? applyPassiveToolGroups(composedTools, {
@@ -860,6 +870,17 @@ export const runLoopMethods = {
             && conversation.projectPath === workspacePath
           ));
         const pendingRound = pendingRoundIndex >= 0 ? toolHistory[pendingRoundIndex] : null;
+        if (!pendingRound && run.directoryChangedFrom) {
+          if (getConversation(conversationId)?.projectPath !== workspacePath) continue;
+          const from = run.directoryChangedFrom;
+          run.directoryChangedFrom = null;
+          if (from !== workspacePath) {
+            const notice = { role: 'user', content: directoryWarning({ from, to: workspacePath }) };
+            const lastRound = toolHistory.at(-1);
+            if (lastRound) lastRound.messages = [...(lastRound.messages ?? []), notice];
+            else messages = [...messages, notice];
+          }
+        }
         if (!pendingRound) {
           run.phase = 'inference';
           this.sendPluginEvent('inference.turn.started', {
@@ -871,7 +892,7 @@ export const runLoopMethods = {
         }
         let turn;
         try {
-          turn = pendingRound ?? await this.withThreadCapacity(conversationId, controller.signal, () => selection.provider.stream({
+          const stream = () => selection.provider.stream({
             model: selection.model,
             messages: withAttachedSecrets(messages, conversationId),
             tools: modelTools,
@@ -1016,7 +1037,11 @@ export const runLoopMethods = {
                 this.enforceGoalBudget(getGoal(run.goalId));
               }
             }),
-          }));
+          });
+          turn = pendingRound ?? await this.withThreadCapacity(conversationId, controller.signal, () => (
+            run.directoryChangedFrom ? null : stream()
+          ));
+          if (!turn && run.directoryChangedFrom) continue;
           if (!pendingRound) {
             if (requestAttempt) recordRequest(false);
             this.sendPluginEvent('inference.turn.completed', {
@@ -1195,6 +1220,7 @@ export const runLoopMethods = {
             name: toolCall.name,
             argumentsText: toolCall.argumentsText,
             replaceArguments: true,
+            workspacePath,
             invocationGoal,
             requiresHumanApproval: requiresHumanApproval === true,
             isMcp: isMcpTool,
@@ -1646,9 +1672,17 @@ export const runLoopMethods = {
           if (!nextSelection) {
             throw new Error('The steered model is no longer configured. Choose another model in Settings.');
           }
-          const steerMessages = steeredItems.map((item) => (
-            messageToApiBlock(getMessage(item.userMessageId), nextSelection.model.capabilities)
-          ));
+          const steerMessages = steeredItems.map((item) => {
+            const message = getMessage(item.userMessageId);
+            if (message.directoryChange) {
+              message.directoryChange.from = getConversation(conversationId).projectPath;
+            }
+            return messageToApiBlock(message, nextSelection.model.capabilities);
+          });
+          if (run.directoryChangedFrom) {
+            const change = { from: run.directoryChangedFrom, to: getConversation(conversationId).projectPath };
+            if (change.from !== change.to) steerMessages.unshift({ role: 'user', content: directoryWarning(change) });
+          }
           const canReuseContinuation = selection.model.providerId === nextSelection.model.providerId
             && selection.model.interface === nextSelection.model.interface
             && selection.model.id === nextSelection.model.id;

@@ -415,9 +415,10 @@ export function Composer({
   currentModel: initialModel,
   contextUsage,
   onChooseModel,
-  project,
+  project: currentProject,
   projectLocked,
   projectSelectable = false,
+  changeProjectOnSend = false,
   showProject = true,
   onChooseProject,
   onUseHome,
@@ -479,6 +480,17 @@ export function Composer({
   const [audioLevel, setAudioLevel] = useState(0);
   const [workspaceCreating, setWorkspaceCreating] = useState(false);
   const [projectSelecting, setProjectSelecting] = useState(false);
+  const [destination, setDestination] = useState(null);
+  const destinationPath = changeProjectOnSend && destination?.conversationId === conversationId
+    ? destination?.path : null;
+  const changingProject = Boolean(destinationPath && destinationPath !== currentProject?.path);
+  const project = changingProject
+    ? recentProjects.find((item) => item.path === destinationPath) ?? destination
+    : currentProject;
+
+  function restoreDestination(path) {
+    setDestination(path ? { conversationId, path, displayPath: path } : null);
+  }
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [projectQuery, setProjectQuery] = useState('');
   const [draggedPendingMessage, setDraggedPendingMessage] = useState(null);
@@ -534,6 +546,7 @@ export function Composer({
       workMode,
       ultraMode,
       draftText: commandDraft?.text ?? text,
+      ...(destinationPath && { destinationPath }),
       delayMinutes,
       attachments,
     });
@@ -844,6 +857,7 @@ export function Composer({
       if (!active || !state) return;
       restoringDraftRef.current = true;
       setText(state.draftText ?? '');
+      restoreDestination(state.destinationPath);
       setDelayMinutes(state.delayMinutes ?? null);
       setAttachments(state.attachments ?? []);
       setCommandDraft(null);
@@ -865,6 +879,7 @@ export function Composer({
         const movedText = movedDraft?.draftText ?? '';
         const mergedText = [state?.draftText, movedText].filter(Boolean).join('\n\n');
         setText(mergedText);
+        restoreDestination(state?.destinationPath);
         setDelayMinutes(movedDraft?.delayMinutes ?? state?.delayMinutes ?? null);
         setAttachments((items) => [
           ...(state?.attachments ?? []),
@@ -941,6 +956,7 @@ export function Composer({
     attachments,
     currentModel,
     delayMinutes,
+    destinationPath,
     permissionMode,
     persistenceScope,
     reasoningEffort,
@@ -1221,6 +1237,13 @@ export function Composer({
     }
   }
 
+  async function sendToProject(payload) {
+    if (!destinationPath) return onSend(payload);
+    const result = await onSend({ ...payload, changeDirectory: true, project });
+    if (result) setDestination((value) => value === destination ? null : value);
+    return result;
+  }
+
   async function submit({ steer = false } = {}) {
     if (!canSend) return;
     const payload = {
@@ -1247,10 +1270,11 @@ export function Composer({
     const state = composerStatesRef.current.get(persistenceScope);
     if (state) {
       const cleared = { ...state, draftText: '', delayMinutes: null, attachments: [] };
+      delete cleared.destinationPath;
       composerStatesRef.current.set(persistenceScope, cleared);
       saveComposerSnapshot(cleared, true);
     }
-    if (await onSend({ ...payload, sendOrigin }) === false) {
+    if (await sendToProject({ ...payload, sendOrigin }) === false) {
       setText(payload.text);
       setDelayMinutes(delayMinutes);
       setAttachments(attachments);
@@ -1258,6 +1282,13 @@ export function Composer({
   }
 
   async function switchProjectWithDraft(switchProject) {
+    if (conversationId) {
+      const selected = await switchProject();
+      if (selected && changeProjectOnSend) {
+        setDestination(selected.path === currentProject.path ? null : { ...selected, conversationId });
+      }
+      return;
+    }
     moveDraftRef.current = true;
     const nextProject = await switchProject();
     if (!nextProject || nextProject.path === project?.path) moveDraftRef.current = false;
@@ -1500,7 +1531,7 @@ export function Composer({
       }
       if (option.id === 'mcp' || option.id === 'reset-context') {
         exitCommandMode();
-        Promise.resolve(onSend({
+        Promise.resolve(sendToProject({
           text: `/${option.name}`,
           attachments: [],
           reasoningEffort: activeReasoningEffort,
@@ -1720,7 +1751,7 @@ export function Composer({
       setAttachments((items) => [...items, attachment]);
       return;
     }
-    await onSend({
+    await sendToProject({
       text: '',
       attachments: [attachment],
       reasoningEffort: activeReasoningEffort,
@@ -2190,6 +2221,9 @@ export function Composer({
                     </button>}
                     {!message.deliverAt && <span className="queued-message-position" aria-hidden="true">{index + 1}</span>}
                     <div className="queued-message-body">
+                      {message.directoryChange && (
+                        <small title={message.directoryChange.to}>Move to {message.directoryChange.to}</small>
+                      )}
                       <QueuedMessageCopy content={message.content} attachments={message.attachments} />
                       <QueuedSettingChanges
                         previous={section.messages[index - 1] ?? section.baseline}
@@ -2313,6 +2347,7 @@ export function Composer({
                   try {
                     if (!await onCancelQueued(message.id)) return;
                     const messageText = message.content ?? '';
+                    restoreDestination(message.directoryChange?.to);
                     setText(messageText);
                     setDelayMinutes(null);
                     setCursorPosition(messageText.length);
@@ -3129,11 +3164,11 @@ export function Composer({
           type="button"
           disabled={(projectLocked && !projectSelectable) || projectSelecting}
           title={projectLocked && !projectSelectable
-            ? 'The project folder is fixed after the conversation starts.'
+            ? `Project folder: ${project?.displayPath ?? '~/'}`
             : `Choose project folder · ${project?.displayPath ?? '~/'}`}
           aria-label={projectLocked && !projectSelectable
-            ? `Project folder: ${project?.displayPath ?? '~/'}. Fixed for this conversation.`
-            : `Choose project folder. Current folder: ${project?.displayPath ?? '~/'}`}
+            ? `Project folder: ${project?.displayPath ?? '~/'}`
+            : `Choose project folder. ${changingProject ? 'Move on delivery' : 'Current folder'}: ${project?.displayPath ?? '~/'}`}
             aria-expanded={projectMenuOpen}
             aria-haspopup="dialog"
             onClick={() => setProjectMenuOpen((value) => !value)}
@@ -3143,7 +3178,7 @@ export function Composer({
           ) : (
             <FolderOpen size={14} />
           )}
-          <span className="project-picker-path">{project?.displayPath ?? '~/'}</span>
+          <span className="project-picker-path">{changingProject && 'Move on delivery · '}{project?.displayPath ?? '~/'}</span>
           {project?.gitBranch && (
             <span className="project-picker-branch">
               <GitBranch size={12} />

@@ -17,7 +17,7 @@ const {
   listConversations,
   promoteQuickChat,
 } = await import('../src/main/database.js');
-const { setDirectoryTool } = await import('../src/main/tools/quick-chat.js');
+const { setDirectoryTool, setDirectory } = await import('../src/main/tools/quick-chat.js');
 const { CLIENT_TOOLS } = await import('../src/main/client-tools.js');
 
 assert.equal(CLIENT_TOOLS.some((tool) => tool.name === 'set_directory'), false);
@@ -31,23 +31,26 @@ assert.equal(quick.isQuickChat, true);
 assert.equal(listConversations().some((item) => item.id === quick.id), false);
 
 let emitted = null;
-const output = await setDirectoryTool.execute({ path: directory }, {
-  conversationId: quick.id,
-  chatRunner: {
-    emitConversation(id) {
-      emitted = id;
-    },
+const chatRunner = {
+  setDirectory,
+  runs: new Map(),
+  emitConversation(id) {
+    emitted = id;
   },
-});
+};
+const output = await setDirectoryTool.execute({ path: directory }, { conversationId: quick.id, chatRunner });
 assert.equal(emitted, quick.id);
 assert.match(output.output, /Quick chat directory is now/);
 assert.equal(getConversation(quick.id).projectPath, resolve(directory));
 
 const thread = createConversation({ title: 'Thread', model: 'test-model' });
-await assert.rejects(
-  () => setDirectoryTool.execute({ path: directory }, { conversationId: thread.id }),
-  /only available in Quick chat/,
-);
+const context = { conversationId: thread.id, chatRunner };
+await setDirectoryTool.execute({ path: directory }, context);
+assert.equal(emitted, thread.id);
+assert.equal(getConversation(thread.id).projectPath, resolve(directory));
+await assert.rejects(() => setDirectoryTool.execute({ path: '.' }, context), /absolute/);
+await assert.rejects(() => setDirectoryTool.execute({ path: join(directory, 'absent') }, context), /does not exist/);
+assert.equal(getConversation(thread.id).projectPath, resolve(directory));
 
 insertMessage({
   id: 'quick-user',
@@ -66,6 +69,7 @@ insertMessage({
 });
 const promoted = promoteQuickChat(quick.id);
 assert.equal(promoted.isQuickChat, false);
+assert.equal(promoted.projectPath, resolve(directory));
 assert.equal(promoted.conversationType, 'thread');
 assert.equal(promoteQuickChat(quick.id), null);
 assert.equal(listConversations().some((item) => item.id === quick.id), true);

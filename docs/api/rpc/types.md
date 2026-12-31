@@ -74,14 +74,15 @@ Returned by conversation, folder, child-thread, bot-thread, queue, compaction, a
 | `ultraMode` | boolean | Whether Ultra mode was enabled. |
 | `goalId` | string or `null` | Associated Goal ID. |
 | `hidden` | boolean | Whether the message is hidden from ordinary conversation history. |
-| `fromAgent` | boolean | Whether it originated from an agent rather than the user, including automatic sub-agent final/error reports. Flagged user-role messages receive a model-only `<agent_message>` notice during history/retry reconstruction; their persisted content and provider-compatible `user` role remain unchanged. |
+| `fromAgent` | boolean | Whether it originated from an agent rather than the user, including automatic sub-agent final/error reports. Flagged user-role messages receive a model-only `<agent_message>` notice during history/retry reconstruction; their persisted content and provider-compatible `user` role remain unchanged. For `<cross-message>` content, Desktop matches `from_thread_id` to a bot’s `conversationId` to display its current name and avatar without modifying the RPC message. |
 | `queuePriority` | boolean | Whether it was inserted ahead of ordinary queued messages. |
 | `deliverAt` | string, optional | ISO 8601 deadline while a queued prompt is delayed. Excluded from `QueueOrder` until released. |
 | `queuePosition` | integer or `null` | Persisted position inside its queue group. |
+| `directoryChange` | object | Optional folder metadata: `to` is the requested destination; `from` is recorded when applied. The model notice is not part of `content`. |
 | `stoppedByUser` | boolean | Whether an aborted message resulted from an explicit user Stop action. |
 | `status` | string | Lifecycle state, including `queued`, `steered`, `sent`, `waiting_mcp`, `streaming`, `completed`, `aborted`, or `error`. |
 | `content` | string | Textual content and serialized textual blocks. Markdown directives such as `::secret` remain literal in RPC payloads; hiding values is a client presentation feature. |
-| `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments include `isMcp` and the optional real `mcpServerName`; successful `send_user_message` calls may include `sentAt`, the delivery timestamp. RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. When grouping chat turns for display, treat `provider-continuation` and `harness-meter` as metadata, not as work after the final answer. RPC returns individual messages without Desktop’s **Worked for** and trailer grouping. |
+| `segments` | object[] | Timeline segments. Shapes depend on `type`, such as content, reasoning, tool call/result, error, provider continuation, or context compression. Tool-call segments may include `workspacePath`, the absolute folder of the invoking step, not necessarily a terminal’s current directory. Do not infer it from the thread’s current folder when absent. Tool-call segments include `isMcp` and the optional real `mcpServerName`; successful `send_user_message` calls may include `sentAt`, the delivery timestamp. RPC projections omit `argumentsText`, `resultText`, and `mediaContent`, while adding `conversationId`, `messageId`, `detailsAvailable`, `hasArguments`, `hasResult`, and `hasMediaContent` for deferred retrieval. Preserve unknown fields. When grouping chat turns for display, treat `provider-continuation` and `harness-meter` as metadata, not as work after the final answer. RPC returns individual messages without Desktop’s **Worked for** and trailer grouping. |
 | `edits` | object[] | Persisted edit history. |
 | `attachments` | `Attachment[]` | Attached media/files/context markers. |
 | `continuations` | object[] | Provider continuation metadata. |
@@ -171,6 +172,7 @@ Historical message attachments returned by `conversations:messages`, `conversati
 | `workMode` | `WorkMode` | Draft Plan/Goal mode. |
 | `ultraMode` | boolean | Draft Ultra flag; forced to `false` when `workMode` is `plan`. |
 | `draftText` | string | Composer text. |
+| `destinationPath` | string or `null` | Optional Desktop draft destination for the next message. It does not change the thread until delivery. Omit when writing via RPC v1. |
 | `delayMinutes` | integer or `null` | Delay selected for the draft, not a running timer. |
 | `attachments` | `Attachment[]` | Draft attachments. |
 | `updatedAt` | string | Last save time. |

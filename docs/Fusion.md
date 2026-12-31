@@ -33,7 +33,7 @@ Every dispatch carries a **time budget**:
 - The budget is elapsed wall-clock time for that worker only, and it includes waits. Each worker counts independently, so parallel sidekicks do not share one clock.
 - When the budget runs out, Avi interrupts the sidekick's run and notifies the lead automatically with a budget-expiry report. The lead then inspects what changed and either stops or resumes that same idle sidekick through `chat_send_prompt` with a fresh `time_budget_seconds`.
 - Expiry is an interruption, not a revert: edits already made remain, and external processes are not guaranteed to have stopped. The lead accounts for that when it decides what to do next.
-- A fresh budget applies only to an idle sidekick. Steering a sidekick that is still running must omit `time_budget_seconds` and `low_priority`, because a new budget while the previous run is active is rejected.
+- A fresh budget applies only to an idle sidekick. Steering a sidekick that is still running must omit `time_budget_seconds` and queueing delivery (`mode: "queue"` or `low_priority: true`); use `mode: "steer"` explicitly if needed, without combining it with `low_priority`, because a new budget while the previous run is active is rejected.
 
 ## Automatic reporting
 

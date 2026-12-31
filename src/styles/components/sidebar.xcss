@@ -188,6 +188,18 @@
     pointer-events: auto;
   }
 
+  .conversation-item[data-conversation-id] {
+    > .icon-button:focus-visible {
+      opacity: 1;
+      pointer-events: auto;
+      outline: 2px solid --control-focus-ring;
+    }
+
+    &:has(> .icon-button:focus-visible) > .conversation-age {
+      opacity: 0;
+    }
+  }
+
   .conversation-item:hover .conversation-age,
   .conversation-item.menu-open .conversation-age {
     opacity: 0;
@@ -505,6 +517,47 @@
   .conversation-main {
     padding: 6px 10px;
     padding-left: 29px;
+  }
+}
+
+.move-chat-dialog > form {
+  > .workspace-dialog-body {
+    padding-bottom: 4px;
+    overflow-wrap: anywhere;
+    font-size: --font-sm;
+
+    .move-chat-name {
+      font-weight: 500;
+      font-size: --font-md;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    > label {
+      margin-top: 14px;
+
+      > .select {
+        min-width: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+
+        option {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+      }
+    }
+
+    > [role="alert"] {
+      margin: 10px 0 0;
+      color: --danger-color;
+    }
+  }
+
+  > .workspace-dialog-footer {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
 

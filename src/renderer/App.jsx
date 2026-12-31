@@ -1439,6 +1439,7 @@ export default function App() {
     conversationId = selectedId,
     model = currentModel,
     project = currentProject,
+    changeDirectory = false,
     permissionMode = localPreferences.getItem('aivax.composer.permission-mode')
       || appState?.tuning?.defaultPermissionMode
       || 'approve_for_me',
@@ -1506,17 +1507,17 @@ export default function App() {
         setError('Remove the delay or turn off Goal mode before starting a new goal.');
         return false;
       }
-      await startGoal({
+      return startGoal({
         conversationId,
         model,
         project,
+        changeDirectory,
         specification: text,
         attachments,
         reasoningEffort,
         permissionMode,
         ultraMode: effectiveUltraMode,
       });
-      return;
     }
 
     const selectedIdBeforeSend = selectedConversationIdRef.current;
@@ -1535,6 +1536,7 @@ export default function App() {
         workMode: messageWorkMode,
         ultraMode: effectiveUltraMode,
         project,
+        ...(changeDirectory && { changeDirectory }),
       });
     } catch (nextError) {
       if (throwOnSendError) throw nextError;
@@ -1762,6 +1764,7 @@ export default function App() {
     conversationId = selectedId,
     model = currentModel,
     project = currentProject,
+    changeDirectory = false,
     specification,
     attachments = [],
     reasoningEffort = null,
@@ -1785,6 +1788,7 @@ export default function App() {
         conversationId,
         model,
         project,
+        ...(changeDirectory && { changeDirectory }),
         specification,
         attachments,
         reasoningEffort,
@@ -2281,20 +2285,14 @@ export default function App() {
   }));
   const chatOnChooseModel = useStableCallback(chooseModel);
   const chatOnChooseProject = useStableCallback(async (project) => {
-    if (currentConversation) return null;
-    if (project) {
-      setDraftProject(project);
-      return project;
-    }
-    const selectedProject = await api.projects.select({
+    const selectedProject = project ?? await api.projects.select({
       defaultPath: currentProject?.path ?? appState.defaultProject.path,
     });
-    if (selectedProject) setDraftProject(selectedProject);
+    if (!currentConversation && selectedProject) setDraftProject(selectedProject);
     return selectedProject;
   });
   const chatOnUseHome = useStableCallback(() => {
-    if (currentConversation) return null;
-    setDraftProject(appState.defaultProject);
+    if (!currentConversation) setDraftProject(appState.defaultProject);
     return appState.defaultProject;
   });
   const chatOnToggleFavorite = useStableCallback(toggleFavorite);
@@ -2414,6 +2412,9 @@ export default function App() {
       window.removeEventListener('avi:shortcut-error', onError);
     };
   }, [appState?.defaultProject, sidebarOnNewChat, sidebarOnToggleCollapsed]);
+  const sidebarOnMove = useStableCallback((conversationId, projectPath) => (
+    api.conversations.setProject({ conversationId, projectPath })
+  ));
   const sidebarOnOpenProject = useStableCallback(async (project) => {
     try {
       await api.context.open(project.path);
@@ -2927,6 +2928,8 @@ export default function App() {
             inputPending={inputPending}
             semaphoreWaiting={sidebarSemaphoreWaiting}
             homePath={appState.defaultProject.path}
+            recentProjects={recentProjects}
+            onMove={sidebarOnMove}
             chatTags={appState.chatTags ?? emptyList}
             folderColors={appState.folderColors ?? emptyObject}
             onSetConversationTags={sidebarOnSetConversationTags}
@@ -3064,6 +3067,7 @@ export default function App() {
               onOpenFileEdit={chatOnOpenFileReference}
               onChooseModel={chatOnChooseModel}
               onChooseProject={chatOnChooseProject}
+              allowProjectChange={currentConversation?.conversationType === 'thread' && !api.restrictedBrowser}
               onUseHome={chatOnUseHome}
               onToggleFavorite={chatOnToggleFavorite}
               workMode={selectedId
@@ -3301,14 +3305,6 @@ export default function App() {
           }}
           onFullReset={fullResetBot}
           onDeleteBot={deleteBot}
-          onRemovePriorityItem={async (botId, itemId) => {
-            await api.bots.removePriorityItem({ botId, itemId });
-            await refreshBots();
-          }}
-          onReorderPriorityQueue={async (botId, itemIds) => {
-            await api.bots.reorderPriorityQueue({ botId, itemIds });
-            await refreshBots();
-          }}
         />
       )}</Presence>
       <Presence when={botImportOpen}>{() => (

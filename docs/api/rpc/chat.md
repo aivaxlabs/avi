@@ -227,7 +227,11 @@ The Quick Chat window is also desktop-only. It is a temporary thread, not an in-
 | `open(payload?)` | `quick-chat:open` | Opens a maximizable window. `payload` may be `{ projectPath }` for an existing directory; omitted, it starts in `$HOME`. Returns `{ conversationId, sessionId }`. Rejects when the Quick chat model is missing or the directory does not exist. |
 | `fork(conversationId)` | `quick-chat:fork` | Converts that window's temporary conversation into an ordinary thread, opens it in the main window, and closes the Quick Chat window without deleting it. The caller must own the window. Returns `{ conversation }`. |
 
-`window.chatApp.conversations.setProject({ conversationId, projectPath })` changes the directory of a Quick Chat only. Later turns and `set_directory` use the same project path. Ordinary threads remain fixed after creation. The window receives the same `chat:event` stream as the main window for its conversation, and uses `window.chatApp.chat` for send, stop, retry, compaction, questions, and approvals.
+The window receives the same `chat:event` stream as the main window for its conversation, and uses `window.chatApp.chat` for send, stop, retry, compaction, questions, and approvals.
+
+### Directory changes (Desktop bridge only)
+
+For ordinary threads and Quick Chat windows, `window.chatApp.conversations.setProject({ conversationId, projectPath })` (`conversations:set-project`) updates the working folder immediately. To switch when a message is delivered instead, the Desktop composer passes `project.path` and `changeDirectory: true` to `chat:send`. Queue and Steer defer the switch until delivery. Neither `conversations:set-project` nor the `changeDirectory` option is part of public RPC v1. See [Core threads](../core/threads.md#threadhandle).
 
 ## `chat:answer-question`
 

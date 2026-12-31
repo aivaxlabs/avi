@@ -84,6 +84,25 @@ try {
     }
   }
 
+  // 2026-12-31: A pending destination follows the conversation, not its current folder.
+  {
+    const { id, projectPath } = newConversation('Draft destination');
+    const destinationPath = join(testProfile, 'next folder');
+    setComposerState(id, { destinationPath, draftText: 'next task' });
+    assert.equal(getComposerState(id).destinationPath, destinationPath);
+    await database.flushComposerStateWrites();
+    assert.equal(getConversation(id).projectPath, projectPath);
+
+    database.updateConversationProject(id, testProfile);
+    addUser(id);
+    assert.equal(getComposerState(id, { restoreLastMessage: true }).destinationPath, destinationPath);
+    setComposerState(id, { draftText: '' });
+    assert.equal(getComposerState(id).destinationPath, null);
+    await database.flushComposerStateWrites();
+    assert.equal(getComposerState(id).destinationPath, null);
+    assert.equal(getConversation(id).projectPath, testProfile);
+  }
+
   // Stale draft vs newest message: message params win, draft is preserved.
   {
     const conversation = newConversation('Stale draft');

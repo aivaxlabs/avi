@@ -8,7 +8,20 @@ Before the first message, open the folder picker in the composer and choose **Ho
 
 The picker lists up to 30 distinct recent projects, ordered by their conversations' latest activity. Archived or deleted conversations do not contribute projects, and search filters only this recent list.
 
-After the thread is created, the folder is locked. Create a new conversation to use a different workspace.
+## Change folders mid-chat
+
+Keep the conversation and its history when you switch projects. Changing the working folder does not move files on disk.
+
+- **Switch with a message.** Pick a folder below the composer and send your message. The chosen destination is saved with the draft. Avi changes the thread's folder when it delivers that message. With **Queue** or **Steer**, the current folder stays in effect until delivery. Avi includes the previous and new paths in a note only the agent sees. Your message text and attachments stay intact.
+- **Switch now.** Open the thread's menu in the sidebar, choose **Move**, and select the destination in the dialog. The thread changes folders immediately, without sending a message. If the agent is working, it receives the note at its next step.
+
+Check the folder below the composer or group the sidebar by folder to confirm the move. To switch back, use **Move** again. A pending message with its own folder selection can still change the folder when delivered.
+
+To check which folder a step used, expand **Worked for** and open the tool call. **Thread folder at invocation** shows the folder recorded for that step, even after later moves. Older calls without a recorded path omit it.
+
+The agent can also use `set_directory` in a thread or Quick Chat window. If the task clearly belongs to another project and the agent is confident about the destination, it switches directly. Otherwise, it should suggest the folder and ask for confirmation before starting. [Quick Chat started in Home](Side%20and%20quick%20chats.md#quick-chat) is an exception.
+
+The next model step loads the new folder's instructions, skills, workflows, and MCP servers and uses it for file and terminal tools. Tool calls in the current step still use the previous folder.
 
 ## Initialize the project with `/init`
 

@@ -14,7 +14,7 @@ The first time Avi starts without any model, it shows a five-page welcome: what 
 4. In the composer, choose a model, project folder, reasoning effort, and permission mode.
 5. Send your first message.
 
-A new draft uses your home directory (`$HOME`) until you choose another folder. The folder becomes locked to the thread after the conversation is created.
+A new draft uses your home directory (`$HOME`) until you choose another folder. You can [change folders mid-chat](Setup%20folders%20and%20initialize%20context.md#change-folders-mid-chat) without losing the conversation.
 
 ## Configure a provider
 

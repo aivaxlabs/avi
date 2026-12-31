@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { validateThreadDirectory } from '../tools/quick-chat.js';
 import {
   claimGoalFinalReflection,
   deleteMessage,
@@ -162,6 +163,7 @@ export const goalMethods = {
     reasoningEffort = null,
     permissionMode = 'approve_for_me',
     project = {},
+    changeDirectory = false,
     attachments = [],
     ultraMode = false,
     sendInitialPrompt = false,
@@ -172,6 +174,7 @@ export const goalMethods = {
     validateGoalBudget(tokenLimit, timeLimitMs);
     const normalizedSpecification = String(specification ?? '').trim();
     if (!normalizedSpecification) throw new Error('Goal specification is required.');
+    if (changeDirectory === true) await validateThreadDirectory(conversationId, project?.path);
     const conversation = ensureConversation(
       conversationId,
       model,
@@ -245,6 +248,7 @@ export const goalMethods = {
       ultraMode,
       userInitiated,
       project,
+      changeDirectory,
     });
     return { ...result, goal: getGoal(goal.id) };
   },

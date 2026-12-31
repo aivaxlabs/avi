@@ -217,7 +217,7 @@ Omit `params`, or set `params.payload` to the same conversation ID as the URL.
 
 ## `composer-state:save`
 
-Persists the composer draft for the URL conversation.
+Persists the composer draft for the URL conversation. Omit `destinationPath`: only the full Desktop bridge can set a draft destination. Replacing a draft without that field clears the pending choice without moving the thread.
 
 ### Params
 

@@ -52,6 +52,8 @@ thread.events.on(type, listener): Disposable
 
 Supported update fields are `title`, `model`, `orchestrationMode`, and `projectPath`.
 
+Do not cache `projectPath` for the lifetime of a thread. A [Desktop folder change](../../Setup%20folders%20and%20initialize%20context.md#change-folders-mid-chat) or the agent's `set_directory({ path })` tool can change it during a run. The tool requires an absolute path to an existing directory. The next model step uses the new workspace; other tool calls in the same step keep the previous one. Observe [`thread.updated`](./events.md) and compare `projectPath` on the latest snapshot.
+
 `fork()` returns a handle whose `id` identifies the new conversation. It preserves the source context checkpoint and remaps its boundary to the copied message, including a hidden boundary. Other hidden messages are not copied. Copied streaming messages become completed snapshots of the partial response; the source run is not changed or resumed in the copy. A fork ending before the checkpoint does not inherit that checkpoint or its token counter.
 
 `compress()` keeps the summary in `contextCheckpoint`. On continuation, the model also sees a short resume instruction and paths to available [local snapshots](../../Context%20management.md#conversation-compaction). Snapshot storage is best-effort.

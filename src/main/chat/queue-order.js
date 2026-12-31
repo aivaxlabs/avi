@@ -57,8 +57,13 @@ export function queueOrderEvent(order) {
   return { type: 'queue-order', ...order };
 }
 
+export function sameDirectoryBatch(items) {
+  const boundary = items.findIndex((item, index) => index > 0 && getMessage(item.userMessageId)?.directoryChange);
+  return boundary < 0 ? items : items.slice(0, boundary);
+}
+
 export function compatibleSteeredItems(items) {
-  const steeredItems = partitionPendingItems(items).steer;
+  const steeredItems = sameDirectoryBatch(partitionPendingItems(items).steer);
   const first = steeredItems[0];
   if (!first) return [];
   const compatible = [];

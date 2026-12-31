@@ -35,7 +35,7 @@ import {
 import { hasSpecializedAgents, resolveDynamicContextUsage, resolvePlanningContext } from '../context-injection.js';
 import { composeToolsWithPlugins } from '../tool-composition.js';
 import { applyPassiveToolGroups } from '../tools/passive-groups.js';
-import { setDirectoryTool } from '../tools/quick-chat.js';
+import { canChangeDirectory, setDirectoryTool } from '../tools/quick-chat.js';
 import { limitToolHistoryResults } from '../tool-output.js';
 import { traceVerbose } from '../trace-log.js';
 import { saveCompactionSnapshot } from './compaction-snapshots.js';
@@ -164,7 +164,7 @@ export const contextMethods = {
       .filter((tool) => tool.name !== 'ultra_set_context' || (
         ultraMode && !fusion && conversation.conversationType === 'thread'
       ));
-    if (conversation.isQuickChat && workMode !== 'plan') coreTools.push(setDirectoryTool);
+    if (canChangeDirectory(conversation)) coreTools.push(setDirectoryTool);
     const extensionTools = [
       ...(rubberDuckMode ? [] : botRuntime?.tools ?? []),
       ...providerTools.map((tool) => ({ ...tool, providerTool: true })),

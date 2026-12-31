@@ -1310,6 +1310,7 @@ export const ChatView = memo(function ChatView({
       <MemoizedComposer
         containerRef={composerRef}
         projectSelectable={allowProjectChange}
+        changeProjectOnSend={allowProjectChange && currentConversation?.conversationType === 'thread'}
         floatActions={composerFloat}
         conversationId={currentConversation?.id ?? null}
         isRunning={isRunning}
