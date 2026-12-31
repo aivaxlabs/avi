@@ -62,7 +62,7 @@ export async function searchSemanticGrep({
       reranker: settings.semanticGrepReranker || 'rrf',
       filter: semanticPathFilter(searched),
       include: ['metadata'],
-      includeSummary: true,
+      includeSummary: false,
     },
     responseType: 'object',
     signal,
@@ -91,7 +91,7 @@ export async function searchSemanticGrep({
   const hits = [...files.values()]
     .sort((left, right) => right.score - left.score)
     .slice(0, top);
-  return formatFileSearchResults(current, hits, response?.summary);
+  return formatFileSearchResults(current, hits);
 }
 
 export async function recommendSemanticGrepDirectories(limit = 8) {

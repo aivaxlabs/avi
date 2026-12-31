@@ -49,7 +49,7 @@ export const memoryWebTools = [
           type: 'string',
           enum: ['off', 'on'],
           default: 'off',
-          description: 'Result detail mode, defaults to off. off: summarize the top 50 memories (minScore 0.2, with references) and return the summary text. on: return the top 20 memories unsummarized (without references) as a JSON array with id, name, createdAt, updatedAt, score, metadata, and content for each result.',
+          description: 'Result detail mode, defaults to off. off: return titles, content, and available references for up to 50 memories (minScore 0.2). on: return up to 20 memories (without references) as a JSON array with id, name, createdAt, updatedAt, score, metadata, and content for each result.',
         },
       },
       required: ['search_terms'],
@@ -63,7 +63,7 @@ export const memoryWebTools = [
           collections: [aivax.memoryCollectionId],
           limit: detailedOn ? 20 : 50,
           include: detailedOn ? ['content', 'metadata'] : ['content', 'metadata', 'references'],
-          includeSummary: !detailedOn,
+          includeSummary: false,
           reranker: 'rrf',
           minScore: 0.2,
           ...(filter === undefined ? {} : { filter }),
@@ -84,25 +84,13 @@ export const memoryWebTools = [
         })));
       }
       if (results.length === 0) return 'No memory results found.';
-      const summary = typeof result?.summary === 'string' && result.summary.trim() !== ''
-        ? result.summary
-        : null;
-      if (summary === null) {
-        return [
-          'Memory results:',
-          results.map((entry) => [
-            `title: ${entry.document?.name ?? ''}`,
-            'content:',
-            entry.document?.content ?? '',
-          ].join('\n')).join('\n--------\n'),
-        ].join('\n');
-      }
+
       return [
         'Memory results:',
-        'summary:',
-        summary,
         results.map((entry) => [
           `title: ${entry.document?.name ?? ''}`,
+          'content:',
+          entry.document?.content ?? '',
           ...(entry.references?.length
             ? ['references:', entry.references.map((reference) => reference.content ?? '').join('\n')]
             : []),

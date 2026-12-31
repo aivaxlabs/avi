@@ -742,16 +742,18 @@ try {
     signal: new AbortController().signal,
   }), [
     'Memory results:',
-    'summary:',
-    'Architecture summary.',
-    'title: decisao-de-arquitetura\nreferences:\nReferenced memory',
+    'title: decisao-de-arquitetura',
+    'content:',
+    'Stored memory',
+    'references:',
+    'Referenced memory',
   ].join('\n'));
   assert.deepEqual(JSON.parse(requests.at(-1).options.body), {
     terms: ['architecture'],
     collections: ['collection-id'],
     limit: 50,
     include: ['content', 'metadata', 'references'],
-    includeSummary: true,
+    includeSummary: false,
     reranker: 'rrf',
     minScore: 0.2,
   });
@@ -796,18 +798,13 @@ try {
     },
     signal: new AbortController().signal,
     workspacePath: testProfile,
-  }), [
-    'summary:',
-    'The answer is computed in the app module.',
-    '',
-    '0.500  semantic-app.js:4-9',
-  ].join('\n'));
+  }), '0.500  semantic-app.js:4-9');
   assert.equal(requests.at(-1).url, 'https://inference.aivax.net/api/v2/query');
   const fileSearchBody = JSON.parse(requests.at(-1).options.body);
   assert.equal(fileSearchBody.limit, 80);
   assert.equal(fileSearchBody.minScore, 0.2);
   assert.equal(fileSearchBody.reranker, 'rrf');
-  assert.equal(fileSearchBody.includeSummary, true);
+  assert.equal(fileSearchBody.includeSummary, false);
   assert.deepEqual(fileSearchBody.include, ['metadata']);
   assert.deepEqual(fileSearchBody.collections, ['collection-id']);
   assert.equal(fileSearchBody.terms, 'architecture');
